@@ -12,8 +12,8 @@ const list = (v, fallback = 'Not provided') => (Array.isArray(v) && v.length ? v
 function recordingLines(d) {
   if (d.recording_enabled === false) return { en: '', es: '' };
   return {
-    en: 'This call may be recorded and transcribed to help the office serve you.',
-    es: 'Esta llamada puede ser grabada y transcrita para ayudar a la oficina a atenderle.'
+    en: 'This call may be recorded.',
+    es: 'Esta llamada puede ser grabada.'
   };
 }
 

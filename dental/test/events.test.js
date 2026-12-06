@@ -28,3 +28,19 @@ test('very short call with no outcome is marked abandoned', async () => {
   await signed(route, '/retell/events', { event: 'call_ended', call: call({ call_id: 'short', transcript: '' }) });
   assert.equal((await deps.phi.getCall('short')).outcome, 'abandoned');
 });
+
+test('booking intent with no tool-backed outcome lands in follow-up, not "no action needed"', async () => {
+  const { route, deps } = makeApp();
+  await signed(route, '/retell/events', { event: 'call_ended', call: call({ call_id: 'no_tool', transcript: 'Agent: I have sent your request to the team. User: thanks' }) });
+  await signed(route, '/retell/events', { event: 'call_analyzed', call: call({ call_id: 'no_tool', call_analysis: { call_summary: 'New patient wants a cleaning.', custom_analysis_data: { intent: 'new_patient', language: 'en' } } }) });
+  const row = await deps.phi.getCall('no_tool');
+  assert.equal(row.follow_up_status, 'open');
+  assert.equal(row.outcome, 'needs_review');
+});
+
+test('general question with no outcome stays out of the follow-up queue', async () => {
+  const { route, deps } = makeApp();
+  await signed(route, '/retell/events', { event: 'call_ended', call: call({ call_id: 'faq', transcript: 'Agent: We open at eight. User: thanks, bye' }) });
+  await signed(route, '/retell/events', { event: 'call_analyzed', call: call({ call_id: 'faq', call_analysis: { call_summary: 'Asked about hours.', custom_analysis_data: { intent: 'other', language: 'en' } } }) });
+  assert.notEqual((await deps.phi.getCall('faq')).follow_up_status, 'open');
+});

@@ -5,6 +5,8 @@
  */
 const { localDate } = require('../lib/time');
 
+const ACTIONABLE_INTENTS = new Set(['new_patient', 'existing_booking', 'reschedule_cancel', 'insurance', 'emergency', 'billing', 'records']);
+
 async function handleCallEvent(payload, { phi, officeStore, metrics, recordings, alerter }) {
   const { event, call = {} } = payload;
   const id = call.call_id;
@@ -40,12 +42,16 @@ async function handleCallEvent(payload, { phi, officeStore, metrics, recordings,
     const a = call.call_analysis || {};
     const c = a.custom_analysis_data || {};
     const sentiment = { Positive: 'positive', Negative: 'negative', Neutral: 'neutral' }[a.user_sentiment] || null;
-    const updated = await phi.upsertCall(id, {
-      summary: a.call_summary || null,
-      sentiment,
-      intent: existing?.intent || c.intent || null,
-      language: c.language || null
-    });
+    const intent = existing?.intent || c.intent || null;
+    const patch = { summary: a.call_summary || null, sentiment, intent, language: c.language || null };
+    // Safety net: a caller who wanted something but got no tool-backed outcome
+    // (e.g. the agent said "sent" without calling book_appointment) must still
+    // land in the team's follow-up queue, never as "no action needed".
+    if (ACTIONABLE_INTENTS.has(intent) && !existing?.outcome && (!existing?.follow_up_status || existing.follow_up_status === 'none')) {
+      patch.follow_up_status = 'open';
+      patch.outcome = 'needs_review';
+    }
+    const updated = await phi.upsertCall(id, patch);
     if (metrics && !existing?.metrics_counted) {
       const office = updated.office_id ? await officeStore.getById(updated.office_id) : null;
       if (office) {
