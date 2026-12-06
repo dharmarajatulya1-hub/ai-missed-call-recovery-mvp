@@ -123,8 +123,11 @@ function dashboardPage(cfg) {
   .grid2 { display:grid; grid-template-columns:2fr 1fr; gap:12px; margin-bottom:16px; }
   .card h4 { margin:0; padding:14px 16px; font-size:14px; font-weight:600; border-bottom:1px solid var(--line); }
   .bars { display:flex; align-items:flex-end; gap:4px; height:168px; padding:16px; }
-  .bars .b { flex:1; background:var(--ink); border-radius:4px 4px 1px 1px; min-height:2px; opacity:.85; transition:opacity .1s; }
-  .bars .b:hover { opacity:1; }
+  .bars .col { flex:1; max-width:28px; height:100%; display:flex; flex-direction:column; justify-content:flex-end; align-items:center; gap:4px; }
+  .bars .b { width:100%; background:var(--ink); border-radius:4px 4px 1px 1px; opacity:.75; transition:opacity .1s; }
+  .bars .b.zero { background:var(--line, #e4e4e7); opacity:1; height:2px; }
+  .bars .col:hover .b { opacity:1; }
+  .bars .v { font-size:11px; color:var(--muted, #71717a); font-variant-numeric:tabular-nums; }
   .axis { display:flex; justify-content:space-between; padding:0 16px 12px; color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
   td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
   .note { color:var(--muted); font-size:12px; margin:10px 0 0; }
@@ -438,9 +441,18 @@ function dashboardPage(cfg) {
       stat(num(u.by_office.length), 'Offices with calls'),
       stat(num(u.outcomes.abandoned || 0), 'Early hang-ups', 'caller left before talking'));
     // Calls per day (bars), cost in the tooltip.
-    const max = Math.max(1, ...u.by_day.map((d) => d.calls));
-    $('a-bars').replaceChildren(...u.by_day.map((d) => el('div', { className: 'b', title: d.date + ': ' + d.calls + ' calls, ' + d.minutes + ' min, ' + money(d.cost_usd), style: 'height:' + Math.max(2, d.calls / max * 100) + '%' })));
-    $('a-axis').replaceChildren(el('span', { textContent: u.by_day[0]?.date || '' }), el('span', { textContent: u.by_day.length > 1 ? u.by_day[u.by_day.length - 1].date : '' }));
+    // One bar per day in the range (empty days included), so a single busy day isn't one giant block.
+    const seen = Object.fromEntries(u.by_day.map((d) => [d.date, d]));
+    const days = [];
+    for (let i = state.days - 1; i >= 0; i--) {
+      const date = new Date(Date.now() - i * 864e5).toLocaleDateString('en-CA'); // local YYYY-MM-DD, like the server's office-time keys
+      days.push(seen[date] || { date, calls: 0, minutes: 0, cost_usd: 0 });
+    }
+    const max = Math.max(1, ...days.map((d) => d.calls));
+    $('a-bars').replaceChildren(...days.map((d) => el('div', { className: 'col', title: d.date + ': ' + d.calls + ' calls, ' + d.minutes + ' min, ' + money(d.cost_usd) },
+      d.calls && days.length <= 31 ? el('span', { className: 'v', textContent: String(d.calls) }) : null,
+      el('div', { className: d.calls ? 'b' : 'b zero', style: d.calls ? 'height:' + Math.max(4, d.calls / max * 85) + '%' : '' }))));
+    $('a-axis').replaceChildren(el('span', { textContent: days[0].date }), el('span', { textContent: days.length > 1 ? days[days.length - 1].date : '' }));
     $('a-products').replaceChildren(...(u.by_product.length ? u.by_product.map((p) => el('tr', {}, el('td', { textContent: PRODUCT[p.product] || p.product.replace(/_/g, ' ') }), el('td', { className: 'num', textContent: money(p.cost_usd) })))
       : [el('tr', {}, el('td', { className: 'sub', textContent: 'No priced calls yet' }))]));
     $('a-offices').replaceChildren(...u.by_office.map((o) => el('tr', {}, el('td', { textContent: o.name }), el('td', { className: 'num', textContent: num(o.calls) }),
