@@ -49,6 +49,12 @@ const agentBody = (llmId) => ({
   // words to interrupt, so callers can still barge in.
   interruption_sensitivity: Number(process.env.RETELL_INTERRUPTION_SENSITIVITY || 0.6),
   denoising_mode: process.env.RETELL_DENOISING || 'noise-cancellation',
+  // Call limits. A receptionist call is 2-5 min; cap runaway calls (stuck line,
+  // robocaller, someone who never hangs up) so they can't burn an hour of minutes.
+  max_call_duration_ms: Number(process.env.RETELL_MAX_CALL_MS || 600000),          // 10 min
+  end_call_after_silence_ms: Number(process.env.RETELL_SILENCE_HANGUP_MS || 30000), // 30 s of dead air
+  reminder_trigger_ms: Number(process.env.RETELL_REMINDER_MS || 10000),             // nudge after 10 s quiet
+  reminder_max_count: Number(process.env.RETELL_REMINDER_COUNT || 2),
   webhook_url: `${BASE}/retell/events`,
   webhook_events: ['call_started', 'call_ended', 'call_analyzed'],
   data_storage_setting: 'everything',
