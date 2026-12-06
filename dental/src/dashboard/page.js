@@ -85,7 +85,7 @@ function dashboardPage(cfg) {
   tr.row:hover td { background:var(--hover); }
   tr.row.active td { background:var(--hover); box-shadow:inset 2px 0 0 var(--ink); }
   tr.row.active td ~ td { box-shadow:none; }
-  .caller { font-weight:550; }
+  .caller { font-weight:550; white-space:nowrap; }
   .sub { color:var(--muted); font-size:12px; }
   td .sub, tr.row td:first-child { white-space:nowrap; }
   .loc { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
@@ -337,7 +337,7 @@ function dashboardPage(cfg) {
       const statusCell = el('td', {}, badge(c.follow_up_status));
       if (c.emergency_tier && c.follow_up_status === 'open') statusCell.append(el('span', { className: 'badge b-urgent', textContent: 'Urgent' }));
       const tr = el('tr', { className: 'row' + (state.openId === c.id ? ' active' : '') },
-        el('td', {}, el('div', { textContent: fmtWhen(c.started_at) }), el('div', { className: 'sub', textContent: c.duration_seconds ? Math.round(c.duration_seconds / 60) + ' min' : '' })),
+        el('td', {}, el('div', { textContent: fmtWhen(c.started_at) }), el('div', { className: 'sub', textContent: c.duration_seconds == null ? '' : c.duration_seconds < 60 ? Math.round(c.duration_seconds) + ' sec' : Math.round(c.duration_seconds / 60) + ' min' })),
         el('td', {}, el('div', { className: 'caller', textContent: callerName(c) }), el('div', { className: 'sub', textContent: c.caller_name ? fmtPhone(c.from_number) : '' })),
         el('td', {}, reasonText(c), !state.office && state.offices.length > 1 ? el('span', { className: 'loc', textContent: officeName(c.office_id) }) : null),
         el('td', { className: 'hide-sm' }, el('div', { className: 'summary', textContent: c.summary || '' })),
