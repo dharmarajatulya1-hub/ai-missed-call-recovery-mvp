@@ -314,7 +314,10 @@ function dashboardPage(cfg) {
     gpt_4_1: 'LLM (GPT-4.1)', 'gpt-4.1': 'LLM (GPT-4.1)', gpt_4_1_mini: 'LLM (GPT-4.1 mini)', llm_token_surcharge: 'LLM long-prompt surcharge' };
   const ENDED = { user_hangup: 'Caller', agent_hangup: 'Agent', call_transfer: 'Transferred', inactivity: 'Silence', error_llm_websocket_open: 'Error' };
   async function loadAdmin() {
-    const u = await api('/api/admin/usage?days=' + state.days);
+    if (!$('a-stats').children.length) $('a-stats').replaceChildren(el('div', { className: 'sub', textContent: 'Loading usage…' }));
+    let u;
+    try { u = await api('/api/admin/usage?days=' + state.days); }
+    catch (e) { $('a-stats').replaceChildren(el('div', { className: 'sub', textContent: 'Could not load usage. Reload the page to try again. (' + e.message + ')' })); throw e; }
     const t = u.totals;
     const stat = (n, l, h) => el('div', { className: 'stat' }, el('div', { className: 'n', textContent: n }), el('div', { className: 'l', textContent: l }), h ? el('div', { className: 'h', textContent: h }) : null);
     $('a-stats').replaceChildren(
@@ -346,7 +349,7 @@ function dashboardPage(cfg) {
     for (const b of $('tabs').children) b.setAttribute('aria-pressed', String(b.dataset.view === v));
     $('app').hidden = v !== 'calls'; $('admin').hidden = v !== 'admin';
     $('office').style.visibility = v === 'calls' ? '' : 'hidden';
-    if (v === 'admin') loadAdmin().catch((e) => { $('a-stats').replaceChildren(el('div', { className: 'sub', textContent: 'Could not load usage (' + e.message + ')' })); });
+    if (v === 'admin') loadAdmin().catch(() => {});
   }
 
   // ---------- Boot ----------
