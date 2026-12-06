@@ -1,0 +1,101 @@
+/**
+ * Office settings (NOT PHI): what the AI receptionist knows about an office.
+ * Stored in Supabase businesses.ai_config.dental (+ business_hours, timezone) and
+ * read fresh on every inbound call, so a save takes effect on the next call.
+ *
+ * validateSettings(body) -> { ok: true, value } | { ok: false, errors: [...] }
+ */
+const { toE164 } = require('../lib/phone');
+
+const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const TEXT = {
+  ai_name: 40, address: 200, insurance_notes: 600, new_patient_offer: 400, payment_options: 400,
+  cancellation_policy: 400, parking_notes: 300, emergency_policy: 600, faq: 3000
+};
+const LISTS = { providers: 20, services: 40, accepted_insurance: 60, approved_first_aid: 15 };
+const LIST_ITEM_MAX = 300;
+// Rough budget for the office facts injected into every call. Above this, calls
+// drift past Retell's 4,000-token surcharge line (prompt + tools + transcript).
+const TOKEN_BUDGET = 700;
+
+function estimateTokens(dental = {}, hours) {
+  const parts = [...Object.keys(TEXT).map((k) => dental[k] || ''), ...Object.keys(LISTS).map((k) => (dental[k] || []).join(', ')), JSON.stringify(hours || {})];
+  return Math.round(parts.join(' ').length / 4);
+}
+
+function validTimezone(tz) {
+  try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; }
+}
+
+function validateSettings(body) {
+  const errors = [];
+  if (!body || typeof body !== 'object') return { ok: false, errors: ['body must be an object'] };
+  const d = body.dental || {};
+  const dental = {};
+
+  for (const [k, max] of Object.entries(TEXT)) {
+    if (d[k] == null) continue;
+    if (typeof d[k] !== 'string') { errors.push(`${k} must be text`); continue; }
+    const v = d[k].trim();
+    if (v.length > max) errors.push(`${k} is too long (${v.length}/${max} characters)`);
+    dental[k] = v;
+  }
+  if (dental.ai_name === '') errors.push('ai_name is required');
+
+  for (const [k, maxItems] of Object.entries(LISTS)) {
+    if (d[k] == null) continue;
+    if (!Array.isArray(d[k])) { errors.push(`${k} must be a list`); continue; }
+    const items = d[k].map((x) => String(x ?? '').trim()).filter(Boolean);
+    if (items.length > maxItems) errors.push(`${k} has too many items (${items.length}/${maxItems})`);
+    if (items.some((x) => x.length > LIST_ITEM_MAX)) errors.push(`${k} has an item over ${LIST_ITEM_MAX} characters`);
+    dental[k] = items;
+  }
+
+  if (d.recording_enabled != null) dental.recording_enabled = d.recording_enabled === true;
+  if (d.default_language != null) {
+    if (!['en', 'es'].includes(d.default_language)) errors.push('default_language must be en or es');
+    else dental.default_language = d.default_language;
+  }
+  if (d.on_call != null) {
+    const enabled = d.on_call.enabled === true;
+    const num = d.on_call.transfer_number ? toE164(d.on_call.transfer_number) : null;
+    if (d.on_call.transfer_number && !num) errors.push('on-call number must be a valid phone number');
+    if (enabled && !num) errors.push('on-call needs a phone number to transfer to');
+    dental.on_call = { enabled, ...(num ? { transfer_number: num } : {}) };
+  }
+
+  const value = { dental };
+  if (body.timezone != null) {
+    if (!validTimezone(body.timezone)) errors.push('timezone is not valid');
+    else value.timezone = body.timezone;
+  }
+  if (body.business_hours != null) {
+    const h = {};
+    for (const day of DAYS) {
+      const x = body.business_hours[day];
+      if (!x || x.closed) { h[day] = { closed: true }; continue; }
+      if (!HHMM.test(x.start || '') || !HHMM.test(x.end || '')) { errors.push(`${day}: times must be HH:MM`); continue; }
+      if (x.start >= x.end) { errors.push(`${day}: closing time must be after opening time`); continue; }
+      h[day] = { start: x.start, end: x.end };
+    }
+    value.business_hours = h;
+  }
+  return errors.length ? { ok: false, errors } : { ok: true, value };
+}
+
+/** The editable view of an office (from officeStore.getById). */
+function settingsView(office) {
+  const d = office.dental || {};
+  const pickText = Object.fromEntries(Object.keys(TEXT).map((k) => [k, d[k] || '']));
+  const pickLists = Object.fromEntries(Object.keys(LISTS).map((k) => [k, Array.isArray(d[k]) ? d[k] : []]));
+  return {
+    id: office.id, name: office.name, timezone: office.timezone, booking_mode: office.booking_mode,
+    business_hours: office.business_hours || {},
+    dental: { ...pickText, ...pickLists, recording_enabled: d.recording_enabled !== false, default_language: d.default_language || 'en',
+      on_call: { enabled: !!d.on_call?.enabled, transfer_number: d.on_call?.transfer_number || '' } },
+    estimated_tokens: estimateTokens(d, office.business_hours), token_budget: TOKEN_BUDGET
+  };
+}
+
+module.exports = { validateSettings, settingsView, estimateTokens, TOKEN_BUDGET };

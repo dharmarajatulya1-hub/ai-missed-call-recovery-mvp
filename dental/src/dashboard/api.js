@@ -7,6 +7,8 @@
  *   GET  /api/calls?status=&office_id=&before=&limit=
  *   GET  /api/calls/:id                one call: summary, transcript, requests, messages
  *   POST /api/calls/:id/follow-up      { "status": "booked" | "called_back" | "closed" | "open" }
+ *   GET  /api/offices/:id/settings     what the AI knows about an office (owners of that office, or Svaraa admins)
+ *   PUT  /api/offices/:id/settings     save it; the next inbound call uses it (no redeploy)
  *   GET  /api/admin/usage?days=30      Svaraa admins only (Cognito group "svaraa-admins"): calls, minutes,
  *                                      Retell cost, LLM tokens and latency across ALL offices. PHI-free:
  *                                      no caller numbers, names, summaries or transcripts.
@@ -18,6 +20,7 @@
 const { dashboardPage } = require('./page');
 const { usageFrom } = require('../retell/events');
 const { localDate } = require('../lib/time');
+const { validateSettings, settingsView } = require('./settings');
 
 const ADMIN_GROUP = 'svaraa-admins';
 const BACKFILL_PER_REQUEST = 10;
@@ -55,6 +58,18 @@ function createDashboard(deps) {
     const memberships = await phi.staffBySub(claims.sub);
     if (!memberships.length && !isAdmin) return null;
     return { sub: claims.sub, staffId: memberships[0]?.id || claims.sub, email: memberships[0]?.email || claims.username || '', memberships, isAdmin };
+  }
+
+  // Owners edit their own offices; Svaraa admins can edit every dental office.
+  async function editableOffices(user) {
+    const own = [];
+    for (const m of user.memberships.filter((x) => x.role === 'owner')) {
+      const o = await officeStore.getById(m.office_id);
+      if (o) own.push({ id: o.id, name: o.name });
+    }
+    if (!user.isAdmin || !officeStore.listDental) return own;
+    const all = await officeStore.listDental();
+    return [...own, ...all.filter((o) => !own.some((x) => x.id === o.id))];
   }
 
   // Retell GET /v2/get-call, used to fill usage for calls whose webhook lacked it.
@@ -172,7 +187,31 @@ function createDashboard(deps) {
         const o = await officeStore.getById(m.office_id);
         offices.push({ id: m.office_id, name: o?.name || 'Office', role: m.role, booking_mode: o?.booking_mode || 'request' });
       }
-      return json(200, { email: user.email, offices, is_admin: user.isAdmin });
+      return json(200, { email: user.email, offices, is_admin: user.isAdmin, editable_offices: await editableOffices(user) });
+    }
+
+    const settingsPath = /^\/api\/offices\/([^/]+)\/settings$/.exec(path);
+    if (settingsPath) {
+      const officeId = settingsPath[1];
+      if (!UUID.test(officeId)) return json(404, { error: 'not_found' });
+      if (!(await editableOffices(user)).some((o) => o.id === officeId)) return json(403, { error: 'forbidden' });
+      if (req.method === 'GET') {
+        const office = await officeStore.getById(officeId);
+        if (!office) return json(404, { error: 'not_found' });
+        await audit(user, 'view_office_settings', 'office', officeId, req);
+        return json(200, settingsView(office));
+      }
+      if (req.method === 'PUT') {
+        let body;
+        try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
+        const v = validateSettings(body);
+        if (!v.ok) return json(400, { error: 'invalid', errors: v.errors });
+        const office = await officeStore.updateSettings(officeId, v.value);
+        if (!office) return json(404, { error: 'not_found' });
+        await audit(user, 'update_office_settings', 'office', officeId, req);
+        return json(200, settingsView(office));
+      }
+      return json(405, { error: 'method_not_allowed' });
     }
 
     if (path.startsWith('/api/admin/')) {

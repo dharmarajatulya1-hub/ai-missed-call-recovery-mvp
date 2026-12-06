@@ -80,13 +80,29 @@ function dashboardPage(cfg) {
   .axis { display:flex; justify-content:space-between; padding:0 14px 10px; color:var(--muted); font-size:11px; }
   td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
   .note { color:var(--muted); font-size:12px; margin:8px 0 0; }
+  .form { max-width:820px; }
+  .form .card { padding:16px 18px 6px; margin-bottom:14px; overflow:visible; }
+  .form h4 { margin:0 0 10px; padding:0; border:0; font-size:14px; }
+  .field { display:grid; grid-template-columns:200px 1fr; gap:6px 16px; align-items:start; margin-bottom:12px; }
+  .field > label { padding-top:7px; font-weight:600; font-size:13px; }
+  .field .hint { color:var(--muted); font-size:12px; margin-top:4px; }
+  .form input[type=text], .form input[type=tel], .form select, .form textarea { width:100%; font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  .form textarea { min-height:72px; resize:vertical; }
+  .form textarea.tall { min-height:140px; }
+  .hours { display:grid; grid-template-columns:90px 90px 1fr 1fr; gap:6px 10px; align-items:center; }
+  .hours input[type=time] { font:inherit; padding:5px 8px; border:1px solid var(--line); border-radius:8px; }
+  .savebar { position:sticky; bottom:0; display:flex; gap:12px; align-items:center; padding:12px 0; background:var(--bg); }
+  .ok { color:var(--brand); } .err { color:var(--red); white-space:pre-line; }
+  .meter { font-size:12px; color:var(--muted); }
+  .meter.over { color:var(--amber); font-weight:600; }
+  @media (max-width: 760px) { .field { grid-template-columns:1fr; } .hours { grid-template-columns:70px 70px 1fr 1fr; } }
   @media (max-width: 760px) { .stats, .stats.wide { grid-template-columns:repeat(2, 1fr); } .grid2 { grid-template-columns:1fr; } .hide-sm { display:none; } main { padding:12px; } }
 </style>
 </head>
 <body>
 <header>
   <div class="logo">Svaraa</div>
-  <nav class="tabs" id="tabs" hidden><button data-view="calls" aria-pressed="true">Calls</button><button data-view="admin" aria-pressed="false">Usage &amp; cost</button></nav>
+  <nav class="tabs" id="tabs" hidden><button data-view="calls" aria-pressed="true">Calls</button><button data-view="settings" aria-pressed="false">Office settings</button><button data-view="admin" aria-pressed="false">Usage &amp; cost</button></nav>
   <select id="office" aria-label="Office"></select>
   <div class="spacer"></div>
   <span class="who" id="who"></span>
@@ -136,7 +152,42 @@ function dashboardPage(cfg) {
       <table><thead><tr><th>When</th><th>Office</th><th class="num">Length</th><th class="num">Cost</th><th class="num hide-sm">Tokens</th><th class="num hide-sm">Latency p50</th><th class="hide-sm">Intent</th><th class="hide-sm">Ended by</th></tr></thead><tbody id="a-calls"></tbody></table>
       <div class="empty" id="a-empty" hidden>No calls in this range.</div>
     </div>
-    <p class="note">Cost is what Retell bills per call (voice, LLM, transcription). Twilio minutes and AWS aren't included. No patient details are shown on this page.</p>
+    <p class="note" id="a-note">Cost is what Retell bills per call (voice, LLM, transcription). Twilio minutes and AWS aren't included. No patient details are shown on this page.</p>
+  </div>
+  <div id="settings" class="form" hidden>
+    <div class="filters"><select id="s-office" aria-label="Office to edit"></select><span class="sub" id="s-mode"></span></div>
+    <p class="note" style="margin:0 0 14px">This is what the AI receptionist knows about the office. Saved changes are used on the very next call.</p>
+    <div class="card"><h4>Basics</h4>
+      <div class="field"><label for="f-ai_name">Assistant name</label><div><input type="text" id="f-ai_name" maxlength="40"></div></div>
+      <div class="field"><label for="f-address">Address</label><div><input type="text" id="f-address" maxlength="200"></div></div>
+      <div class="field"><label for="f-timezone">Time zone</label><div><select id="f-timezone"></select></div></div>
+      <div class="field"><label for="f-default_language">Main language</label><div><select id="f-default_language"><option value="en">English (switches to Spanish if the caller does)</option><option value="es">Spanish</option></select></div></div>
+      <div class="field"><label for="f-recording_enabled">Record calls</label><div><label><input type="checkbox" id="f-recording_enabled"> Record and transcribe calls</label><div class="hint">When on, the greeting says "This call may be recorded." California requires that notice.</div></div></div>
+    </div>
+    <div class="card"><h4>Hours</h4><div class="hours" id="f-hours"></div><p class="hint note">The assistant uses these to say whether the office is open right now.</p></div>
+    <div class="card"><h4>Team and services</h4>
+      <div class="field"><label for="f-providers">Providers</label><div><textarea id="f-providers"></textarea><div class="hint">One per line, e.g. "Dr. Lee (general dentist)".</div></div></div>
+      <div class="field"><label for="f-services">Services</label><div><textarea id="f-services" class="tall"></textarea><div class="hint">One per line.</div></div></div>
+    </div>
+    <div class="card"><h4>Insurance and payment</h4>
+      <div class="field"><label for="f-accepted_insurance">In-network insurance</label><div><textarea id="f-accepted_insurance" class="tall"></textarea><div class="hint">One carrier per line, e.g. "Delta Dental PPO". Anything not listed gets the "out of network, the team can check" answer.</div></div></div>
+      <div class="field"><label for="f-insurance_notes">Insurance notes</label><div><textarea id="f-insurance_notes"></textarea><div class="hint">E.g. Medicaid / Denti-Cal policy.</div></div></div>
+      <div class="field"><label for="f-payment_options">Payment and financing</label><div><textarea id="f-payment_options"></textarea></div></div>
+    </div>
+    <div class="card"><h4>Offers and policies</h4>
+      <div class="field"><label for="f-new_patient_offer">New patient offer</label><div><textarea id="f-new_patient_offer"></textarea><div class="hint">Mentioned once after a new patient's request. Prices are quoted only if written here.</div></div></div>
+      <div class="field"><label for="f-cancellation_policy">Cancellation policy</label><div><textarea id="f-cancellation_policy"></textarea></div></div>
+      <div class="field"><label for="f-parking_notes">Parking and directions</label><div><textarea id="f-parking_notes"></textarea></div></div>
+    </div>
+    <div class="card"><h4>Emergencies</h4>
+      <div class="field"><label for="f-emergency_policy">Emergency policy</label><div><textarea id="f-emergency_policy"></textarea></div></div>
+      <div class="field"><label for="f-oncall">On-call dentist</label><div><label><input type="checkbox" id="f-oncall"> Transfer urgent callers to an on-call number</label><input type="tel" id="f-oncall_number" placeholder="On-call phone number" style="margin-top:6px"></div></div>
+      <div class="field"><label for="f-approved_first_aid">Approved first-aid lines</label><div><textarea id="f-approved_first_aid"></textarea><div class="hint">One per line. Read to callers word for word, so the dentist must approve each line. Leave empty for none.</div></div></div>
+    </div>
+    <div class="card"><h4>FAQ</h4>
+      <div class="field"><label for="f-faq">Anything else callers ask</label><div><textarea id="f-faq" class="tall" maxlength="3000"></textarea><div class="hint">Specials, languages spoken, sedation, kids' age, etc. Short sentences work best.</div></div></div>
+    </div>
+    <div class="savebar"><button class="primary" id="s-save">Save changes</button><span id="s-status"></span><span class="spacer" style="flex:1"></span><span class="meter" id="s-meter"></span></div>
   </div>
 </main>
 <aside id="panel" aria-hidden="true">
@@ -152,7 +203,7 @@ function dashboardPage(cfg) {
   const ss = sessionStorage;
   const $ = (id) => document.getElementById(id);
   const el = (tag, props = {}, ...kids) => { const n = document.createElement(tag); Object.assign(n, props); for (const k of kids) if (k != null) n.append(k); return n; };
-  let state = { offices: [], office: '', status: 'open', calls: [], openId: null, view: 'calls', days: 30, isAdmin: false };
+  let state = { offices: [], office: '', status: 'open', calls: [], openId: null, view: 'calls', days: 30, isAdmin: false, editable: [], settingsId: '' };
 
   // ---------- Auth (Cognito hosted sign-in, code + PKCE) ----------
   const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
@@ -344,18 +395,81 @@ function dashboardPage(cfg) {
       el('td', { className: 'num hide-sm', textContent: num(c.llm_tokens) }), el('td', { className: 'num hide-sm', textContent: c.latency_p50_ms != null ? c.latency_p50_ms + ' ms' : '–' }),
       el('td', { className: 'hide-sm', textContent: (c.intent || '').replace(/_/g, ' ') }), el('td', { className: 'hide-sm', textContent: ENDED[c.disconnection_reason] || (c.disconnection_reason || '').replace(/_/g, ' ') }))));
   }
+  // ---------- Office settings (owners + Svaraa admins; no PHI) ----------
+  const TEXTS = ['ai_name', 'address', 'insurance_notes', 'new_patient_offer', 'payment_options', 'cancellation_policy', 'parking_notes', 'emergency_policy', 'faq'];
+  const LISTS = ['providers', 'services', 'accepted_insurance', 'approved_first_aid'];
+  const DAYS = [['mon', 'Monday'], ['tue', 'Tuesday'], ['wed', 'Wednesday'], ['thu', 'Thursday'], ['fri', 'Friday'], ['sat', 'Saturday'], ['sun', 'Sunday']];
+  const TZS = ['America/Los_Angeles', 'America/Denver', 'America/Phoenix', 'America/Chicago', 'America/New_York', 'America/Anchorage', 'Pacific/Honolulu'];
+  let dirty = false;
+  function showMeter(tokens, budget) {
+    const m = $('s-meter'); m.textContent = 'Office details: ~' + tokens + ' tokens' + (tokens > budget ? ' (over ~' + budget + ': calls may cost more; trim the FAQ)' : '');
+    m.className = 'meter' + (tokens > budget ? ' over' : '');
+  }
+  function fillSettings(s) {
+    $('s-mode').textContent = s.booking_mode === 'live' ? 'Booking: live schedule' : 'Booking: requests (team confirms)';
+    for (const k of TEXTS) $('f-' + k).value = s.dental[k] || '';
+    for (const k of LISTS) $('f-' + k).value = (s.dental[k] || []).join('\\n');
+    const tz = $('f-timezone'); tz.replaceChildren(...[...new Set([s.timezone, ...TZS])].filter(Boolean).map((z) => el('option', { value: z, textContent: z.replace('America/', '').replace('Pacific/', '').replace(/_/g, ' ') })));
+    tz.value = s.timezone;
+    $('f-default_language').value = s.dental.default_language || 'en';
+    $('f-recording_enabled').checked = s.dental.recording_enabled !== false;
+    $('f-oncall').checked = !!s.dental.on_call.enabled; $('f-oncall_number').value = s.dental.on_call.transfer_number || '';
+    const h = $('f-hours'); h.replaceChildren();
+    for (const [k, label] of DAYS) {
+      const d = s.business_hours[k] || { closed: true }; const closed = !!d.closed || !d.start;
+      const open = el('input', { type: 'checkbox', checked: !closed, id: 'h-open-' + k });
+      const start = el('input', { type: 'time', value: d.start || '08:00', id: 'h-start-' + k, disabled: closed });
+      const end = el('input', { type: 'time', value: d.end || '17:00', id: 'h-end-' + k, disabled: closed });
+      open.onchange = () => { start.disabled = end.disabled = !open.checked; };
+      h.append(el('div', { textContent: label }), el('label', {}, open, ' Open'), start, end);
+    }
+    showMeter(s.estimated_tokens, s.token_budget);
+    dirty = false; $('s-status').textContent = '';
+  }
+  function readSettings() {
+    const dental = {};
+    for (const k of TEXTS) dental[k] = $('f-' + k).value;
+    for (const k of LISTS) dental[k] = $('f-' + k).value.split('\\n').map((x) => x.trim()).filter(Boolean);
+    dental.default_language = $('f-default_language').value;
+    dental.recording_enabled = $('f-recording_enabled').checked;
+    dental.on_call = { enabled: $('f-oncall').checked, transfer_number: $('f-oncall_number').value.trim() };
+    const business_hours = {};
+    for (const [k] of DAYS) business_hours[k] = $('h-open-' + k).checked ? { start: $('h-start-' + k).value, end: $('h-end-' + k).value } : { closed: true };
+    return { timezone: $('f-timezone').value, business_hours, dental };
+  }
+  async function loadSettings() {
+    if (!state.settingsId) return;
+    $('s-status').textContent = 'Loading…'; $('s-status').className = '';
+    fillSettings(await api('/api/offices/' + state.settingsId + '/settings'));
+  }
+  async function saveSettings() {
+    const st = $('s-status'); st.className = ''; st.textContent = 'Saving…';
+    const res = await fetch('/api/offices/' + state.settingsId + '/settings', { method: 'PUT', body: JSON.stringify(readSettings()),
+      headers: { authorization: 'Bearer ' + await accessToken(), 'content-type': 'application/json' } });
+    const body = await res.json().catch(() => ({}));
+    if (res.ok) { fillSettings(body); st.className = 'ok'; st.textContent = 'Saved. The next call uses these details.'; }
+    else { st.className = 'err'; st.textContent = res.status === 400 && body.errors ? 'Please fix:\\n• ' + body.errors.join('\\n• ') : 'Could not save (' + res.status + '). Try again.'; }
+  }
+
   function setView(v) {
+    if (state.view === 'settings' && v !== 'settings' && dirty && !confirmLeave()) return;
     state.view = v;
     for (const b of $('tabs').children) b.setAttribute('aria-pressed', String(b.dataset.view === v));
-    $('app').hidden = v !== 'calls'; $('admin').hidden = v !== 'admin';
+    $('app').hidden = v !== 'calls'; $('admin').hidden = v !== 'admin'; $('settings').hidden = v !== 'settings';
     $('office').style.visibility = v === 'calls' ? '' : 'hidden';
     if (v === 'admin') loadAdmin().catch(() => {});
+    if (v === 'settings') loadSettings().catch((e) => { $('s-status').className = 'err'; $('s-status').textContent = 'Could not load settings (' + e.message + ')'; });
+  }
+  // Inline notice instead of window.confirm (no blocking dialogs).
+  function confirmLeave() {
+    const st = $('s-status'); st.className = 'err'; st.textContent = 'You have unsaved changes. Save them, or click the tab again to discard.';
+    dirty = false; return false;
   }
 
   // ---------- Boot ----------
   async function boot() {
     const me = await api('/api/me');
-    state.offices = me.offices; state.isAdmin = !!me.is_admin;
+    state.offices = me.offices; state.isAdmin = !!me.is_admin; state.editable = me.editable_offices || [];
     $('who').textContent = me.email;
     const sel = $('office');
     if (me.offices.length > 1) sel.append(el('option', { value: '', textContent: 'All locations (' + me.offices.length + ')' }));
@@ -371,15 +485,23 @@ function dashboardPage(cfg) {
     $('p-close').onclick = closePanel;
     $('signout').onclick = signOut;
     $('notice').hidden = true;
-    if (state.isAdmin) {
-      $('tabs').hidden = me.offices.length === 0;
-      for (const b of $('tabs').children) b.onclick = () => setView(b.dataset.view);
-      for (const chip of $('range').children) chip.onclick = () => {
-        for (const c of $('range').children) c.setAttribute('aria-pressed', String(c === chip));
-        state.days = Number(chip.dataset.days); loadAdmin();
-      };
+    const views = { calls: me.offices.length > 0, settings: state.editable.length > 0, admin: state.isAdmin };
+    for (const b of $('tabs').children) { b.hidden = !views[b.dataset.view]; b.onclick = () => setView(b.dataset.view); }
+    $('tabs').hidden = Object.values(views).filter(Boolean).length < 2;
+    if (state.isAdmin) for (const chip of $('range').children) chip.onclick = () => {
+      for (const c of $('range').children) c.setAttribute('aria-pressed', String(c === chip));
+      state.days = Number(chip.dataset.days); loadAdmin();
+    };
+    if (state.editable.length) {
+      const so = $('s-office');
+      so.replaceChildren(...state.editable.map((o) => el('option', { value: o.id, textContent: o.name })));
+      so.hidden = state.editable.length < 2;
+      state.settingsId = state.editable[0].id;
+      so.onchange = () => { state.settingsId = so.value; loadSettings(); };
+      $('settings').oninput = () => { dirty = true; };
+      $('s-save').onclick = () => saveSettings().catch((e) => { $('s-status').className = 'err'; $('s-status').textContent = 'Could not save (' + e.message + ')'; });
     }
-    if (!me.offices.length) { setView('admin'); return; } // Svaraa admin with no office of their own
+    if (!me.offices.length) { setView(state.isAdmin ? 'admin' : 'settings'); return; } // Svaraa admin with no office of their own
     $('app').hidden = false;
     await refresh();
     const m = /call=([0-9a-f-]{36})/.exec(location.hash);

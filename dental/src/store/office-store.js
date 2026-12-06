@@ -37,6 +37,15 @@ function createMemoryOfficeStore(offices) {
     async getById(id) {
       const o = offices.find((x) => x.id === id);
       return o ? normalizeOffice(o, o.phone) : null;
+    },
+    async listDental() { return offices.map((o) => ({ id: o.id, name: o.name })); },
+    async updateSettings(id, { timezone, business_hours: hours, dental }) {
+      const o = offices.find((x) => x.id === id);
+      if (!o) return null;
+      if (timezone) o.timezone = timezone;
+      if (hours) o.business_hours = hours;
+      if (dental) o.ai_config = { ...o.ai_config, dental: { ...o.ai_config.dental, ...dental } };
+      return normalizeOffice(o, o.phone);
     }
   };
 }
@@ -59,6 +68,31 @@ function createSupabaseOfficeStore({ url, serviceKey, fetchImpl = globalThis.fet
       if (!res.ok) throw new Error(`supabase ${res.status}`);
       const rows = await res.json();
       return rows[0] ? normalizeOffice(rows[0], null) : null;
+    },
+    /** Dental offices only (ai_config.vertical = dental); the main Svaraa app's other businesses are never listed. */
+    async listDental() {
+      const res = await fetchImpl(`${url}/rest/v1/businesses?select=id,name&ai_config->>vertical=eq.dental&order=name`, { headers });
+      if (!res.ok) throw new Error(`supabase ${res.status}`);
+      return res.json();
+    },
+    /**
+     * Merge-write the receptionist settings. Only ai_config.dental (merged key by key),
+     * business_hours and timezone change; every other ai_config key and column is kept.
+     */
+    async updateSettings(id, { timezone, business_hours: hours, dental }) {
+      const cur = await fetchImpl(`${url}/rest/v1/businesses?select=ai_config&id=eq.${id}&limit=1`, { headers });
+      if (!cur.ok) throw new Error(`supabase ${cur.status}`);
+      const [row] = await cur.json();
+      if (!row) return null;
+      const aiConfig = row.ai_config || {};
+      const patch = { ai_config: { ...aiConfig, dental: { ...(aiConfig.dental || {}), ...(dental || {}) } } };
+      if (timezone) patch.timezone = timezone;
+      if (hours) patch.business_hours = hours;
+      const res = await fetchImpl(`${url}/rest/v1/businesses?id=eq.${id}`, {
+        method: 'PATCH', headers: { ...headers, 'content-type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify(patch)
+      });
+      if (!res.ok) throw new Error(`supabase ${res.status}`);
+      return this.getById(id);
     }
   };
 }
