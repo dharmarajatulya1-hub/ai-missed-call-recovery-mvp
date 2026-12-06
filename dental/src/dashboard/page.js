@@ -95,6 +95,7 @@ function dashboardPage(cfg) {
   .ok { color:var(--brand); } .err { color:var(--red); white-space:pre-line; }
   .meter { font-size:12px; color:var(--muted); }
   .meter.over { color:var(--amber); font-weight:600; }
+  @media (max-width: 900px) { header { flex-wrap:wrap; gap:8px 12px; padding:10px 12px; } header .who { display:none; } .tabs { order:5; width:100%; overflow-x:auto; } }
   @media (max-width: 760px) { .field { grid-template-columns:1fr; } .hours { grid-template-columns:70px 70px 1fr 1fr; } }
   @media (max-width: 760px) { .stats, .stats.wide { grid-template-columns:repeat(2, 1fr); } .grid2 { grid-template-columns:1fr; } .hide-sm { display:none; } main { padding:12px; } }
 </style>
