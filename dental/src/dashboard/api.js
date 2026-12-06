@@ -54,7 +54,10 @@ function createDashboard(deps) {
     const claims = await verifyToken(m[1]);
     if (!claims?.sub) return null;
     const groups = claims['cognito:groups'] || [];
-    const isAdmin = Array.isArray(groups) && groups.includes(ADMIN_GROUP);
+    // Group claim, or the deploy-time list of admin user ids (covers tokens issued
+    // before the user was added to the group; they'd otherwise need to sign out/in).
+    const adminSubs = String(env.SVARAA_ADMIN_SUBS || '').split(',').map((x) => x.trim()).filter(Boolean);
+    const isAdmin = (Array.isArray(groups) && groups.includes(ADMIN_GROUP)) || adminSubs.includes(claims.sub);
     const memberships = await phi.staffBySub(claims.sub);
     if (!memberships.length && !isAdmin) return null;
     return { sub: claims.sub, staffId: memberships[0]?.id || claims.sub, email: memberships[0]?.email || claims.username || '', memberships, isAdmin };

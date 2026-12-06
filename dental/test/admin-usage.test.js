@@ -47,3 +47,13 @@ test('admin usage: Svaraa admins only, totals across offices, no PHI in the resp
   await get(route, '/api/admin/usage?days=7', 'admin');
   assert.deepEqual(fetched, ['u2']);
 });
+
+test('admin usage: a token issued before the user joined the admin group still counts via SVARAA_ADMIN_SUBS', async () => {
+  const verify = async (t) => ({ stale: { sub: 'phani-sub', username: 'phani' }, other: { sub: 'someone-else' } }[t] || null);
+  const { route } = makeApp({ staff: STAFF, verifyToken: verify, env: { SVARAA_ADMIN_SUBS: 'x-sub, phani-sub' } });
+  const me = await get(route, '/api/me', 'stale');
+  assert.equal(me.status, 200);
+  assert.equal(me.json.is_admin, true);
+  assert.equal((await get(route, '/api/admin/usage', 'stale')).status, 200);
+  assert.notEqual((await get(route, '/api/admin/usage', 'other')).status, 200, 'a non-admin with no offices gets no usage');
+});

@@ -160,6 +160,8 @@ for ADMIN in ${SVARAA_ADMIN_EMAILS:-$STAFF_EMAIL}; do
   aws cognito-idp admin-add-user-to-group --user-pool-id "$POOL_ID" --username "$ADMIN" --group-name svaraa-admins >/dev/null 2>&1 \
     || echo "(could not add $ADMIN to svaraa-admins; invite them first)"
 done
+ADMIN_SUBS=$(aws cognito-idp list-users-in-group --user-pool-id "$POOL_ID" --group-name svaraa-admins \
+  --query "Users[].Attributes[?Name=='sub'].Value | []" --output text | tr '\t' ',')
 SUB=$(aws cognito-idp admin-get-user --user-pool-id "$POOL_ID" --username "$STAFF_EMAIL" --query "UserAttributes[?Name=='sub'].Value | [0]" --output text)
 NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 aws dynamodb put-item --table-name "$ITEMS" --item "{
@@ -168,12 +170,12 @@ aws dynamodb put-item --table-name "$ITEMS" --item "{
 
 # ---------- Lambda environment ----------
 ENVJSON=$(mktemp)
-export PREFIX BUCKET REGION POOL_ID CLIENT_ID COGNITO_DOMAIN URL
+export PREFIX BUCKET REGION POOL_ID CLIENT_ID COGNITO_DOMAIN URL ADMIN_SUBS
 node -e '
 const e = process.env; const v = {
   NODE_ENV: "production", PHI_BACKEND: "dynamodb", DDB_PREFIX: e.PREFIX, RECORDINGS_BUCKET: e.BUCKET,
   RETELL_API_KEY: e.RETELL_API_KEY, SUPABASE_URL: e.SUPABASE_URL, SUPABASE_SERVICE_KEY: e.SUPABASE_SERVICE_KEY,
-  COGNITO_REGION: e.REGION, COGNITO_USER_POOL_ID: e.POOL_ID, COGNITO_CLIENT_ID: e.CLIENT_ID, COGNITO_DOMAIN: e.COGNITO_DOMAIN,
+  COGNITO_REGION: e.REGION, COGNITO_USER_POOL_ID: e.POOL_ID, COGNITO_CLIENT_ID: e.CLIENT_ID, COGNITO_DOMAIN: e.COGNITO_DOMAIN, SVARAA_ADMIN_SUBS: e.ADMIN_SUBS || "",
   DASHBOARD_URL: e.URL, ALERT_FROM: e.ALERT_FROM || "", RESEND_API_KEY: e.RESEND_API_KEY || "", EMAIL_FROM: e.EMAIL_FROM || "",
   NEXHEALTH_API_KEY: e.NEXHEALTH_API_KEY || "", NEXHEALTH_WEBHOOK_TOKEN: e.NEXHEALTH_WEBHOOK_TOKEN || require("crypto").randomBytes(24).toString("hex") };
 for (const k of Object.keys(v)) if (!v[k]) delete v[k];
