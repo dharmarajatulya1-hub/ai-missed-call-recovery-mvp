@@ -1,0 +1,13 @@
+{
+  "name": "svaraa-dental",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Svaraa Dental starter: Retell webhooks + NexHealth booking tools, runs fully against mocks. Zero dependencies.",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "dev": "DENTAL_MOCKS=1 DENTAL_SKIP_SIGNATURE=1 node src/server.js",
+    "simulate": "DENTAL_MOCKS=1 node scripts/simulate-call.js",
+    "print-agent": "node scripts/print-retell-agent.js"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "providers": [{ "id": 83, "name": "Dr. Priya Patel" }],
+  "patients": [
+    { "id": 55, "first_name": "Maria", "last_name": "Lopez", "foreign_id": "OD-2231", "bio": { "date_of_birth": "1986-04-12", "phone_number": "+15555550123", "gender": "Female" } },
+    { "id": 56, "first_name": "James", "last_name": "Carter", "foreign_id": "OD-2232", "bio": { "date_of_birth": "1979-09-30", "phone_number": "+15555550124", "gender": "Male" } },
+    { "id": 57, "first_name": "James", "last_name": "Carter", "foreign_id": "OD-2299", "bio": { "date_of_birth": "1979-09-30", "phone_number": "+15555550999", "gender": "Male" } }
+  ],
+  "appointments": [],
+  "slot_template": {
+    "timezone": "America/New_York",
+    "weekdays": ["mon", "tue", "wed", "thu", "fri"],
+    "times": ["08:00", "09:30", "11:00", "13:30", "15:00"],
+    "minutes": 60,
+    "provider_id": 83,
+    "operatory_id": 54
+  }
+}

@@ -1,0 +1,72 @@
+[
+  {
+    "id": "6f1c2a7e-0000-4000-8000-000000000001",
+    "name": "Maple Grove Family Dental (demo)",
+    "phone": "+15555550100",
+    "timezone": "America/New_York",
+    "active": true,
+    "business_hours": {
+      "mon": { "start": "08:00", "end": "17:00" },
+      "tue": { "start": "08:00", "end": "17:00" },
+      "wed": { "start": "08:00", "end": "17:00" },
+      "thu": { "start": "08:00", "end": "17:00" },
+      "fri": { "start": "08:00", "end": "14:00" },
+      "sat": { "closed": true },
+      "sun": { "closed": true }
+    },
+    "dental": {
+      "ai_name": "Ava",
+      "address": "120 Example Ave, Suite 200, Springfield",
+      "providers": ["Dr. Priya Patel (general dentist)", "Dr. Luis Romero (general dentist, speaks Spanish)", "Jen (hygienist)"],
+      "services": ["cleanings and exams", "fillings", "crowns", "root canals", "extractions", "Invisalign", "whitening", "implant consults", "emergency visits", "kids from age 3"],
+      "accepted_insurance": ["Delta Dental PPO", "Cigna Dental PPO", "MetLife PDP", "Aetna Dental PPO", "Guardian PPO"],
+      "insurance_notes": "We file claims for most PPO plans as a courtesy. We do not accept Medicaid or HMO plans.",
+      "new_patient_offer": "New patients without insurance: exam, X-rays and cleaning for $129 (healthy gums).",
+      "payment_options": "Cash, all major cards, HSA/FSA, CareCredit and Sunbit financing.",
+      "cancellation_policy": "Please give 24 hours' notice to cancel or reschedule.",
+      "parking_notes": "Free parking behind the building; entrance on the left.",
+      "booking_mode": "live",
+      "recording_enabled": true,
+      "default_language": "en",
+      "office_transfer_number": "+15555550101",
+      "on_call": { "enabled": true, "mode": "callback", "transfer_number": "+15555550199", "callback_minutes": 20 },
+      "emergency_policy": "Existing and new patients with urgent problems are seen same day when possible. After hours, the on-call dentist calls back within 20 minutes.",
+      "approved_first_aid": [
+        "Knocked-out adult tooth: pick it up by the top, not the root. Don't scrub it. If you can, gently put it back in the socket, or keep it in a cup of milk, and come in right away.",
+        "Bleeding after an extraction: bite firmly on clean gauze or a damp tea bag for 30 minutes."
+      ],
+      "faq": "We see kids from age 3. Wheelchair accessible. Dr. Romero speaks Spanish.",
+      "nexhealth": {
+        "subdomain": "demo-maple-grove",
+        "location_id": 1,
+        "provider_ids": [83],
+        "appointment_types": {
+          "new_patient_exam": { "id": 101, "minutes": 60 },
+          "hygiene_recall": { "id": 102, "minutes": 60 },
+          "emergency_exam": { "id": 103, "minutes": 30 },
+          "consult": { "id": 104, "minutes": 30 }
+        }
+      }
+    }
+  },
+  {
+    "id": "6f1c2a7e-0000-4000-8000-000000000002",
+    "name": "Sonrisa Dental Clinic (demo)",
+    "phone": "+15555550200",
+    "timezone": "America/Chicago",
+    "active": true,
+    "business_hours": {
+      "mon": { "start": "09:00", "end": "18:00" }, "tue": { "start": "09:00", "end": "18:00" },
+      "wed": { "start": "09:00", "end": "18:00" }, "thu": { "start": "09:00", "end": "18:00" },
+      "fri": { "start": "09:00", "end": "13:00" }, "sat": { "closed": true }, "sun": { "closed": true }
+    },
+    "dental": {
+      "ai_name": "Sofía",
+      "booking_mode": "request",
+      "default_language": "es",
+      "recording_enabled": true,
+      "accepted_insurance": ["Delta Dental PPO", "United Concordia"],
+      "on_call": { "enabled": false }
+    }
+  }
+]

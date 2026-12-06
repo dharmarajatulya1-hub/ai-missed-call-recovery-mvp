@@ -1,0 +1,68 @@
+/**
+ * Retell call lifecycle webhooks: call_started, call_ended, call_analyzed.
+ * Idempotent (Retell may retry or duplicate). Return 204 quickly.
+ * PHI goes to the PHI store only. Supabase gets PHI-free counters via `metrics`.
+ */
+const { localDate } = require('../lib/time');
+
+async function handleCallEvent(payload, { phi, officeStore, metrics, recordings }) {
+  const { event, call = {} } = payload;
+  const id = call.call_id;
+  if (!id) return;
+  const officeId = call.metadata?.office_id || null;
+  const existing = await phi.getCall(id);
+
+  if (event === 'call_started') {
+    await phi.upsertCall(id, {
+      office_id: officeId, direction: call.direction || 'inbound',
+      from_number: call.from_number, to_number: call.to_number,
+      started_at: call.start_timestamp ? new Date(call.start_timestamp).toISOString() : new Date().toISOString()
+    });
+  } else if (event === 'call_ended') {
+    const patch = {
+      office_id: officeId || existing?.office_id,
+      from_number: call.from_number || existing?.from_number,
+      to_number: call.to_number || existing?.to_number,
+      direction: call.direction || existing?.direction || 'inbound',
+      ended_at: call.end_timestamp ? new Date(call.end_timestamp).toISOString() : new Date().toISOString(),
+      duration_seconds: call.start_timestamp && call.end_timestamp ? Math.round((call.end_timestamp - call.start_timestamp) / 1000) : null,
+      disconnection_reason: call.disconnection_reason || null,
+      transcript: call.transcript || null
+    };
+    if (!existing?.outcome && (call.transcript || '').length < 20) patch.outcome = 'abandoned';
+    await phi.upsertCall(id, patch);
+    if (call.recording_url && recordings) {
+      // Copy to our encrypted bucket right away; Retell retention may delete its copy.
+      const key = await recordings.save({ officeId: patch.office_id, callId: id, url: call.recording_url });
+      await phi.upsertCall(id, { recording_s3_key: key });
+    }
+  } else if (event === 'call_analyzed') {
+    const a = call.call_analysis || {};
+    const c = a.custom_analysis_data || {};
+    const sentiment = { Positive: 'positive', Negative: 'negative', Neutral: 'neutral' }[a.user_sentiment] || null;
+    const updated = await phi.upsertCall(id, {
+      summary: a.call_summary || null,
+      sentiment,
+      intent: existing?.intent || c.intent || null,
+      language: c.language || null
+    });
+    if (metrics && !existing?.metrics_counted) {
+      const office = updated.office_id ? await officeStore.getById(updated.office_id) : null;
+      if (office) {
+        const day = localDate(new Date(updated.started_at || Date.now()), office.timezone);
+        await metrics.increment(office.id, day, {
+          calls: 1,
+          booked: updated.outcome === 'booked' ? 1 : 0,
+          requested: ['requested', 'pending_confirmation'].includes(updated.outcome) ? 1 : 0,
+          messages: updated.outcome === 'message_taken' ? 1 : 0,
+          emergencies: updated.emergency_tier ? 1 : 0,
+          spanish_calls: updated.language === 'es' ? 1 : 0
+        });
+        await phi.upsertCall(id, { metrics_counted: true });
+      }
+    }
+  }
+  await phi.addEvent(id, `webhook.${event}`, null, {});
+}
+
+module.exports = { handleCallEvent };
