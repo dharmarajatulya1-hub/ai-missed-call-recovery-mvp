@@ -5,7 +5,7 @@
  */
 const { localDate } = require('../lib/time');
 
-async function handleCallEvent(payload, { phi, officeStore, metrics, recordings }) {
+async function handleCallEvent(payload, { phi, officeStore, metrics, recordings, alerter }) {
   const { event, call = {} } = payload;
   const id = call.call_id;
   if (!id) return;
@@ -61,8 +61,22 @@ async function handleCallEvent(payload, { phi, officeStore, metrics, recordings 
         await phi.upsertCall(id, { metrics_counted: true });
       }
     }
+    await sendAlert(updated, { phi, officeStore, alerter });
   }
   await phi.addEvent(id, `webhook.${event}`, null, {});
+}
+
+/** PHI-free "New call, view in Svaraa" email, once per call, after the summary exists. */
+async function sendAlert(callRow, { phi, officeStore, alerter }) {
+  if (!alerter || !callRow?.office_id || callRow.direction === 'outbound' || callRow.outcome === 'abandoned') return;
+  const office = await officeStore.getById(callRow.office_id);
+  if (!office || !office.alerts_enabled || !office.alert_email) return;
+  if (!(await phi.claimAlert(callRow.retell_call_id))) return; // already sent (Retell retries)
+  try {
+    await alerter.callAlert(office, { callLogId: callRow.id, urgent: !!callRow.emergency_tier });
+  } catch (e) {
+    require('../lib/log').warn('alert email failed', { office_id: office.id, error_code: e.code || e.name });
+  }
 }
 
 module.exports = { handleCallEvent };

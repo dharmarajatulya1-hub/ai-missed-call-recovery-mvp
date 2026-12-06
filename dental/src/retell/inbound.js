@@ -38,7 +38,7 @@ function buildDynamicVariables(office, now = new Date()) {
     payment_options: d.payment_options || 'Not provided',
     cancellation_policy: d.cancellation_policy || 'None',
     parking_notes: d.parking_notes || 'Not provided',
-    booking_mode: d.booking_mode === 'live' && d.nexhealth?.location_id ? 'live' : 'request',
+    booking_mode: office.booking_mode || 'request', // resolved from businesses.appointment_handling_enabled + booking_mode
     on_call_available: onCall.enabled && onCall.transfer_number ? 'yes' : 'no',
     emergency_policy: d.emergency_policy || 'Follow the triage tiers in your instructions.',
     approved_first_aid: list(d.approved_first_aid, 'None approved; do not give first-aid instructions'),

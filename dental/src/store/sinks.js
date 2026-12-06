@@ -15,8 +15,9 @@
  *   Production: upsert into Supabase public.dental_daily_metrics (PHI-free).
  */
 function createMemorySinks() {
-  const pages = []; const saved = []; const counters = new Map();
+  const pages = []; const saved = []; const counters = new Map(); const alerts = [];
   return {
+    alerter: { alerts, async callAlert(office, evt) { alerts.push({ office_id: office.id, to: office.alert_email, ...evt }); return true; } },
     notifier: { pages, async page(office, evt) { pages.push({ office_id: office.id, ...evt }); } },
     recordings: { saved, async save({ officeId, callId }) { const key = `recordings/${officeId}/${callId}.wav`; saved.push(key); return key; } },
     metrics: {

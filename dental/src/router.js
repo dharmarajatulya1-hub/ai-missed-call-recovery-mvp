@@ -9,6 +9,7 @@
  *   POST /retell/tools/:name    custom functions
  *   POST /nexhealth/webhook     appointment_insertion.complete | .failed
  *   GET  /healthz
+ *   GET  /app, /api/*           calls dashboard (src/dashboard/api.js, Cognito sign-in)
  */
 const { verifyRetellSignature } = require('./retell/verify');
 const { handleInbound } = require('./retell/inbound');
@@ -16,6 +17,7 @@ const { handleCallEvent } = require('./retell/events');
 const { runTool } = require('./tools');
 const log = require('./lib/log');
 const crypto = require('node:crypto');
+const { createDashboard } = require('./dashboard/api');
 
 const json = (status, obj) => ({ status, headers: { 'content-type': 'application/json' }, body: obj === undefined ? '' : JSON.stringify(obj) });
 
@@ -32,6 +34,7 @@ function safeEqual(a, b) {
 function createRouter(deps) {
   const { env } = deps;
   const now = deps.now || (() => new Date());
+  const dashboard = createDashboard(deps);
 
   function retellAuthorized(req) {
     if (env.DENTAL_SKIP_SIGNATURE === '1' && env.NODE_ENV !== 'production') return true;
@@ -43,6 +46,10 @@ function createRouter(deps) {
     const path = req.path.split('?')[0];
     try {
       if (req.method === 'GET' && path === '/healthz') return json(200, { ok: true });
+      if (path === '/app' || path === '/app/' || path.startsWith('/api/')) {
+        const res = await dashboard(req);
+        if (res) return res;
+      }
       if (req.method !== 'POST') return json(405, { error: 'method_not_allowed' });
 
       if (path.startsWith('/retell/')) {

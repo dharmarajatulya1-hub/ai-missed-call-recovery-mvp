@@ -15,10 +15,11 @@ Everything runs against in-memory mocks. Zero npm dependencies, Node 18+.
 
 ```bash
 cd dental
-npm test           # 24 tests: signatures, inbound vars, booking, emergencies, events, TCPA gate, SMS
+npm test           # 32 tests: signatures, inbound vars, booking, emergencies, events, TCPA gate, SMS
 npm run simulate   # narrated fake calls: new-patient booking + after-hours knocked-out tooth
 npm run dev        # local server on :8787 with mocks (signature check off; never in production)
 PUBLIC_BASE_URL=https://your-api npm run print-agent   # Retell LLM + agent JSON to create
+npm run demo:dashboard # calls dashboard with made-up calls on http://localhost:8787/app
 ```
 
 ## What's here
@@ -32,6 +33,9 @@ PUBLIC_BASE_URL=https://your-api npm run print-agent   # Retell LLM + agent JSON
 | `src/retell/events.js` | `call_started` / `call_ended` / `call_analyzed` → PHI call log, recording copy, PHI-free counters |
 | `src/tools/index.js` | Tool handlers: lookup_patient, find_open_slots, book_appointment, get_upcoming_appointments, request_change, escalate_emergency, take_message, record_sms_consent, verify_identity, record_opt_out |
 | `src/nexhealth/client.js` / `mock.js` | NexHealth API client and an in-memory twin (async PMS write-back simulated) |
+| `src/lib/booking-mode.js` | Book vs. take a request, from `businesses.appointment_handling_enabled` + `booking_mode` (see `docs/DASHBOARD.md`) |
+| `src/dashboard/*` | Calls dashboard page + API (Cognito sign-in, per-office access, follow-up status, access audit) |
+| `src/notify/email.js` | "New call, view in Svaraa" email with no patient details |
 | `src/outbound/eligibility.js` | TCPA gate: consent scope, opt-outs, 9am–8pm local, no Sundays, 1/day and 3/week caps, STOP keywords |
 | `src/store/*` | Office store (Supabase REST) and PHI store (memory + Postgres via injected `query`) |
 | `sql/001_phi_schema.sql` | PHI schema for RDS: call_logs, call_events, messages, booking_attempts, contact_consents, opt_outs, outreach_attempts, access_log |
@@ -59,6 +63,6 @@ PUBLIC_BASE_URL=https://your-api npm run print-agent   # Retell LLM + agent JSON
    S3 recording copy, BAA-covered SMS pager, Supabase metrics upsert.
 3. Verify field names marked `VERIFY` against the free NexHealth sandbox and Retell's API reference.
 4. Dentist approves triage tiers and first-aid lines per office.
-5. Staff inbox (messages, booking requests, call logs) behind login + MFA.
+5. ~~Staff inbox behind login + MFA~~: done, see `docs/DASHBOARD.md` (needs the Cognito pool created).
 
 See `docs/MIGRATION.md` for the full plan, BAA checklist and data-flow map.

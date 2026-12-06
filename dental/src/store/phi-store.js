@@ -11,18 +11,25 @@
  *   addConsent(c) / activeConsent(officeId, phone, channel, scope) / revokeConsent(officeId, phone, source)
  *   addOptOut(officeId, phone, channel, source) / isOptedOut(officeId, phone, channel)
  *   addOutreach(a) / outreachCount(officeId, phone, sinceIso)
+ *   Dashboard: listCalls(officeIds, {status, limit, before}) / getCallById(id) / callDetail(retellCallId)
+ *              setFollowUp(id, status, staffId) / staffBySub(sub) / logAccess(entry) / claimAlert(retellCallId)
  */
 
 const crypto = require('node:crypto');
 const SCOPE_RANK = { appointments: 1, appointments_and_recall: 2, marketing: 3 };
 
-function createMemoryPhiStore() {
+const FOLLOW_UP = ['none', 'open', 'booked', 'called_back', 'closed'];
+const LIST_COLUMNS = ['id', 'office_id', 'retell_call_id', 'direction', 'from_number', 'started_at', 'duration_seconds', 'caller_name',
+  'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language'];
+const pick = (o, cols) => Object.fromEntries(cols.map((c) => [c, o[c] ?? null]));
+
+function createMemoryPhiStore({ staff = [] } = {}) {
   const calls = new Map(); const events = []; const refs = new Map();
-  const messages = []; const bookings = []; const consents = []; const optOuts = []; const outreach = [];
+  const messages = []; const bookings = []; const consents = []; const optOuts = []; const outreach = []; const access = [];
   return {
-    _dump: () => ({ calls: [...calls.values()], events, messages, bookings, consents, optOuts, outreach }),
+    _dump: () => ({ calls: [...calls.values()], events, messages, bookings, consents, optOuts, outreach, access }),
     async upsertCall(id, patch) {
-      const cur = calls.get(id) || { retell_call_id: id, created_at: new Date().toISOString() };
+      const cur = calls.get(id) || { id: crypto.randomUUID(), retell_call_id: id, follow_up_status: 'none', created_at: new Date().toISOString() };
       const next = { ...cur, ...patch, updated_at: new Date().toISOString() };
       calls.set(id, next); return next;
     },
@@ -56,6 +63,34 @@ function createMemoryPhiStore() {
     async outreachCount(officeId, phone, sinceIso) {
       return outreach.filter((a) => a.office_id === officeId && a.phone_e164 === phone &&
         ['sent', 'delivered', 'answered', 'voicemail'].includes(a.status) && a.created_at >= sinceIso).length;
+    },
+    async listCalls(officeIds, { status, limit = 50, before } = {}) {
+      const ts = (c) => c.started_at || c.created_at;
+      return [...calls.values()]
+        .filter((c) => officeIds.includes(c.office_id) && (!status || c.follow_up_status === status) && (!before || ts(c) < before))
+        .sort((a, b) => (ts(a) < ts(b) ? 1 : -1)).slice(0, limit).map((c) => pick(c, LIST_COLUMNS));
+    },
+    async getCallById(id) { return [...calls.values()].find((c) => c.id === id) || null; },
+    async callDetail(retellCallId) {
+      return {
+        requests: bookings.filter((b) => b.retell_call_id === retellCallId),
+        messages: messages.filter((m) => m.retell_call_id === retellCallId)
+      };
+    },
+    async setFollowUp(id, status, staffId) {
+      if (!FOLLOW_UP.includes(status)) throw new Error('bad status');
+      const c = [...calls.values()].find((x) => x.id === id);
+      if (!c) return null;
+      Object.assign(c, { follow_up_status: status, follow_up_by: staffId, follow_up_at: new Date().toISOString() });
+      messages.filter((m) => m.retell_call_id === c.retell_call_id).forEach((m) => { m.status = status === 'open' ? 'new' : 'done'; });
+      return c;
+    },
+    async staffBySub(sub) { return staff.filter((x) => x.cognito_sub === sub && x.active !== false); },
+    async logAccess(e) { access.push({ created_at: new Date().toISOString(), ...e }); },
+    async claimAlert(retellCallId) {
+      const c = calls.get(retellCallId);
+      if (!c || c.alert_sent_at) return false;
+      c.alert_sent_at = new Date().toISOString(); return true;
     }
   };
 }
@@ -66,7 +101,7 @@ function createMemoryPhiStore() {
  */
 const CALL_COLUMNS = new Set(['office_id', 'direction', 'from_number', 'to_number', 'started_at', 'ended_at', 'duration_seconds',
   'disconnection_reason', 'language', 'intent', 'outcome', 'emergency_tier', 'nexhealth_patient_id', 'summary', 'transcript',
-  'recording_s3_key', 'sentiment', 'metrics_counted', 'purge_after']);
+  'recording_s3_key', 'sentiment', 'metrics_counted', 'purge_after', 'caller_name', 'reason', 'follow_up_status']);
 
 function createPostgresPhiStore({ query }) {
   const one = async (sql, p) => (await query(sql, p)).rows[0] || null;
@@ -87,8 +122,10 @@ function createPostgresPhiStore({ query }) {
     addMessage: (m) => one(`insert into phi.messages (office_id, retell_call_id, reason, urgency, caller_name, callback_number, note, preferred_language)
       values ($1,$2,$3,$4,$5,$6,$7,$8) returning *`, [m.office_id, m.retell_call_id, m.reason, m.urgency, m.caller_name, m.callback_number, m.note, m.preferred_language]),
     listMessages: async (officeId) => (await query('select * from phi.messages where office_id=$1 order by created_at desc', [officeId])).rows,
-    saveBooking: (b) => one(`insert into phi.booking_attempts (office_id, retell_call_id, nexhealth_appointment_id, nexhealth_patient_id, appointment_kind, start_time, preferred_times, status)
-      values ($1,$2,$3,$4,$5,$6,$7,$8) returning *`, [b.office_id, b.retell_call_id, b.nexhealth_appointment_id, b.nexhealth_patient_id, b.appointment_kind, b.start_time, JSON.stringify(b.preferred_times || null), b.status]),
+    saveBooking: (b) => one(`insert into phi.booking_attempts (office_id, retell_call_id, nexhealth_appointment_id, nexhealth_patient_id, appointment_kind, start_time, preferred_times, status,
+        patient_name, callback_number, is_new_patient, insurance_carrier, reason)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning *`, [b.office_id, b.retell_call_id, b.nexhealth_appointment_id, b.nexhealth_patient_id, b.appointment_kind, b.start_time,
+      JSON.stringify(b.preferred_times || null), b.status, b.patient_name || null, b.callback_number || null, b.is_new_patient ?? null, b.insurance_carrier || null, b.reason || null]),
     updateBookingByAppointment: (a, p) => one('update phi.booking_attempts set status=coalesce($2,status), failure_reason=$3, updated_at=now() where nexhealth_appointment_id=$1 returning *', [String(a), p.status, p.failure_reason || null]),
     getBookingByAppointment: (a) => one('select * from phi.booking_attempts where nexhealth_appointment_id=$1', [String(a)]),
     addConsent: (c) => one(`insert into phi.contact_consents (office_id, phone_e164, channel, scope, consent_type, source, evidence_ref, disclosure_text)
@@ -103,7 +140,32 @@ function createPostgresPhiStore({ query }) {
     addOutreach: (a) => query('insert into phi.outreach_attempts (office_id, campaign, phone_e164, nexhealth_patient_id, channel, status, block_reason, retell_call_id) values ($1,$2,$3,$4,$5,$6,$7,$8)',
       [a.office_id, a.campaign, a.phone_e164, a.nexhealth_patient_id, a.channel, a.status, a.block_reason, a.retell_call_id]),
     outreachCount: async (o, p, since) => Number((await one(`select count(*)::int n from phi.outreach_attempts where office_id=$1 and phone_e164=$2
-      and status in ('sent','delivered','answered','voicemail') and created_at >= $3`, [o, p, since]))?.n || 0)
+      and status in ('sent','delivered','answered','voicemail') and created_at >= $3`, [o, p, since]))?.n || 0),
+
+    // ---- Dashboard ----
+    listCalls: async (officeIds, { status, limit = 50, before } = {}) => (await query(
+      `select ${LIST_COLUMNS.join(', ')} from phi.call_logs
+        where office_id = any($1::uuid[]) and ($2::text is null or follow_up_status = $2)
+          and ($3::timestamptz is null or coalesce(started_at, created_at) < $3)
+        order by coalesce(started_at, created_at) desc limit $4`,
+      [officeIds, status || null, before || null, Math.min(Number(limit) || 50, 200)])).rows,
+    getCallById: (id) => one('select * from phi.call_logs where id = $1', [id]),
+    callDetail: async (rid) => ({
+      requests: (await query('select * from phi.booking_attempts where retell_call_id = $1 order by created_at', [rid])).rows,
+      messages: (await query('select * from phi.messages where retell_call_id = $1 order by created_at', [rid])).rows
+    }),
+    setFollowUp: async (id, status, staffId) => {
+      if (!FOLLOW_UP.includes(status)) throw new Error('bad status');
+      const c = await one(`update phi.call_logs set follow_up_status=$2, follow_up_by=$3, follow_up_at=now(), updated_at=now()
+        where id=$1 returning *`, [id, status, staffId]);
+      if (c) await query(`update phi.messages set status=$2, handled_by=$3, updated_at=now() where retell_call_id=$1`,
+        [c.retell_call_id, status === 'open' ? 'new' : 'done', staffId]);
+      return c;
+    },
+    staffBySub: async (sub) => (await query('select * from phi.staff_members where cognito_sub=$1 and active', [sub])).rows,
+    logAccess: (e) => query('insert into phi.access_log (actor, action, target_type, target_id, ip) values ($1,$2,$3,$4,$5)',
+      [e.actor, e.action, e.target_type, e.target_id, e.ip || null]),
+    claimAlert: async (rid) => !!(await one('update phi.call_logs set alert_sent_at=now() where retell_call_id=$1 and alert_sent_at is null returning id', [rid]))
   };
 }
 

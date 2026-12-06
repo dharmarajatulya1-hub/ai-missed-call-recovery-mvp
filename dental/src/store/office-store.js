@@ -4,6 +4,8 @@
  * is needed. Shape documented in fixtures/offices.json.
  */
 
+const { resolveBookingMode } = require('../lib/booking-mode');
+
 function normalizeOffice(business, phoneNumber) {
   const d = business?.ai_config?.dental || {};
   return {
@@ -13,19 +15,28 @@ function normalizeOffice(business, phoneNumber) {
     timezone: business.timezone || 'America/New_York',
     business_hours: business.business_hours,
     active: business.active !== false,
+    booking_mode: resolveBookingMode(business, d), // 'live' | 'request'
+    alert_email: business.email || null,
+    alerts_enabled: business.call_summary_email_enabled !== false,
     dental: d
   };
 }
 
+/** Fixtures use the flat shape { id, name, phone, ..., dental }; wrap it like a businesses row. */
+function fixtureToBusiness(o) {
+  return { ...o, ai_config: { ...(o.ai_config || {}), dental: o.dental || o.ai_config?.dental || {} } };
+}
+
 function createMemoryOfficeStore(offices) {
+  offices = offices.map(fixtureToBusiness);
   return {
     async getByNumber(e164) {
       const o = offices.find((x) => x.phone === e164);
-      return o ? { ...o } : null;
+      return o ? normalizeOffice(o, e164) : null;
     },
     async getById(id) {
       const o = offices.find((x) => x.id === id);
-      return o ? { ...o } : null;
+      return o ? normalizeOffice(o, o.phone) : null;
     }
   };
 }
@@ -33,7 +44,7 @@ function createMemoryOfficeStore(offices) {
 /** Reads via Supabase PostgREST with the service key. Selects office columns only. */
 function createSupabaseOfficeStore({ url, serviceKey, fetchImpl = globalThis.fetch }) {
   const headers = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` };
-  const cols = 'id,name,timezone,business_hours,ai_config,active';
+  const cols = 'id,name,email,timezone,business_hours,ai_config,active,appointment_handling_enabled,booking_mode,call_summary_email_enabled';
   return {
     async getByNumber(e164) {
       const q = `${url}/rest/v1/business_phone_numbers?select=phone_number,business:businesses(${cols})` +
