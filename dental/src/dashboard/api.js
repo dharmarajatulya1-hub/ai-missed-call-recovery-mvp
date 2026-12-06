@@ -7,12 +7,20 @@
  *   GET  /api/calls?status=&office_id=&before=&limit=
  *   GET  /api/calls/:id                one call: summary, transcript, requests, messages
  *   POST /api/calls/:id/follow-up      { "status": "booked" | "called_back" | "closed" | "open" }
+ *   GET  /api/admin/usage?days=30      Svaraa admins only (Cognito group "svaraa-admins"): calls, minutes,
+ *                                      Retell cost, LLM tokens and latency across ALL offices. PHI-free:
+ *                                      no caller numbers, names, summaries or transcripts.
  *
  * Every /api request needs "Authorization: Bearer <Cognito access token>".
  * Access is per office via phi.staff_members; every read and change is written
  * to phi.access_log (HIPAA access audit).
  */
 const { dashboardPage } = require('./page');
+const { usageFrom } = require('../retell/events');
+const { localDate } = require('../lib/time');
+
+const ADMIN_GROUP = 'svaraa-admins';
+const BACKFILL_PER_REQUEST = 10;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SET_STATUS = ['open', 'booked', 'called_back', 'closed'];
@@ -42,9 +50,91 @@ function createDashboard(deps) {
     if (!m || !verifyToken) return null;
     const claims = await verifyToken(m[1]);
     if (!claims?.sub) return null;
+    const groups = claims['cognito:groups'] || [];
+    const isAdmin = Array.isArray(groups) && groups.includes(ADMIN_GROUP);
     const memberships = await phi.staffBySub(claims.sub);
-    if (!memberships.length) return null;
-    return { sub: claims.sub, staffId: memberships[0].id, email: memberships[0].email, memberships };
+    if (!memberships.length && !isAdmin) return null;
+    return { sub: claims.sub, staffId: memberships[0]?.id || claims.sub, email: memberships[0]?.email || claims.username || '', memberships, isAdmin };
+  }
+
+  // Retell GET /v2/get-call, used to fill usage for calls whose webhook lacked it.
+  const fetchRetellCall = deps.fetchRetellCall || (env.RETELL_API_KEY && env.DENTAL_MOCKS !== '1'
+    ? async (id) => {
+      const res = await fetch(`https://api.retellai.com/v2/get-call/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${env.RETELL_API_KEY}` } });
+      return res.ok ? res.json() : null;
+    }
+    : null);
+
+  async function adminUsage(days) {
+    const tz = env.ADMIN_TIMEZONE || 'America/New_York';
+    const now = deps.now ? deps.now() : new Date();
+    const since = new Date(now.getTime() - days * 86400000).toISOString();
+    let rows = await phi.usageSince(since);
+
+    // Self-heal: fetch usage from Retell for finished calls that don't have it yet.
+    if (fetchRetellCall) {
+      const missing = rows.filter((r) => r.cost_cents == null && r.duration_seconds != null && r.retell_call_id).slice(0, BACKFILL_PER_REQUEST);
+      for (const r of missing) {
+        try {
+          const c = await fetchRetellCall(r.retell_call_id);
+          const u = c ? usageFrom(c) : {};
+          if (Object.keys(u).length) { await phi.upsertCall(r.retell_call_id, u); Object.assign(r, u); }
+        } catch { /* leave it for the next load */ }
+      }
+    }
+
+    const names = new Map();
+    for (const id of new Set(rows.map((r) => r.office_id).filter(Boolean))) names.set(id, (await officeStore.getById(id))?.name || 'Unknown office');
+    const usd = (cents) => Math.round((cents || 0)) / 100;
+    const median = (xs) => { const v = xs.filter((x) => typeof x === 'number').sort((a, b) => a - b); return v.length ? v[Math.floor((v.length - 1) / 2)] : null; };
+    const bump = (map, key, init) => { if (!map.has(key)) map.set(key, init()); return map.get(key); };
+
+    const totals = { calls: rows.length, seconds: 0, cost_cents: 0, calls_with_cost: 0, llm_tokens: 0, calls_with_tokens: 0 };
+    const byDay = new Map(); const byOffice = new Map(); const byProduct = new Map(); const outcomes = {}; const disconnections = {};
+    for (const r of rows) {
+      const sec = Number(r.duration_seconds) || 0; const cents = typeof r.cost_cents === 'number' ? r.cost_cents : null;
+      totals.seconds += sec;
+      if (cents != null) { totals.cost_cents += cents; totals.calls_with_cost++; }
+      if (typeof r.llm_tokens === 'number') { totals.llm_tokens += r.llm_tokens; totals.calls_with_tokens++; }
+      const d = bump(byDay, localDate(new Date(r.started_at), tz), () => ({ calls: 0, seconds: 0, cost_cents: 0 }));
+      d.calls++; d.seconds += sec; d.cost_cents += cents || 0;
+      const o = bump(byOffice, r.office_id || 'unknown', () => ({ calls: 0, seconds: 0, cost_cents: 0, llm_tokens: 0, follow_up: 0, urgent: 0 }));
+      o.calls++; o.seconds += sec; o.cost_cents += cents || 0; o.llm_tokens += r.llm_tokens || 0;
+      if (r.follow_up_status && r.follow_up_status !== 'none') o.follow_up++;
+      if (r.emergency_tier) o.urgent++;
+      for (const p of r.cost_products || []) bump(byProduct, p.product, () => ({ cents: 0 })).cents += Number(p.cents) || 0;
+      outcomes[r.outcome || 'none'] = (outcomes[r.outcome || 'none'] || 0) + 1;
+      if (r.disconnection_reason) disconnections[r.disconnection_reason] = (disconnections[r.disconnection_reason] || 0) + 1;
+    }
+    const minutes = totals.seconds / 60;
+    return {
+      range: { since, days, timezone: tz },
+      totals: {
+        calls: totals.calls,
+        minutes: Math.round(minutes * 10) / 10,
+        avg_duration_seconds: totals.calls ? Math.round(totals.seconds / totals.calls) : 0,
+        cost_usd: usd(totals.cost_cents),
+        cost_per_call_usd: totals.calls_with_cost ? usd(totals.cost_cents / totals.calls_with_cost) : null,
+        cost_per_minute_usd: minutes ? usd(totals.cost_cents / minutes) : null,
+        calls_with_cost: totals.calls_with_cost,
+        llm_tokens: totals.llm_tokens,
+        avg_tokens_per_call: totals.calls_with_tokens ? Math.round(totals.llm_tokens / totals.calls_with_tokens) : null,
+        latency_p50_ms: median(rows.map((r) => r.latency_p50_ms))
+      },
+      by_day: [...byDay].map(([date, v]) => ({ date, calls: v.calls, minutes: Math.round(v.seconds / 6) / 10, cost_usd: usd(v.cost_cents) }))
+        .sort((a, b) => (a.date < b.date ? -1 : 1)),
+      by_office: [...byOffice].map(([id, v]) => ({ office_id: id, name: names.get(id) || 'Unknown office', calls: v.calls,
+        minutes: Math.round(v.seconds / 6) / 10, cost_usd: usd(v.cost_cents), llm_tokens: v.llm_tokens, follow_ups: v.follow_up, urgent: v.urgent }))
+        .sort((a, b) => b.calls - a.calls),
+      by_product: [...byProduct].map(([product, v]) => ({ product, cost_usd: usd(v.cents) })).sort((a, b) => b.cost_usd - a.cost_usd),
+      outcomes, disconnections,
+      calls: rows.sort((a, b) => (a.started_at < b.started_at ? 1 : -1)).slice(0, 200).map((r) => ({
+        id: r.id, started_at: r.started_at, office: names.get(r.office_id) || 'Unknown office', duration_seconds: r.duration_seconds,
+        cost_usd: typeof r.cost_cents === 'number' ? r.cost_cents / 100 : null, llm_tokens: r.llm_tokens ?? null, llm_requests: r.llm_requests ?? null,
+        latency_p50_ms: r.latency_p50_ms ?? null, intent: r.intent, outcome: r.outcome, follow_up_status: r.follow_up_status,
+        disconnection_reason: r.disconnection_reason, language: r.language, direction: r.direction
+      }))
+    };
   }
 
   const audit = (user, action, type, id, req) =>
@@ -82,7 +172,18 @@ function createDashboard(deps) {
         const o = await officeStore.getById(m.office_id);
         offices.push({ id: m.office_id, name: o?.name || 'Office', role: m.role, booking_mode: o?.booking_mode || 'request' });
       }
-      return json(200, { email: user.email, offices });
+      return json(200, { email: user.email, offices, is_admin: user.isAdmin });
+    }
+
+    if (path.startsWith('/api/admin/')) {
+      if (!user.isAdmin) return json(403, { error: 'forbidden' });
+      if (req.method === 'GET' && path === '/api/admin/usage') {
+        const days = Math.min(Math.max(Number(parseQuery(req.path).days) || 30, 1), 90);
+        const out = await adminUsage(days);
+        await audit(user, 'admin_usage', 'all_offices', `days=${days}`, req);
+        return json(200, out);
+      }
+      return json(404, { error: 'not_found' });
     }
 
     if (req.method === 'GET' && path === '/api/calls') {

@@ -67,12 +67,26 @@ function dashboardPage(cfg) {
   .box { border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:8px; }
   pre.transcript { white-space:pre-wrap; font-family:inherit; font-size:13px; line-height:1.5; background:#fafafa; border:1px solid var(--line); border-radius:10px; padding:12px; max-height:360px; overflow:auto; }
   .notice { margin:80px auto; max-width:420px; text-align:center; color:var(--muted); }
-  @media (max-width: 760px) { .stats { grid-template-columns:repeat(2, 1fr); } .hide-sm { display:none; } main { padding:12px; } }
+  .tabs { display:flex; gap:4px; }
+  .tabs button { border:none; background:none; padding:6px 10px; color:var(--muted); border-radius:8px; }
+  .tabs button[aria-pressed="true"] { color:var(--ink); background:var(--gray-soft); font-weight:600; }
+  .stats.wide { grid-template-columns:repeat(4, minmax(0,1fr)); }
+  .stat .h { color:var(--muted); font-size:12px; margin-top:2px; }
+  .grid2 { display:grid; grid-template-columns:2fr 1fr; gap:12px; margin-bottom:16px; }
+  .card h4 { margin:0; padding:12px 14px; font-size:13px; border-bottom:1px solid var(--line); }
+  .bars { display:flex; align-items:flex-end; gap:3px; height:160px; padding:14px; }
+  .bars .b { flex:1; background:var(--brand); border-radius:3px 3px 0 0; min-height:2px; opacity:.85; }
+  .bars .b:hover { opacity:1; }
+  .axis { display:flex; justify-content:space-between; padding:0 14px 10px; color:var(--muted); font-size:11px; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .note { color:var(--muted); font-size:12px; margin:8px 0 0; }
+  @media (max-width: 760px) { .stats, .stats.wide { grid-template-columns:repeat(2, 1fr); } .grid2 { grid-template-columns:1fr; } .hide-sm { display:none; } main { padding:12px; } }
 </style>
 </head>
 <body>
 <header>
   <div class="logo">Svaraa</div>
+  <nav class="tabs" id="tabs" hidden><button data-view="calls" aria-pressed="true">Calls</button><button data-view="admin" aria-pressed="false">Usage &amp; cost</button></nav>
   <select id="office" aria-label="Office"></select>
   <div class="spacer"></div>
   <span class="who" id="who"></span>
@@ -103,6 +117,27 @@ function dashboardPage(cfg) {
       <div class="more" id="more" hidden><button id="loadmore">Load older calls</button></div>
     </div>
   </div>
+  <div id="admin" hidden>
+    <div class="filters" id="range">
+      <button class="chip" data-days="1" aria-pressed="false">Today</button>
+      <button class="chip" data-days="7" aria-pressed="false">7 days</button>
+      <button class="chip" data-days="30" aria-pressed="true">30 days</button>
+      <button class="chip" data-days="90" aria-pressed="false">90 days</button>
+    </div>
+    <div class="stats wide" id="a-stats"></div>
+    <div class="grid2">
+      <div class="card"><h4 id="a-chart-title">Calls per day</h4><div class="bars" id="a-bars"></div><div class="axis" id="a-axis"></div></div>
+      <div class="card"><h4>Retell cost by component</h4><table><tbody id="a-products"></tbody></table></div>
+    </div>
+    <div class="card" style="margin-bottom:16px"><h4>By office</h4>
+      <table><thead><tr><th>Office</th><th class="num">Calls</th><th class="num">Minutes</th><th class="num">Cost</th><th class="num hide-sm">Tokens</th><th class="num hide-sm">Follow-ups</th><th class="num hide-sm">Urgent</th></tr></thead><tbody id="a-offices"></tbody></table>
+    </div>
+    <div class="card"><h4>Calls</h4>
+      <table><thead><tr><th>When</th><th>Office</th><th class="num">Length</th><th class="num">Cost</th><th class="num hide-sm">Tokens</th><th class="num hide-sm">Latency p50</th><th class="hide-sm">Intent</th><th class="hide-sm">Ended by</th></tr></thead><tbody id="a-calls"></tbody></table>
+      <div class="empty" id="a-empty" hidden>No calls in this range.</div>
+    </div>
+    <p class="note">Cost is what Retell bills per call (voice, LLM, transcription). Twilio minutes and AWS aren't included. No patient details are shown on this page.</p>
+  </div>
 </main>
 <aside id="panel" aria-hidden="true">
   <div class="head"><div style="flex:1"><h2 id="p-title"></h2><div class="sub" id="p-sub"></div></div><button id="p-close" aria-label="Close">✕</button></div>
@@ -117,7 +152,7 @@ function dashboardPage(cfg) {
   const ss = sessionStorage;
   const $ = (id) => document.getElementById(id);
   const el = (tag, props = {}, ...kids) => { const n = document.createElement(tag); Object.assign(n, props); for (const k of kids) if (k != null) n.append(k); return n; };
-  let state = { offices: [], office: '', status: 'open', calls: [], openId: null };
+  let state = { offices: [], office: '', status: 'open', calls: [], openId: null, view: 'calls', days: 30, isAdmin: false };
 
   // ---------- Auth (Cognito hosted sign-in, code + PKCE) ----------
   const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
@@ -271,10 +306,53 @@ function dashboardPage(cfg) {
     await openCall(id);
   }
 
+  // ---------- Admin: usage & cost (Svaraa staff only, PHI-free) ----------
+  const money = (v) => v == null ? '–' : '$' + (v < 1 && v > 0 ? v.toFixed(3) : v.toFixed(2));
+  const num = (v) => v == null ? '–' : Number(v).toLocaleString();
+  const mmss = (s) => s == null ? '–' : Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
+  const PRODUCT = { retell_voice_engine: 'Voice engine', platform_tts: 'Text-to-speech', elevenlabs_tts: 'Voice (ElevenLabs)', retell_platform: 'Retell platform',
+    gpt_4_1: 'LLM (GPT-4.1)', 'gpt-4.1': 'LLM (GPT-4.1)', gpt_4_1_mini: 'LLM (GPT-4.1 mini)', llm_token_surcharge: 'LLM long-prompt surcharge' };
+  const ENDED = { user_hangup: 'Caller', agent_hangup: 'Agent', call_transfer: 'Transferred', inactivity: 'Silence', error_llm_websocket_open: 'Error' };
+  async function loadAdmin() {
+    const u = await api('/api/admin/usage?days=' + state.days);
+    const t = u.totals;
+    const stat = (n, l, h) => el('div', { className: 'stat' }, el('div', { className: 'n', textContent: n }), el('div', { className: 'l', textContent: l }), h ? el('div', { className: 'h', textContent: h }) : null);
+    $('a-stats').replaceChildren(
+      stat(num(t.calls), 'Calls', t.avg_duration_seconds ? 'avg ' + mmss(t.avg_duration_seconds) : ''),
+      stat(num(t.minutes), 'Minutes'),
+      stat(money(t.cost_usd), 'Retell cost', t.calls_with_cost < t.calls ? (t.calls - t.calls_with_cost) + ' calls not priced yet' : ''),
+      stat(money(t.cost_per_call_usd), 'Cost per call', t.cost_per_minute_usd != null ? money(t.cost_per_minute_usd) + ' / min' : ''),
+      stat(num(t.llm_tokens), 'LLM tokens', t.avg_tokens_per_call != null ? num(t.avg_tokens_per_call) + ' / call' : ''),
+      stat(t.latency_p50_ms != null ? (t.latency_p50_ms / 1000).toFixed(2) + 's' : '–', 'Response latency', 'median p50'),
+      stat(num(u.by_office.length), 'Offices with calls'),
+      stat(num(u.outcomes.abandoned || 0), 'Early hang-ups', 'caller left before talking'));
+    // Calls per day (bars), cost in the tooltip.
+    const max = Math.max(1, ...u.by_day.map((d) => d.calls));
+    $('a-bars').replaceChildren(...u.by_day.map((d) => el('div', { className: 'b', title: d.date + ': ' + d.calls + ' calls, ' + d.minutes + ' min, ' + money(d.cost_usd), style: 'height:' + Math.max(2, d.calls / max * 100) + '%' })));
+    $('a-axis').replaceChildren(el('span', { textContent: u.by_day[0]?.date || '' }), el('span', { textContent: u.by_day.length > 1 ? u.by_day[u.by_day.length - 1].date : '' }));
+    $('a-products').replaceChildren(...(u.by_product.length ? u.by_product.map((p) => el('tr', {}, el('td', { textContent: PRODUCT[p.product] || p.product.replace(/_/g, ' ') }), el('td', { className: 'num', textContent: money(p.cost_usd) })))
+      : [el('tr', {}, el('td', { className: 'sub', textContent: 'No priced calls yet' }))]));
+    $('a-offices').replaceChildren(...u.by_office.map((o) => el('tr', {}, el('td', { textContent: o.name }), el('td', { className: 'num', textContent: num(o.calls) }),
+      el('td', { className: 'num', textContent: num(o.minutes) }), el('td', { className: 'num', textContent: money(o.cost_usd) }),
+      el('td', { className: 'num hide-sm', textContent: num(o.llm_tokens) }), el('td', { className: 'num hide-sm', textContent: num(o.follow_ups) }), el('td', { className: 'num hide-sm', textContent: num(o.urgent) }))));
+    $('a-empty').hidden = u.calls.length > 0;
+    $('a-calls').replaceChildren(...u.calls.map((c) => el('tr', {}, el('td', { textContent: fmtWhen(c.started_at) }), el('td', { textContent: c.office }),
+      el('td', { className: 'num', textContent: mmss(c.duration_seconds) }), el('td', { className: 'num', textContent: money(c.cost_usd) }),
+      el('td', { className: 'num hide-sm', textContent: num(c.llm_tokens) }), el('td', { className: 'num hide-sm', textContent: c.latency_p50_ms != null ? c.latency_p50_ms + ' ms' : '–' }),
+      el('td', { className: 'hide-sm', textContent: (c.intent || '').replace(/_/g, ' ') }), el('td', { className: 'hide-sm', textContent: ENDED[c.disconnection_reason] || (c.disconnection_reason || '').replace(/_/g, ' ') }))));
+  }
+  function setView(v) {
+    state.view = v;
+    for (const b of $('tabs').children) b.setAttribute('aria-pressed', String(b.dataset.view === v));
+    $('app').hidden = v !== 'calls'; $('admin').hidden = v !== 'admin';
+    $('office').style.visibility = v === 'calls' ? '' : 'hidden';
+    if (v === 'admin') loadAdmin().catch((e) => { $('a-stats').replaceChildren(el('div', { className: 'sub', textContent: 'Could not load usage (' + e.message + ')' })); });
+  }
+
   // ---------- Boot ----------
   async function boot() {
     const me = await api('/api/me');
-    state.offices = me.offices;
+    state.offices = me.offices; state.isAdmin = !!me.is_admin;
     $('who').textContent = me.email;
     const sel = $('office');
     if (me.offices.length > 1) sel.append(el('option', { value: '', textContent: 'All locations (' + me.offices.length + ')' }));
@@ -289,11 +367,21 @@ function dashboardPage(cfg) {
     $('loadmore').onclick = () => loadCalls(true);
     $('p-close').onclick = closePanel;
     $('signout').onclick = signOut;
-    $('notice').hidden = true; $('app').hidden = false;
+    $('notice').hidden = true;
+    if (state.isAdmin) {
+      $('tabs').hidden = me.offices.length === 0;
+      for (const b of $('tabs').children) b.onclick = () => setView(b.dataset.view);
+      for (const chip of $('range').children) chip.onclick = () => {
+        for (const c of $('range').children) c.setAttribute('aria-pressed', String(c === chip));
+        state.days = Number(chip.dataset.days); loadAdmin();
+      };
+    }
+    if (!me.offices.length) { setView('admin'); return; } // Svaraa admin with no office of their own
+    $('app').hidden = false;
     await refresh();
     const m = /call=([0-9a-f-]{36})/.exec(location.hash);
     if (m) openCall(m[1]).catch(() => {});
-    setInterval(() => { if (!document.hidden) refresh(); }, 60000);
+    setInterval(() => { if (!document.hidden) (state.view === 'admin' ? loadAdmin() : refresh()).catch(() => {}); }, 60000);
   }
   const refresh = () => Promise.all([loadCalls(), loadStats()]);
   boot().catch((e) => { $('notice').hidden = false; $('notice').textContent = 'Could not load your calls. Refresh to try again. (' + e.message + ')'; });

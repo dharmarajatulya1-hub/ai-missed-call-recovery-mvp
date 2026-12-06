@@ -5,6 +5,30 @@
  */
 const { localDate } = require('../lib/time');
 
+/**
+ * PHI-free usage numbers from a Retell call object (present on call_ended /
+ * call_analyzed and on GET /v2/get-call). call_cost.combined_cost is in cents.
+ */
+function usageFrom(call) {
+  const out = {};
+  const cost = call.call_cost;
+  if (cost && typeof cost.combined_cost === 'number') {
+    out.cost_cents = Math.round(cost.combined_cost * 1000) / 1000;
+    out.cost_products = (cost.product_costs || []).map((p) => ({ product: String(p.product), cents: Number(p.cost) || 0 }));
+  }
+  const tok = call.llm_token_usage;
+  if (tok && Array.isArray(tok.values)) {
+    out.llm_tokens = tok.values.reduce((a, b) => a + (Number(b) || 0), 0);
+    out.llm_requests = tok.num_requests ?? tok.values.length;
+  }
+  const e2e = call.latency?.e2e;
+  if (e2e && typeof e2e.p50 === 'number') {
+    out.latency_p50_ms = Math.round(e2e.p50);
+    if (typeof e2e.p90 === 'number') out.latency_p90_ms = Math.round(e2e.p90);
+  }
+  return out;
+}
+
 const ACTIONABLE_INTENTS = new Set(['new_patient', 'existing_booking', 'reschedule_cancel', 'insurance', 'emergency', 'billing', 'records']);
 
 async function handleCallEvent(payload, { phi, officeStore, metrics, recordings, alerter }) {
@@ -29,7 +53,8 @@ async function handleCallEvent(payload, { phi, officeStore, metrics, recordings,
       ended_at: call.end_timestamp ? new Date(call.end_timestamp).toISOString() : new Date().toISOString(),
       duration_seconds: call.start_timestamp && call.end_timestamp ? Math.round((call.end_timestamp - call.start_timestamp) / 1000) : null,
       disconnection_reason: call.disconnection_reason || null,
-      transcript: call.transcript || null
+      transcript: call.transcript || null,
+      ...usageFrom(call)
     };
     if (!existing?.outcome && (call.transcript || '').length < 20) patch.outcome = 'abandoned';
     await phi.upsertCall(id, patch);
@@ -43,7 +68,7 @@ async function handleCallEvent(payload, { phi, officeStore, metrics, recordings,
     const c = a.custom_analysis_data || {};
     const sentiment = { Positive: 'positive', Negative: 'negative', Neutral: 'neutral' }[a.user_sentiment] || null;
     const intent = existing?.intent || c.intent || null;
-    const patch = { summary: a.call_summary || null, sentiment, intent, language: c.language || null };
+    const patch = { summary: a.call_summary || null, sentiment, intent, language: c.language || null, ...usageFrom(call) };
     // Safety net: a caller who wanted something but got no tool-backed outcome
     // (e.g. the agent said "sent" without calling book_appointment) must still
     // land in the team's follow-up queue, never as "no action needed".
@@ -85,4 +110,4 @@ async function sendAlert(callRow, { phi, officeStore, alerter }) {
   }
 }
 
-module.exports = { handleCallEvent };
+module.exports = { usageFrom, handleCallEvent };

@@ -64,7 +64,8 @@ function createApp(env = process.env, overrides = {}) {
       officeStore: overrides.officeStore || createMemoryOfficeStore(offices),
       verifyToken: overrides.verifyToken || (env.NODE_ENV !== 'production' ? async (t) => (t === 'dev' ? { sub: 'dev-user' } : null) : null),
       waitForInsertionMs: overrides.waitForInsertionMs ?? 2000,
-      now: overrides.now
+      now: overrides.now,
+      fetchRetellCall: overrides.fetchRetellCall
     };
   } else if (env.PHI_BACKEND === 'dynamodb') {
     // AWS pilot: DynamoDB + S3 + SES, all via the SDK bundled in the Lambda runtime.

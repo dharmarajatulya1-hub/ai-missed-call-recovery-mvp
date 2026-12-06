@@ -13,6 +13,7 @@
  *   addOutreach(a) / outreachCount(officeId, phone, sinceIso)
  *   Dashboard: listCalls(officeIds, {status, limit, before}) / getCallById(id) / callDetail(retellCallId)
  *              setFollowUp(id, status, staffId) / staffBySub(sub) / logAccess(entry) / claimAlert(retellCallId)
+ *   Admin:     usageSince(sinceIso)  PHI-free per-call usage rows (cost, tokens, latency) across all offices
  */
 
 const crypto = require('node:crypto');
@@ -22,6 +23,9 @@ const FOLLOW_UP = ['none', 'open', 'booked', 'called_back', 'closed'];
 const LIST_COLUMNS = ['id', 'office_id', 'retell_call_id', 'direction', 'from_number', 'started_at', 'duration_seconds', 'caller_name',
   'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language'];
 const pick = (o, cols) => Object.fromEntries(cols.map((c) => [c, o[c] ?? null]));
+const USAGE_COLUMNS = ['id', 'office_id', 'started_at', 'duration_seconds', 'direction', 'intent', 'outcome', 'disconnection_reason',
+  'language', 'emergency_tier', 'follow_up_status', 'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms',
+  'latency_p90_ms', 'retell_call_id'];
 
 function createMemoryPhiStore({ staff = [] } = {}) {
   const calls = new Map(); const events = []; const refs = new Map();
@@ -63,6 +67,9 @@ function createMemoryPhiStore({ staff = [] } = {}) {
     async outreachCount(officeId, phone, sinceIso) {
       return outreach.filter((a) => a.office_id === officeId && a.phone_e164 === phone &&
         ['sent', 'delivered', 'answered', 'voicemail'].includes(a.status) && a.created_at >= sinceIso).length;
+    },
+    async usageSince(sinceIso) {
+      return [...calls.values()].filter((c) => c.started_at && c.started_at >= sinceIso).map((c) => pick(c, USAGE_COLUMNS));
     },
     async listCalls(officeIds, { status, limit = 50, before } = {}) {
       const ts = (c) => c.started_at || c.created_at;

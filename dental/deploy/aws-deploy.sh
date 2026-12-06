@@ -79,7 +79,7 @@ fi
 T="arn:aws:dynamodb:$REGION:$ACCOUNT:table"
 aws iam put-role-policy --role-name "$ROLE" --policy-name "$PREFIX-data" --policy-document "{
   \"Version\":\"2012-10-17\",\"Statement\":[
-   {\"Effect\":\"Allow\",\"Action\":[\"dynamodb:GetItem\",\"dynamodb:PutItem\",\"dynamodb:UpdateItem\",\"dynamodb:Query\"],
+   {\"Effect\":\"Allow\",\"Action\":[\"dynamodb:GetItem\",\"dynamodb:PutItem\",\"dynamodb:UpdateItem\",\"dynamodb:Query\",\"dynamodb:Scan\"],
     \"Resource\":[\"$T/$CALLS\",\"$T/$CALLS/index/*\",\"$T/$ITEMS\",\"$T/$ITEMS/index/*\"]},
    {\"Effect\":\"Allow\",\"Action\":[\"s3:PutObject\"],\"Resource\":\"arn:aws:s3:::$BUCKET/recordings/*\"},
    {\"Effect\":\"Allow\",\"Action\":[\"ses:SendEmail\"],\"Resource\":\"*\"}]}"
@@ -153,6 +153,13 @@ if ! aws cognito-idp admin-get-user --user-pool-id "$POOL_ID" --username "$STAFF
   aws cognito-idp admin-create-user --user-pool-id "$POOL_ID" --username "$STAFF_EMAIL" \
     --user-attributes Name=email,Value="$STAFF_EMAIL" Name=email_verified,Value=true --desired-delivery-mediums EMAIL >/dev/null
 fi
+# Svaraa admins see PHI-free usage & cost across all offices (/api/admin/usage).
+aws cognito-idp create-group --user-pool-id "$POOL_ID" --group-name svaraa-admins \
+  --description "Svaraa staff: cross-office usage and cost analytics (no PHI)" >/dev/null 2>&1 || true
+for ADMIN in ${SVARAA_ADMIN_EMAILS:-$STAFF_EMAIL}; do
+  aws cognito-idp admin-add-user-to-group --user-pool-id "$POOL_ID" --username "$ADMIN" --group-name svaraa-admins >/dev/null 2>&1 \
+    || echo "(could not add $ADMIN to svaraa-admins; invite them first)"
+done
 SUB=$(aws cognito-idp admin-get-user --user-pool-id "$POOL_ID" --username "$STAFF_EMAIL" --query "UserAttributes[?Name=='sub'].Value | [0]" --output text)
 NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 aws dynamodb put-item --table-name "$ITEMS" --item "{

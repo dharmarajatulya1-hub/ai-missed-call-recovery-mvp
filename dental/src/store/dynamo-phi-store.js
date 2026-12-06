@@ -17,7 +17,12 @@ const crypto = require('node:crypto');
 
 const CALL_COLUMNS = new Set(['office_id', 'direction', 'from_number', 'to_number', 'started_at', 'ended_at', 'duration_seconds',
   'disconnection_reason', 'language', 'intent', 'outcome', 'emergency_tier', 'nexhealth_patient_id', 'summary', 'transcript',
-  'recording_s3_key', 'sentiment', 'metrics_counted', 'purge_after', 'caller_name', 'reason', 'follow_up_status']);
+  'recording_s3_key', 'sentiment', 'metrics_counted', 'purge_after', 'caller_name', 'reason', 'follow_up_status',
+  'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms', 'latency_p90_ms']);
+// PHI-free columns for Svaraa admin analytics (no numbers, names, summaries or transcripts).
+const USAGE_COLUMNS = ['id', 'office_id', 'started_at', 'duration_seconds', 'direction', 'intent', 'outcome', 'disconnection_reason',
+  'language', 'emergency_tier', 'follow_up_status', 'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms',
+  'latency_p90_ms', 'retell_call_id'];
 const LIST_COLUMNS = ['id', 'office_id', 'retell_call_id', 'direction', 'from_number', 'started_at', 'duration_seconds', 'caller_name',
   'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language'];
 const FOLLOW_UP = ['none', 'open', 'booked', 'called_back', 'closed'];
@@ -142,6 +147,14 @@ function createDynamoPhiStore({ kv, prefix = 'svaraa-dental' }) {
     },
 
     // ---- Dashboard ----
+    async usageSince(sinceIso) {
+      const out = []; let startKey;
+      do {
+        const page = await kv.scan(CALLS, { attrs: USAGE_COLUMNS, since: ['started_at', sinceIso], startKey });
+        out.push(...page.items); startKey = page.lastKey;
+      } while (startKey);
+      return out.map((c) => pick(c, USAGE_COLUMNS));
+    },
     async listCalls(officeIds, { status, limit = 50, before } = {}) {
       const per = [];
       for (const officeId of officeIds) {

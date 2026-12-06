@@ -12,6 +12,9 @@
  *   query(table, { index, pk: [attr, val], sk: [attr, op, val], desc, limit, filter: [attr, val], startKey })
  *                                                    -> { items, lastKey }
  *       op is one of '=', '<', '>=', 'begins_with'
+ *   scan(table, { attrs, since: [attr, isoValue], startKey }) -> { items, lastKey }
+ *       full-table read limited to `attrs` (projection), rows with attr >= isoValue.
+ *       Admin analytics only; fine at pilot volume, add a GSI before it isn't.
  */
 
 // ---------- Production: DynamoDB ----------
@@ -73,6 +76,15 @@ function createDynamoKv({ region, client } = {}) {
       if (filter) { names['#f'] = filter[0]; values[':f'] = filter[1]; params.FilterExpression = '#f = :f'; }
       const out = await doc.send(new QueryCommand(params));
       return { items: out.Items || [], lastKey: out.LastEvaluatedKey };
+    },
+    async scan(table, { attrs, since, startKey } = {}) {
+      const { ScanCommand } = sdk();
+      const names = {}; const values = {}; const params = { TableName: table, ExclusiveStartKey: startKey };
+      if (attrs?.length) { attrs.forEach((a, i) => { names[`#p${i}`] = a; }); params.ProjectionExpression = attrs.map((_, i) => `#p${i}`).join(', '); }
+      if (since) { names['#s'] = since[0]; values[':s'] = since[1]; params.FilterExpression = '#s >= :s'; params.ExpressionAttributeValues = values; }
+      if (Object.keys(names).length) params.ExpressionAttributeNames = names;
+      const out = await doc.send(new ScanCommand(params));
+      return { items: out.Items || [], lastKey: out.LastEvaluatedKey };
     }
   };
 }
@@ -111,6 +123,10 @@ function createMemoryKv(schema) {
       const page = rows.slice(start, limit ? start + limit : undefined);
       const lastKey = limit && start + limit < rows.length ? { offset: start + limit } : undefined;
       return { items: clone(page).filter((r) => !filter || r[filter[0]] === filter[1]), lastKey };
+    },
+    async scan(t, { attrs, since } = {}) {
+      const rows = [...tables[t].values()].filter((r) => !since || (r[since[0]] != null && r[since[0]] >= since[1]));
+      return { items: clone(rows).map((r) => (attrs?.length ? Object.fromEntries(attrs.filter((a) => a in r).map((a) => [a, r[a]])) : r)), lastKey: undefined };
     }
   };
 }
