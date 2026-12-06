@@ -30,3 +30,12 @@ test('unknown number gets a generic answer, unsigned request is rejected', async
   const bad = await route({ method: 'POST', path: '/retell/inbound', headers: {}, rawBody: '{}' });
   assert.equal(bad.status, 401);
 });
+
+test('caller_last4: last 4 of a real US caller ID, empty when blocked or unknown', async () => {
+  const { callerLast4 } = require('../src/retell/inbound');
+  assert.equal(callerLast4('+15135921240'), '1240');
+  assert.equal(callerLast4('5135921240'), '1240');
+  assert.equal(callerLast4('anonymous'), '');
+  assert.equal(callerLast4(undefined), '');
+  assert.equal(callerLast4('+442071838750'), '', 'non-US numbers are collected verbally');
+});

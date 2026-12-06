@@ -17,6 +17,16 @@ function recordingLines(d) {
   };
 }
 
+/**
+ * Last 4 digits of a real caller ID, so the agent can confirm "the number ending in 1240"
+ * instead of collecting 10 digits. Empty for blocked/anonymous/non-US caller IDs.
+ * The full number never goes into the prompt; tools fall back to call.from_number.
+ */
+function callerLast4(fromNumber) {
+  const e164 = toE164(fromNumber);
+  return e164 && /^\+1\d{10}$/.test(e164) ? e164.slice(-4) : '';
+}
+
 function buildDynamicVariables(office, now = new Date()) {
   const d = office.dental || {};
   const open = isOpen(office.business_hours, office.timezone, now);
@@ -57,12 +67,12 @@ async function handleInbound(payload, { officeStore, env }) {
   const office = to ? await officeStore.getByNumber(to) : null;
   if (!office || !office.active) {
     // Unknown number: let the default agent answer generically rather than reject.
-    return { call_inbound: { dynamic_variables: { office_name: 'our office', ai_name: 'Ava', open_now: 'closed' } } };
+    return { call_inbound: { dynamic_variables: { office_name: 'our office', ai_name: 'Ava', open_now: 'closed', caller_last4: callerLast4(inbound.from_number) } } };
   }
   const d = office.dental || {};
   const res = {
     call_inbound: {
-      dynamic_variables: buildDynamicVariables(office),
+      dynamic_variables: { ...buildDynamicVariables(office), caller_last4: callerLast4(inbound.from_number) },
       metadata: { office_id: office.id } // not PHI; echoed back on every event and tool call
     }
   };
@@ -70,4 +80,4 @@ async function handleInbound(payload, { officeStore, env }) {
   return res;
 }
 
-module.exports = { handleInbound, buildDynamicVariables };
+module.exports = { handleInbound, buildDynamicVariables, callerLast4 };
