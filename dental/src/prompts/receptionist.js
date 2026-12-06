@@ -220,7 +220,7 @@ function toolDefinitions(baseUrl) {
       scope: { type: 'string', enum: ['appointments', 'appointments_and_recall'] }
     }, ['phone', 'consented'], false),
     // Built-ins configured on the Retell agent (not custom endpoints):
-    { type: 'transfer_call', name: 'transfer_call', description: 'Warm-transfer to the number returned by escalate_emergency.', transfer_destination: { type: 'inferred', prompt: 'Use transfer_number from the latest escalate_emergency result.' } },
+    { type: 'transfer_call', name: 'transfer_call', description: 'Transfer to the number returned by escalate_emergency.', transfer_destination: { type: 'inferred', prompt: 'Use transfer_number from the latest escalate_emergency result.' }, transfer_option: { type: 'cold_transfer' } },
     { type: 'end_call', name: 'end_call', description: 'End the call after the closing.' }
   ];
 }

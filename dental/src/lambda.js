@@ -1,9 +1,7 @@
 /**
- * AWS Lambda handler (API Gateway HTTP API v2 or Lambda Function URL).
- * Production: create the pg pool outside the handler and pass phiQuery.
- *   const { Pool } = require('pg');            // the one dependency to approve
- *   const pool = new Pool({ ssl: { rejectUnauthorized: true } });
- *   const app = createApp(process.env, { phiQuery: (t, p) => pool.query(t, p) });
+ * AWS Lambda handler (Lambda Function URL or API Gateway HTTP API v2).
+ * Pilot: PHI_BACKEND=dynamodb (DynamoDB + S3 + SES via the runtime's AWS SDK).
+ * deploy/aws-deploy.sh creates the function, tables, bucket, Cognito pool and URL.
  */
 const { createApp } = require('./app');
 
@@ -13,9 +11,9 @@ exports.handler = async (event) => {
   const rawBody = event.isBase64Encoded ? Buffer.from(event.body || '', 'base64').toString('utf8') : (event.body || '');
   const out = await app.route({
     method: event.requestContext?.http?.method || event.httpMethod,
-    path: event.rawPath || event.path,
+    path: (event.rawPath || event.path || '/') + (event.rawQueryString ? `?${event.rawQueryString}` : ''),
     headers: event.headers || {},
     rawBody
   });
-  return { statusCode: out.status, headers: out.headers, body: out.body };
+  return { statusCode: out.status, headers: out.headers, body: out.body || '' };
 };

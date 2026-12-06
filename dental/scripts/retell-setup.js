@@ -1,0 +1,75 @@
+/**
+ * Create or update the Svaraa Dental inbound agent in Retell, and optionally buy
+ * one test number pointed at it. Idempotent: ids are kept in .retell-state.json.
+ *
+ *   RETELL_API_KEY=... PUBLIC_BASE_URL=https://<lambda url> node scripts/retell-setup.js
+ *   ... BUY_NUMBER_AREA_CODE=919 node scripts/retell-setup.js     # buys one US number (~$2/mo)
+ *
+ * Needs network access to api.retellai.com (run it on your machine).
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const { GENERAL_PROMPT, BEGIN_MESSAGE, toolDefinitions } = require('../src/prompts/receptionist');
+
+const KEY = process.env.RETELL_API_KEY;
+const BASE = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
+if (!KEY || !BASE) { console.error('Set RETELL_API_KEY and PUBLIC_BASE_URL'); process.exit(1); }
+const STATE = path.join(__dirname, '..', '.retell-state.json');
+const state = fs.existsSync(STATE) ? JSON.parse(fs.readFileSync(STATE, 'utf8')) : {};
+const save = () => fs.writeFileSync(STATE, JSON.stringify(state, null, 2));
+
+async function api(method, route, body) {
+  const res = await fetch(`https://api.retellai.com${route}`, {
+    method, headers: { Authorization: `Bearer ${KEY}`, 'content-type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`${method} ${route} -> ${res.status} ${text.slice(0, 500)}`);
+  return text ? JSON.parse(text) : {};
+}
+
+const llmBody = {
+  model_config: { type: 'cascading', primary: { model: process.env.RETELL_MODEL || 'gpt-4.1' }, temperature: 0.2 },
+  start_speaker: 'agent',
+  begin_message: BEGIN_MESSAGE,
+  general_prompt: GENERAL_PROMPT,
+  general_tools: toolDefinitions(BASE),
+  default_dynamic_variables: { office_name: 'our office', ai_name: 'Ava', open_now: 'closed', booking_mode: 'request', recording_disclosure: '' }
+};
+
+const agentBody = (llmId) => ({
+  agent_name: 'Svaraa Dental Inbound (test)',
+  response_engine: { type: 'retell-llm', llm_id: llmId },
+  voice_id: process.env.RETELL_VOICE_ID || 'retell-Cimo',
+  language: ['en-US', 'es-419'],
+  webhook_url: `${BASE}/retell/events`,
+  webhook_events: ['call_started', 'call_ended', 'call_analyzed'],
+  data_storage_setting: 'everything',
+  data_storage_retention_days: 7, // our copy lives in AWS; keep Retell's short
+  post_call_analysis_data: [
+    { type: 'system-presets', name: 'call_summary' },
+    { type: 'system-presets', name: 'user_sentiment' },
+    { type: 'enum', name: 'intent', description: 'Main reason for the call', choices: ['new_patient', 'existing_booking', 'reschedule_cancel', 'insurance', 'emergency', 'billing', 'records', 'other'] },
+    { type: 'enum', name: 'language', description: 'Language the caller mostly used', choices: ['en', 'es', 'other'] }
+  ]
+});
+
+(async () => {
+  if (state.llm_id) await api('PATCH', `/update-retell-llm/${state.llm_id}`, llmBody);
+  else { state.llm_id = (await api('POST', '/create-retell-llm', llmBody)).llm_id; save(); }
+  console.log('LLM', state.llm_id);
+
+  if (state.agent_id) await api('PATCH', `/update-agent/${state.agent_id}`, agentBody(state.llm_id));
+  else { state.agent_id = (await api('POST', '/create-agent', agentBody(state.llm_id))).agent_id; save(); }
+  console.log('Agent', state.agent_id);
+
+  const phoneBody = { inbound_agents: [{ agent_id: state.agent_id, weight: 1 }], inbound_webhook_url: `${BASE}/retell/inbound`, nickname: 'Svaraa Dental test' };
+  if (state.phone_number) {
+    await api('PATCH', `/update-phone-number/${encodeURIComponent(state.phone_number)}`, phoneBody);
+  } else if (process.env.BUY_NUMBER_AREA_CODE) {
+    const num = await api('POST', '/create-phone-number', { ...phoneBody, area_code: Number(process.env.BUY_NUMBER_AREA_CODE) });
+    state.phone_number = num.phone_number; save();
+  }
+  console.log('Phone', state.phone_number || '(none; set BUY_NUMBER_AREA_CODE to buy one)');
+  console.log(JSON.stringify(state));
+})().catch((e) => { console.error(e.message); process.exit(1); });

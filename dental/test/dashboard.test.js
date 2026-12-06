@@ -54,6 +54,7 @@ test('dashboard: auth required, per-office scoping, list + detail + follow-up, a
   assert.equal(done.json.follow_up_status, 'booked');
   const open = await get(route, '/api/calls?status=open', 'owner');
   assert.equal(open.json.calls.length, 1);
+  if (!deps.phi._dump) return; // dynamo store: access log covered in dynamo-store.test.js
   const msgs = deps.phi._dump().access;
   assert.ok(msgs.some((a) => a.action === 'view_call' && a.target_id === es.id));
   assert.ok(msgs.some((a) => a.action === 'follow_up_booked'));

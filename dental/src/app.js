@@ -10,6 +10,9 @@ const fs = require('node:fs');
 const { createRouter } = require('./router');
 const { createMemoryOfficeStore, createSupabaseOfficeStore } = require('./store/office-store');
 const { createMemoryPhiStore, createPostgresPhiStore } = require('./store/phi-store');
+const { createDynamoPhiStore, DYNAMO_SCHEMA } = require('./store/dynamo-phi-store');
+const { createDynamoKv, createMemoryKv } = require('./store/kv');
+const { createAwsSinks } = require('./store/aws-sinks');
 const { createMemorySinks } = require('./store/sinks');
 const { MockNexHealth } = require('./nexhealth/mock');
 const { NexHealthClient } = require('./nexhealth/client');
@@ -41,7 +44,14 @@ function createApp(env = process.env, overrides = {}) {
   let deps;
   if (env.DENTAL_MOCKS === '1') {
     const offices = loadFixture('offices.json');
-    const phi = overrides.phi || createMemoryPhiStore({ staff: overrides.staff || devStaff(offices) });
+    const staff = overrides.staff || devStaff(offices);
+    let phi = overrides.phi;
+    if (!phi && env.DENTAL_PHI === 'dynamo-memory') {
+      // Same DynamoDB store code as production, over an in-memory table emulation.
+      phi = createDynamoPhiStore({ kv: createMemoryKv(DYNAMO_SCHEMA('svaraa-dental')) });
+      for (const s of staff) phi.addStaff(s);
+    }
+    phi = phi || createMemoryPhiStore({ staff });
     const sinks = createMemorySinks();
     const nex = overrides.nex || new MockNexHealth({
       seed: loadFixture('nexhealth-seed.json'),
@@ -56,8 +66,24 @@ function createApp(env = process.env, overrides = {}) {
       waitForInsertionMs: overrides.waitForInsertionMs ?? 2000,
       now: overrides.now
     };
+  } else if (env.PHI_BACKEND === 'dynamodb') {
+    // AWS pilot: DynamoDB + S3 + SES, all via the SDK bundled in the Lambda runtime.
+    const region = env.AWS_REGION || 'us-east-1';
+    const phi = createDynamoPhiStore({ kv: overrides.kv || createDynamoKv({ region }), prefix: env.DDB_PREFIX || 'svaraa-dental' });
+    deps = {
+      env, phi,
+      // Request-mode offices never touch NexHealth; only build the client when a key exists.
+      nex: env.NEXHEALTH_API_KEY ? new NexHealthClient({ apiKey: env.NEXHEALTH_API_KEY }) : null,
+      officeStore: overrides.officeStore || createSupabaseOfficeStore({ url: env.SUPABASE_URL, serviceKey: env.SUPABASE_SERVICE_KEY }),
+      ...createMemorySinks(), // pager + metrics stay in memory for the pilot (logged only)
+      alerter: null,
+      ...createAwsSinks(env),
+      verifyToken: overrides.verifyToken || productionVerifier(env),
+      ...overrides.sinks,
+      waitForInsertionMs: 6000
+    };
   } else {
-    if (!overrides.phiQuery) throw new Error('Production needs overrides.phiQuery (pg pool.query against RDS)');
+    if (!overrides.phiQuery) throw new Error('Set PHI_BACKEND=dynamodb, or pass overrides.phiQuery (pg pool.query against RDS)');
     deps = {
       env,
       phi: createPostgresPhiStore({ query: overrides.phiQuery }),

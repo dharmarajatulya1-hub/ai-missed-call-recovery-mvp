@@ -11,6 +11,7 @@
     "dev": "DENTAL_MOCKS=1 DENTAL_SKIP_SIGNATURE=1 node src/server.js",
     "simulate": "DENTAL_MOCKS=1 node scripts/simulate-call.js",
     "print-agent": "node scripts/print-retell-agent.js",
-    "demo:dashboard": "node scripts/demo-dashboard.js"
+    "demo:dashboard": "node scripts/demo-dashboard.js",
+    "test:dynamo": "DENTAL_PHI=dynamo-memory node --test test/*.test.js"
   }
 }

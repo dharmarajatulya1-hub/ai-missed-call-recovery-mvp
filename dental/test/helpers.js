@@ -8,7 +8,7 @@ const ES_OFFICE = '6f1c2a7e-0000-4000-8000-000000000002';
 
 function makeApp({ now = '2027-01-12T15:00:00Z', env = {}, ...overrides } = {}) {
   const fixed = new Date(now);
-  return createApp({ DENTAL_MOCKS: '1', RETELL_API_KEY: KEY, NEXHEALTH_WEBHOOK_TOKEN: 'nx_token', RETELL_AGENT_ID_ES: 'agent_es', ...env },
+  return createApp({ DENTAL_MOCKS: '1', RETELL_API_KEY: KEY, NEXHEALTH_WEBHOOK_TOKEN: 'nx_token', RETELL_AGENT_ID_ES: 'agent_es', DENTAL_PHI: process.env.DENTAL_PHI, ...env },
     { now: () => fixed, ...overrides });
 }
 
