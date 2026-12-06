@@ -311,7 +311,7 @@ function dashboardPage(cfg) {
   const num = (v) => v == null ? '–' : Number(v).toLocaleString();
   const mmss = (s) => s == null ? '–' : Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
   const PRODUCT = { retell_voice_engine: 'Voice engine', platform_tts: 'Text-to-speech', elevenlabs_tts: 'Voice (ElevenLabs)', retell_platform: 'Retell platform',
-    gpt_4_1: 'LLM (GPT-4.1)', 'gpt-4.1': 'LLM (GPT-4.1)', gpt_4_1_mini: 'LLM (GPT-4.1 mini)', llm_token_surcharge: 'LLM long-prompt surcharge' };
+    gpt_4_1: 'LLM (GPT-4.1)', gpt_6_1_terra: 'LLM (GPT 6.1 Terra)', 'gpt-6.1-terra': 'LLM (GPT 6.1 Terra)', 'gpt-4.1': 'LLM (GPT-4.1)', gpt_4_1_mini: 'LLM (GPT-4.1 mini)', llm_token_surcharge: 'LLM long-prompt surcharge' };
   const ENDED = { user_hangup: 'Caller', agent_hangup: 'Agent', call_transfer: 'Transferred', inactivity: 'Silence', error_llm_websocket_open: 'Error' };
   async function loadAdmin() {
     if (!$('a-stats').children.length) $('a-stats').replaceChildren(el('div', { className: 'sub', textContent: 'Loading usage…' }));

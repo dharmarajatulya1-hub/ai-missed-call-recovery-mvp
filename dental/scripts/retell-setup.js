@@ -31,7 +31,7 @@ async function api(method, route, body) {
 }
 
 const llmBody = {
-  model_config: { type: 'cascading', primary: { model: process.env.RETELL_MODEL || 'gpt-4.1' }, temperature: 0.2 },
+  model_config: { type: 'cascading', primary: { model: process.env.RETELL_MODEL || 'gpt-6.1-terra' }, temperature: 0.2 },
   start_speaker: 'agent',
   begin_message: BEGIN_MESSAGE,
   general_prompt: buildPrompt({ live: LIVE }),
