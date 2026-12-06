@@ -44,6 +44,11 @@ const agentBody = (llmId) => ({
   response_engine: { type: 'retell-llm', llm_id: llmId },
   voice_id: process.env.RETELL_VOICE_ID || 'retell-Cimo',
   language: ['en-US', 'es-419'],
+  // Phone audio often echoes the agent's own words back ("Thanks… for…"). At the
+  // default (1) a single echoed word cuts the greeting off. 0.6 needs a few real
+  // words to interrupt, so callers can still barge in.
+  interruption_sensitivity: Number(process.env.RETELL_INTERRUPTION_SENSITIVITY || 0.6),
+  denoising_mode: process.env.RETELL_DENOISING || 'noise-cancellation',
   webhook_url: `${BASE}/retell/events`,
   webhook_events: ['call_started', 'call_ended', 'call_analyzed'],
   data_storage_setting: 'everything',
