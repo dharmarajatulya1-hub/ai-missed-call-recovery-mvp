@@ -9,7 +9,9 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { GENERAL_PROMPT, BEGIN_MESSAGE, toolDefinitions } = require('../src/prompts/receptionist');
+const { buildPrompt, BEGIN_MESSAGE, toolDefinitions } = require('../src/prompts/receptionist');
+// Live booking (PMS) prompt + tools only when an office needs it; request mode stays under the 4k-token surcharge.
+const LIVE = process.env.RETELL_LIVE_BOOKING === '1';
 
 const KEY = process.env.RETELL_API_KEY;
 const BASE = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
@@ -32,8 +34,8 @@ const llmBody = {
   model_config: { type: 'cascading', primary: { model: process.env.RETELL_MODEL || 'gpt-4.1' }, temperature: 0.2 },
   start_speaker: 'agent',
   begin_message: BEGIN_MESSAGE,
-  general_prompt: GENERAL_PROMPT,
-  general_tools: toolDefinitions(BASE),
+  general_prompt: buildPrompt({ live: LIVE }),
+  general_tools: toolDefinitions(BASE, { live: LIVE }),
   default_dynamic_variables: { office_name: 'our office', ai_name: 'Ava', open_now: 'closed', booking_mode: 'request', recording_disclosure: '' }
 };
 

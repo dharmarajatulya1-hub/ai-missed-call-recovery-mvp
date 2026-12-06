@@ -5,18 +5,19 @@
  * create-agent). Field names follow Retell's API reference; double-check them
  * against the current docs before creating.
  */
-const { GENERAL_PROMPT, BEGIN_MESSAGE, toolDefinitions } = require('../src/prompts/receptionist');
+const { buildPrompt, BEGIN_MESSAGE, toolDefinitions } = require('../src/prompts/receptionist');
+const LIVE = process.env.RETELL_LIVE_BOOKING === '1';
 const { OUTBOUND_PROMPT, OUTBOUND_BEGIN_MESSAGE } = require('../src/prompts/reactivation');
 
 const base = process.env.PUBLIC_BASE_URL || 'https://YOUR-DENTAL-API';
-const tools = toolDefinitions(base);
+const tools = toolDefinitions(base, { live: LIVE });
 const pick = (names) => tools.filter((t) => names.includes(t.name));
 const custom = (name, description, properties, required) => ({ type: 'custom', name, description, url: `${base}/retell/tools/${name}`, speak_during_execution: false, speak_after_execution: true, timeout_ms: 8000, parameters: { type: 'object', properties, required } });
 
 const inboundLlm = {
   model: 'gpt-4.1',              // pick per latency/cost; test Claude Haiku/GPT-5 mini too
   model_temperature: 0.2,
-  general_prompt: GENERAL_PROMPT,
+  general_prompt: buildPrompt({ live: LIVE }),
   begin_message: BEGIN_MESSAGE,
   general_tools: tools
 };
