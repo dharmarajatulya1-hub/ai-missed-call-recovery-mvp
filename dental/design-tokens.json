@@ -1,0 +1,23 @@
+{
+  "color": {
+    "ground":  { "$type": "color", "$value": "#E7E3E0", "$extensions": { "dark": "#1D1D1D", "source": "R3 / R2" } },
+    "surface": { "$type": "color", "$value": "#FFFFFF", "$extensions": { "dark": "#2A2A2A", "source": "R1 / R2" } },
+    "ink":     { "$type": "color", "$value": "#1D1D1D", "$extensions": { "dark": "#E7E3E0", "source": "R2/R3 swapped" } },
+    "accent":  { "$type": "color", "$value": "#0d9488", "$extensions": { "dark": "#2dd4bf", "source": "Svaraa brand" } }
+  },
+  "font": {
+    "size": {
+      "value": { "$type": "dimension", "$value": "28px" },
+      "title": { "$type": "dimension", "$value": "22px" },
+      "body":  { "$type": "dimension", "$value": "14.5px" },
+      "meta":  { "$type": "dimension", "$value": "12px" }
+    }
+  },
+  "radius": {
+    "surface": { "$type": "dimension", "$value": "14px" },
+    "tile":    { "$type": "dimension", "$value": "10px" },
+    "control": { "$type": "dimension", "$value": "8px" },
+    "badge":   { "$type": "dimension", "$value": "6px" }
+  },
+  "space": { "unit": { "$type": "dimension", "$value": "4px" } }
+}
