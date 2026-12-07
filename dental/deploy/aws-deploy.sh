@@ -250,7 +250,7 @@ const e = process.env; const v = {
   ...(e.OFFICE_BACKEND === "supabase" ? { OFFICE_BACKEND: "supabase", SUPABASE_URL: e.SUPABASE_URL, SUPABASE_SERVICE_KEY: e.SUPABASE_SERVICE_KEY } : {}),
   COGNITO_REGION: e.REGION, COGNITO_USER_POOL_ID: e.POOL_ID, COGNITO_CLIENT_ID: e.CLIENT_ID, COGNITO_DOMAIN: e.COGNITO_DOMAIN, SVARAA_ADMIN_SUBS: e.ADMIN_SUBS || "",
   DASHBOARD_URL: e.URL, ALERT_FROM: e.ALERT_FROM || "", RESEND_API_KEY: e.RESEND_API_KEY || "", EMAIL_FROM: e.EMAIL_FROM || "",
-  NEXHEALTH_API_KEY: e.NEXHEALTH_API_KEY || "", STEDI_API_KEY: e.STEDI_API_KEY || "", NEXHEALTH_WEBHOOK_TOKEN: e.NEXHEALTH_WEBHOOK_TOKEN || require("crypto").randomBytes(24).toString("hex") };
+  NEXHEALTH_API_KEY: e.NEXHEALTH_API_KEY || "", STEDI_API_KEY: e.STEDI_API_KEY || "", STEDI_KEY_MODE: e.STEDI_API_KEY ? (e.STEDI_KEY_MODE || "") : "", NEXHEALTH_WEBHOOK_TOKEN: e.NEXHEALTH_WEBHOOK_TOKEN || require("crypto").randomBytes(24).toString("hex") };
 for (const k of Object.keys(v)) if (!v[k]) delete v[k];
 require("fs").writeFileSync(process.argv[1], JSON.stringify({ Variables: v }));' "$ENVJSON"
 # Secrets in the environment (Retell, Supabase, Resend keys) are encrypted with the PHI key, not the default Lambda key.
@@ -305,7 +305,8 @@ curl -s -o /dev/null -w "unsigned webhook -> %{http_code} (expect 401)\n" -X POS
 curl -s -o /dev/null -w "dashboard API without login -> %{http_code} (expect 401)\n" "$URL/api/calls"
 
 # ---------- Retell ----------
-if [ -n "$RETELL_API_KEY" ]; then
+# SKIP_RETELL=1 deploys code + config but leaves the Retell agent and numbers untouched.
+if [ -n "$RETELL_API_KEY" ] && [ "${SKIP_RETELL:-0}" != "1" ]; then
   log "Configuring Retell"
   PUBLIC_BASE_URL="$URL" node scripts/retell-setup.js | tee deploy/.retell-output.txt
 fi

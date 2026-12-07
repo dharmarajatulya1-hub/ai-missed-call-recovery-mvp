@@ -265,7 +265,7 @@ function dashboardPage(cfg) {
   <div class="office"><select id="office" aria-label="Office"></select></div>
   <div class="nav" id="tabs">
     <button data-view="calls" aria-pressed="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2.5 9.5h3l1 2h3l1-2h3"/><path d="M2.5 9.5 4 3.5h8l1.5 6v3h-11z"/></svg>Calls<span class="count" id="nav-open" hidden></span></button>
-    <button data-view="verify" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5 13.5 4v4c0 3-2.4 5.4-5.5 6.5C4.9 13.4 2.5 11 2.5 8V4z"/><path d="m5.5 8 1.8 1.8L10.8 6.3"/></svg>Insurance</button>
+    <button data-view="verify" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5 13.5 4v4c0 3-2.4 5.4-5.5 6.5C4.9 13.4 2.5 11 2.5 8V4z"/><path d="m5.5 8 1.8 1.8L10.8 6.3"/></svg>Insurance verification</button>
     <button data-view="settings" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 4.5h6M12 4.5h1M3 11.5h1M7 11.5h6"/><circle cx="10.5" cy="4.5" r="1.5"/><circle cx="5.5" cy="11.5" r="1.5"/></svg>Office settings</button>
     <button data-view="admin" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 13V8M8 13V3M13 13v-4"/></svg>Usage &amp; cost</button>
   </div>
@@ -306,6 +306,7 @@ function dashboardPage(cfg) {
       <div class="t"><h1>Insurance verification</h1><p class="lede" id="v-lede">Insurance checks for the next few days of visits. Checked automatically each night.</p></div>
       <select id="v-office" aria-label="Office"></select>
       <button id="v-run" type="button" title="Check visits that have no sheet yet">Check now</button>
+      <button id="v-sandbox" type="button" hidden title="Svaraa admins, test office only: run the 5 Stedi test members (fictional people) with the Stedi test key">Run sandbox check</button>
     </div>
     <div class="stats" id="v-stats"></div>
     <div id="v-list"></div>
@@ -389,7 +390,7 @@ function dashboardPage(cfg) {
   const ss = sessionStorage;
   const $ = (id) => document.getElementById(id);
   const el = (tag, props = {}, ...kids) => { const n = document.createElement(tag); Object.assign(n, props); for (const k of kids) if (k != null) n.append(k); return n; };
-  let state = { offices: [], office: '', status: 'open', calls: [], openId: null, view: 'calls', days: 30, isAdmin: false, editable: [], settingsId: '', q: '', visible: [], cursor: -1 };
+  let state = { offices: [], office: '', status: 'open', calls: [], openId: null, view: 'calls', days: 30, isAdmin: false, editable: [], settingsId: '', q: '', visible: [], cursor: -1, vOffices: [] };
 
   // ---------- Auth (Cognito hosted sign-in, code + PKCE) ----------
   const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
@@ -925,9 +926,12 @@ function dashboardPage(cfg) {
     const counts = { green: 0, yellow: 0, red: 0, none: 0 };
     for (const x of r.sheets) counts[x.status] = (counts[x.status] || 0) + 1;
     $('v-stats').replaceChildren(tile('Visits checked', r.sheets.length), tile('Ready', counts.green), tile('Check before visit', counts.yellow), tile('Problems', counts.red));
+    const sandbox = !!(state.vOffices.find((o) => o.id === id) || {}).verify_sandbox;
     $('v-lede').textContent = r.enabled ? 'Insurance checks for upcoming visits. Checked automatically each night; open a visit for the full breakdown.'
+      : sandbox ? 'Test office: no practice system is connected, so nightly checks are off. "Run sandbox check" sends the 5 Stedi test members (fictional people) and shows what comes back.'
       : 'Insurance verification is not turned on for this office yet.';
     $('v-run').hidden = !r.enabled;
+    $('v-sandbox').hidden = !sandbox;
     const list = $('v-list'); list.replaceChildren();
     const byDay = new Map();
     for (const x of r.sheets) { if (!byDay.has(x.visit_date)) byDay.set(x.visit_date, []); byDay.get(x.visit_date).push(x); }
@@ -947,7 +951,8 @@ function dashboardPage(cfg) {
       list.append(el('div', { className: 'v-day', textContent: fmtDay(day) }), card);
     }
     $('v-empty').hidden = r.sheets.length > 0;
-    $('v-empty').replaceChildren(el('b', { textContent: 'No sheets yet' }), r.enabled ? 'Visits in the next few days are checked overnight. Use "Check now" to run it.' : 'Ask Svaraa to turn it on.');
+    $('v-empty').replaceChildren(el('b', { textContent: 'No sheets yet' }), r.enabled ? 'Visits in the next few days are checked overnight. Use "Check now" to run it.'
+      : sandbox ? 'Use "Run sandbox check" to see five sample verification sheets.' : 'Ask Svaraa to turn it on.');
   }
   async function openSheet(officeId, sheetId) {
     const { sheet: s } = await api('/api/verifications/' + officeId + '/' + encodeURIComponent(sheetId));
@@ -1045,7 +1050,8 @@ function dashboardPage(cfg) {
     });
     $('signout').onclick = signOut;
     $('notice').hidden = true;
-    const vOffices = me.offices.filter((o) => o.verification);
+    const vOffices = me.offices.filter((o) => o.verification || o.verify_sandbox);
+    state.vOffices = vOffices;
     const views = { calls: me.offices.length > 0, verify: vOffices.length > 0, settings: state.editable.length > 0, admin: state.isAdmin };
     if (vOffices.length) {
       const vo = $('v-office');
@@ -1057,6 +1063,15 @@ function dashboardPage(cfg) {
         try { await api('/api/verifications/run', { method: 'POST', body: JSON.stringify({ office_id: vo.value || state.vOffice }) }); await loadVerify(); }
         catch (e) { $('v-lede').textContent = 'Could not run the check (' + e.message + ')'; }
         b.disabled = false; b.textContent = 'Check now';
+      };
+      $('v-sandbox').onclick = async () => {
+        const b = $('v-sandbox'); b.disabled = true; b.textContent = 'Checking…';
+        try {
+          const { summary: s } = await api('/api/verifications/sandbox', { method: 'POST', body: JSON.stringify({ office_id: vo.value || state.vOffice }) });
+          await loadVerify();
+          if (s.failed) $('v-lede').textContent = s.checked + ' of 5 sandbox checks came back; ' + s.failed + ' failed (' + (s.errors || []).join(', ') + ').';
+        } catch (e) { $('v-lede').textContent = 'Could not run the sandbox check (' + e.message + ')'; }
+        b.disabled = false; b.textContent = 'Run sandbox check';
       };
     }
     for (const b of $('tabs').children) { b.hidden = !views[b.dataset.view]; b.onclick = () => setView(b.dataset.view); }

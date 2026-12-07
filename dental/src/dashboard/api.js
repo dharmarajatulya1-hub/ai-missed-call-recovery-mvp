@@ -15,6 +15,8 @@
  *   GET  /api/verifications/:office/:sheet         one full sheet (sheet id = "<visit date>#<appointment id>", URL-encoded)
  *   POST /api/verifications/:office/:sheet/review  { "status": "verified" | "needs_attention" | "called_payer", "note"?: "..." }
  *   POST /api/verifications/run                    { "office_id" } run the check now (owners of that office, Svaraa admins)
+ *   POST /api/verifications/sandbox                { "office_id" } Svaraa admins, test offices only, Stedi TEST key only:
+ *                                                  run Stedi's 5 mock members (fictional) and store their sheets
  *   GET  /api/admin/usage?days=30      Svaraa admins only (Cognito group "svaraa-admins"): calls, minutes,
  *                                      Retell cost, LLM tokens and latency across ALL offices. PHI-free:
  *                                      no caller numbers, names, summaries or transcripts.
@@ -29,6 +31,7 @@ const { localDate } = require('../lib/time');
 const { validateSettings, settingsView } = require('./settings');
 const { presignS3Get } = require('../lib/s3-presign');
 const { runVerification, addDays } = require('../eligibility/job');
+const { runSandbox } = require('../eligibility/sandbox');
 const { REVIEW_STATUS } = require('../store/verification-store');
 
 const ADMIN_GROUP = 'svaraa-admins';
@@ -74,7 +77,11 @@ function createDashboard(deps) {
     return { sub: claims.sub, staffId: memberships[0]?.id || claims.sub, email: memberships[0]?.email || claims.username || '', memberships, isAdmin };
   }
 
+  /** Sandbox checks need a Stedi client in mock or TEST mode: a production key never runs the mock members. */
+  const sandboxReady = () => !!(deps.stedi && deps.verifications && ['mock', 'test'].includes(deps.stediMode));
+
   // Owners edit their own offices; Svaraa admins can edit every dental office.
+
   async function editableOffices(user) {
     const own = [];
     for (const m of user.memberships.filter((x) => x.role === 'owner')) {
@@ -204,7 +211,9 @@ function createDashboard(deps) {
       for (const m of user.memberships) {
         const o = await officeStore.getById(m.office_id);
         offices.push({ id: m.office_id, name: o?.name || 'Office', role: m.role, booking_mode: o?.booking_mode || 'request',
-          verification: !!o?.dental?.verification?.enabled });
+          verification: !!o?.dental?.verification?.enabled,
+          // Stedi sandbox check: Svaraa admins, test offices, and only with a Stedi TEST key (or offline mocks).
+          verify_sandbox: !!(user.isAdmin && o?.test_office && sandboxReady()) });
       }
       return json(200, { email: user.email, offices, is_admin: user.isAdmin, editable_offices: await editableOffices(user) });
     }
@@ -258,6 +267,19 @@ function createDashboard(deps) {
         if (!deps.stedi || !deps.nex) return json(503, { error: 'verification_not_configured' });
         const summary = await runVerification({ deps, now: deps.now ? deps.now() : new Date(), officeId });
         await audit(user, 'run_verification', 'office', officeId, req);
+        return json(200, { summary });
+      }
+
+      if (req.method === 'POST' && path === '/api/verifications/sandbox') {
+        let body;
+        try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
+        const officeId = body.office_id;
+        if (!user.isAdmin || !UUID.test(officeId || '') || !officeIds.includes(officeId)) return json(403, { error: 'forbidden' });
+        const office = await officeStore.getById(officeId);
+        if (!office?.test_office) return json(403, { error: 'not_a_test_office' });
+        if (!sandboxReady()) return json(403, { error: 'stedi_key_not_test' });
+        const summary = await runSandbox({ office, stedi: deps.stedi, verifications: ver, now: deps.now ? deps.now() : new Date() });
+        await audit(user, 'run_verification_sandbox', 'office', officeId, req);
         return json(200, { summary });
       }
 

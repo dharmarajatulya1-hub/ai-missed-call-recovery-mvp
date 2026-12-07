@@ -251,3 +251,61 @@ test('Lambda: {"job":"verify"} event runs the nightly job and returns counts onl
   assert.equal(stored.length, 6, 'sheets land in the items table');
   delete globalThis.__svaraaOverrides;
 });
+
+test('sandbox check: admin + test office + test key only; stores the 5 Stedi mock members as sheets; audited', async () => {
+  const { createMemoryOfficeStore } = require('../src/store/office-store');
+  const { MOCKS } = require('../src/eligibility/sandbox');
+  // ES_OFFICE plays the test office (ai_config.test_office), OFFICE is a real one.
+  const offices = require('../fixtures/offices.json').map((o) => (o.id === ES_OFFICE ? { ...o, ai_config: { test_office: true } } : o));
+  const staff = [
+    { id: '44444444-4444-4444-8444-444444444444', cognito_sub: 'admin', email: 'a@svaraa.test', office_id: ES_OFFICE, role: 'owner' },
+    { id: '55555555-5555-4555-8555-555555555555', cognito_sub: 'admin', email: 'a@svaraa.test', office_id: OFFICE, role: 'owner' },
+    { id: '66666666-6666-4666-8666-666666666666', cognito_sub: 'owner-es', email: 'oe@x.test', office_id: ES_OFFICE, role: 'owner' }
+  ];
+  const verify = async (t) => (['admin', 'owner-es'].includes(t) ? { sub: t } : null);
+  const mk = (extra = {}) => makeApp({ now: '2027-01-12T15:00:00Z', staff, verifyToken: verify, officeStore: createMemoryOfficeStore(offices), env: { SVARAA_ADMIN_SUBS: 'admin' }, ...extra });
+  const { route, deps } = mk();
+  const sb = (token, office) => req(route, 'POST', '/api/verifications/sandbox', token, { office_id: office });
+
+  const me = await req(route, 'GET', '/api/me', 'admin');
+  assert.equal(me.json.offices.find((o) => o.id === ES_OFFICE).verify_sandbox, true);
+  assert.equal(me.json.offices.find((o) => o.id === OFFICE).verify_sandbox, false, 'real office: no sandbox');
+  assert.equal((await req(route, 'GET', '/api/me', 'owner-es')).json.offices[0].verify_sandbox, false, 'owners (non-admin) do not get it');
+
+  assert.equal((await sb('owner-es', ES_OFFICE)).status, 403, 'non-admin refused');
+  assert.equal((await sb('admin', OFFICE)).json.error, 'not_a_test_office');
+
+  const run = await sb('admin', ES_OFFICE);
+  assert.equal(run.status, 200);
+  assert.equal(run.json.summary.checked, 5);
+  assert.equal(run.json.summary.failed, 0);
+  assert.deepEqual(deps.stedi.calls.map((c) => c.memberId), MOCKS.map((m) => m.subscriber.memberId), 'only the mock members are sent');
+  assert.ok(!JSON.stringify(run.json).includes('007007007'), 'summary has no member IDs');
+
+  const list = await req(route, 'GET', `/api/verifications?office_id=${ES_OFFICE}`, 'admin');
+  assert.equal(list.json.sheets.length, 5);
+  assert.deepEqual(list.json.sheets.map((s) => s.payer_name), MOCKS.map((m) => m.label), 'one sheet per payer, in order');
+  assert.ok(list.json.sheets.every((s) => s.visit_date === '2027-01-12' && s.id.includes('#sandbox-')));
+  const cigna = await req(route, 'GET', `/api/verifications/${ES_OFFICE}/${encodeURIComponent('2027-01-12#sandbox-cigna')}`, 'admin');
+  assert.equal(cigna.json.sheet.plan.status.value, 'active');
+  assert.equal(cigna.json.sheet.sandbox, true);
+  assert.equal((await sb('admin', ES_OFFICE)).json.summary.checked, 5, 're-run replaces, does not duplicate');
+  assert.equal((await req(route, 'GET', `/api/verifications?office_id=${ES_OFFICE}`, 'admin')).json.sheets.length, 5);
+
+  // A Stedi key that is not marked as a test key never runs the mock members.
+  const prod = mk({ stediMode: 'production' });
+  assert.equal((await req(prod.route, 'POST', '/api/verifications/sandbox', 'admin', { office_id: ES_OFFICE })).json.error, 'stedi_key_not_test');
+  assert.equal((await req(prod.route, 'GET', '/api/me', 'admin')).json.offices.find((o) => o.id === ES_OFFICE).verify_sandbox, false);
+
+  if (!deps.phi._dump) return;
+  assert.ok(deps.phi._dump().access.some((a) => a.action === 'run_verification_sandbox' && a.target_id === ES_OFFICE));
+});
+
+test('app: STEDI_KEY_MODE decides the sandbox gate in production', () => {
+  const { createApp } = require('../src/app');
+  const base = { PHI_BACKEND: 'dynamodb', RETELL_API_KEY: 'k', NODE_ENV: 'production', DENTAL_SILENT: '1' };
+  const mode = (env) => createApp({ ...base, ...env }, { kv: require('../src/store/kv').createMemoryKv(require('../src/store/dynamo-phi-store').DYNAMO_SCHEMA('svaraa-dental')) }).deps.stediMode;
+  assert.equal(mode({ STEDI_API_KEY: 'x', STEDI_KEY_MODE: 'test' }), 'test');
+  assert.equal(mode({ STEDI_API_KEY: 'x' }), 'production');
+  assert.equal(mode({}), null);
+});

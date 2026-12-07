@@ -15,14 +15,7 @@ const { parse271 } = require('../src/eligibility/x12-271');
 const { buildSheet } = require('../src/eligibility/sheet');
 const { evaluate } = require('../src/eligibility/rules');
 
-const NPI = '1999999984'; // Stedi's test NPI (passes the check digit)
-const MOCKS = [
-  { label: 'Ameritas', payerId: 'AMTAS00425', subscriber: { firstName: 'Falcon', lastName: 'Dent', memberId: '007007007', dateOfBirth: '1985-06-07' } },
-  { label: 'Anthem BCBS CA', payerId: '84103', subscriber: { firstName: 'Aardvark', lastName: 'Dent', memberId: 'AFK987654321', dateOfBirth: '1970-12-12' } },
-  { label: 'Cigna', payerId: '62308', subscriber: { firstName: 'Jaguar', lastName: 'Dent', memberId: 'U3141592653', dateOfBirth: '1996-05-05' } },
-  { label: 'MetLife', payerId: '10134', subscriber: { firstName: 'Elephant', lastName: 'Dent', memberId: '88877788', dateOfBirth: '1984-02-29' } },
-  { label: 'UnitedHealthcare', payerId: '52133', subscriber: { firstName: 'Beaver', lastName: 'Dent', memberId: '404404404', dateOfBirth: '1969-06-28' } }
-];
+const { MOCKS, SANDBOX_NPI: NPI } = require('../src/eligibility/sandbox');
 
 async function main() {
   if (!process.env.STEDI_API_KEY) { console.error('Set STEDI_API_KEY to a Stedi TEST key (portal.stedi.com > API Keys > mode: Test).'); process.exit(1); }

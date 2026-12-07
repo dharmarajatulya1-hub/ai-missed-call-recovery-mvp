@@ -80,6 +80,8 @@ function createApp(env = process.env, overrides = {}) {
       fetchRetellCall: overrides.fetchRetellCall,
       // Insurance verification: fictional 271s offline; set STEDI_API_KEY (a TEST key) to hit Stedi's sandbox instead.
       stedi: overrides.stedi || (env.STEDI_API_KEY ? new StediClient({ apiKey: env.STEDI_API_KEY, baseUrl: env.STEDI_BASE_URL }) : new MockStedi()),
+      // 'mock' = offline fixtures; 'test' = a Stedi TEST key (mock members only). Gates the dashboard's sandbox check.
+      stediMode: overrides.stediMode || (env.STEDI_API_KEY ? (env.STEDI_KEY_MODE === 'test' ? 'test' : 'unknown') : 'mock'),
       verifications: overrides.verifications || createVerificationStore({ kv: createMemoryKv(DYNAMO_SCHEMA('svaraa-dental')) })
     };
   } else if (env.PHI_BACKEND === 'dynamodb') {
@@ -105,6 +107,8 @@ function createApp(env = process.env, overrides = {}) {
       waitForInsertionMs: 6000,
       // Insurance verification (src/eligibility). Off until STEDI_API_KEY is set; sheets live in the items table.
       stedi: overrides.stedi || (env.STEDI_API_KEY ? new StediClient({ apiKey: env.STEDI_API_KEY, baseUrl: env.STEDI_BASE_URL }) : null),
+      // STEDI_KEY_MODE=test (set by the deploy for a test key) lets admins run Stedi's mock members for a test office.
+      stediMode: overrides.stediMode || (env.STEDI_API_KEY && env.STEDI_KEY_MODE === 'test' ? 'test' : (env.STEDI_API_KEY ? 'production' : null)),
       verifications: createVerificationStore({ kv, prefix })
     };
   } else {

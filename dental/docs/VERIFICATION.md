@@ -1,7 +1,7 @@
 # Insurance verification
 
 Checks the insurance of every patient on the schedule for the next few days, every night, and shows a
-verification sheet per visit in the dashboard's **Insurance** tab (green, yellow, red). Phase 1 of the build
+verification sheet per visit in the dashboard's **Insurance verification** tab (green, yellow, red). Phase 1 of the build
 plan: electronic checks only. AI payer calls (phase 2) will fill the "Ask the payer" list on yellow sheets.
 
 ## How it works
@@ -48,11 +48,19 @@ differ from Stedi's (look them up in Stedi's payer network). The NPI is the prac
 
 ## Trying it
 
-- Offline: `npm run demo:dashboard`, open http://localhost:8787/app, click **Insurance**. Six fictional visits,
+- Offline: `npm run demo:dashboard`, open http://localhost:8787/app, click **Insurance verification**. Six fictional visits,
   answered from `fixtures/stedi/*.x12`.
 - Against the Stedi sandbox: `STEDI_API_KEY=<test key> npm run stedi:sandbox` sends Stedi's five dental mock
   requests and prints what our parser made of each answer (`--raw` saves the 271s to /tmp).
 - Tests: `node --test test/verification.test.js`.
+
+## Sandbox check (test office)
+
+For an office with `ai_config.test_office = true`, a Svaraa admin sees **Run sandbox check** in the tab. It sends
+Stedi's five dental mock members (Ameritas, Anthem, Cigna, MetLife, UHC; NPI 1999999984; fictional people) and
+stores their sheets dated today (`<today>#sandbox-<payer>`). The route (`POST /api/verifications/sandbox`) refuses
+non-admins, non-test offices, and any Stedi key not marked as a test key (`STEDI_KEY_MODE=test`, which the deploy sets
+when you pass it). Offline it answers from `fixtures/stedi/sandbox-*.x12`. Audited as `run_verification_sandbox`.
 
 ## To verify before real patients
 

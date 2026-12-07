@@ -28,6 +28,7 @@ function normalizeOffice(business, phoneNumber) {
     booking_mode: resolveBookingMode(business, d), // 'live' | 'request'
     alert_email: business.email || null,
     alerts_enabled: business.call_summary_email_enabled !== false,
+    test_office: business?.ai_config?.test_office === true, // Svaraa's own test office (sandbox features only)
     dental: d
   };
 }
