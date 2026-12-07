@@ -399,6 +399,11 @@ function dashboardPage(cfg) {
     if (DEV) return location.reload();
     location.assign(CFG.cognitoDomain + '/logout?' + new URLSearchParams({ client_id: CFG.clientId, logout_uri: CFG.redirectUri }));
   }
+  // HIPAA automatic logoff: 15 minutes with no mouse, key, touch or scroll signs the user out.
+  const IDLE_MS = 15 * 60 * 1000;
+  let lastActive = Date.now();
+  for (const ev of ['pointerdown', 'keydown', 'scroll', 'touchstart', 'mousemove']) addEventListener(ev, () => { lastActive = Date.now(); }, { passive: true, capture: true });
+  if (!DEV) setInterval(() => { if (Date.now() - lastActive > IDLE_MS && ss.getItem('at')) signOut(); }, 30000);
   async function api(path, opts = {}) {
     const res = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), authorization: 'Bearer ' + await accessToken(), 'content-type': 'application/json' } });
     if (res.status === 401) { ss.removeItem('at'); ss.removeItem('exp'); await login(); }
@@ -532,7 +537,7 @@ function dashboardPage(cfg) {
     try {
       let rows = [];
       while (rows.length < 2000) {
-        const q = new URLSearchParams({ limit: '200' });
+        const q = new URLSearchParams({ limit: '200', purpose: 'export' });
         if (state.office) q.set('office_id', state.office);
         if (state.status) q.set('status', state.status);
         if (rows.length) q.set('before', rows[rows.length - 1].started_at);

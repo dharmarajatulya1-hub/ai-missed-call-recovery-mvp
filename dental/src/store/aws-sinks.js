@@ -22,7 +22,8 @@ function createAwsSinks(env, { fetchImpl = globalThis.fetch } = {}) {
           const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
           await new S3Client({ region }).send(new PutObjectCommand({
             Bucket: env.RECORDINGS_BUCKET, Key: key, Body: body, ContentType: res.headers.get('content-type') || 'audio/wav',
-            ServerSideEncryption: 'aws:kms'
+            // Customer-managed PHI key when deployed (bucket policy rejects any other key).
+            ServerSideEncryption: 'aws:kms', ...(env.PHI_KMS_KEY_ARN ? { SSEKMSKeyId: env.PHI_KMS_KEY_ARN } : {})
           }));
           return key;
         } catch (e) {

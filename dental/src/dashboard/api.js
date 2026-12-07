@@ -36,7 +36,7 @@ const LIST_STATUS = ['none', 'open', 'booked', 'called_back', 'closed'];
 
 const json = (status, obj) => ({
   status,
-  headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+  headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'strict-transport-security': 'max-age=31536000; includeSubDomains', 'x-content-type-options': 'nosniff' },
   body: JSON.stringify(obj)
 });
 
@@ -176,7 +176,9 @@ function createDashboard(deps) {
           'cache-control': 'no-store',
           'content-security-policy': `default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'${env.COGNITO_DOMAIN ? ' ' + env.COGNITO_DOMAIN : ''}; media-src 'self'${mediaSrc}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
           'x-content-type-options': 'nosniff',
-          'referrer-policy': 'no-referrer'
+          'referrer-policy': 'no-referrer',
+          'strict-transport-security': 'max-age=31536000; includeSubDomains',
+          'permissions-policy': 'camera=(), microphone=(), geolocation=()'
         },
         body: dashboardPage({
           cognitoDomain: env.COGNITO_DOMAIN || '',
@@ -241,7 +243,8 @@ function createDashboard(deps) {
       if (q.status && !LIST_STATUS.includes(q.status)) return json(400, { error: 'bad_status' });
       const before = q.before && !Number.isNaN(Date.parse(q.before)) ? new Date(q.before).toISOString() : undefined;
       const calls = await phi.listCalls(q.office_id ? [q.office_id] : officeIds, { status: q.status, before, limit: Math.min(Number(q.limit) || 50, 200) });
-      await audit(user, 'list_calls', 'office', q.office_id || officeIds.join(','), req);
+      // Bulk export is logged as its own action so the access log shows who took PHI off-platform.
+      await audit(user, q.purpose === 'export' ? 'export_calls' : 'list_calls', 'office', q.office_id || officeIds.join(','), req);
       return json(200, { calls });
     }
 

@@ -57,8 +57,14 @@ const agentBody = (llmId) => ({
   reminder_max_count: Number(process.env.RETELL_REMINDER_COUNT || 2),
   webhook_url: `${BASE}/retell/events`,
   webhook_events: ['call_started', 'call_ended', 'call_analyzed'],
+  // HIPAA: Retell keeps its copy only briefly (ours lives encrypted in AWS), and its
+  // recording/log URLs are signed and expire, so a leaked URL stops working.
+  // 'everything' (not 'everything_except_pii') because the dashboard needs the caller's
+  // name and callback number from the webhook; Retell is covered by its BAA.
   data_storage_setting: 'everything',
-  data_storage_retention_days: 7, // our copy lives in AWS; keep Retell's short
+  data_storage_retention_days: Number(process.env.RETELL_RETENTION_DAYS || 7),
+  opt_in_signed_url: true,
+  signed_url_expiration_ms: Number(process.env.RETELL_SIGNED_URL_MS || 3600000), // 1 h; we copy the recording at call end
   post_call_analysis_data: [
     { type: 'system-presets', name: 'call_summary' },
     { type: 'system-presets', name: 'user_sentiment' },
