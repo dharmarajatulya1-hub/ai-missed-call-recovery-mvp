@@ -45,6 +45,16 @@ function createAwsSinks(env, { fetchImpl = globalThis.fetch } = {}) {
           Content: { Simple: { Subject: { Data: subject }, Body: { Text: { Data: text }, Html: { Data: html } } } }
         }));
         return true;
+      },
+      async sendDigest(office, { subject, text, html }) {
+        if (!office.alert_email) return false;
+        const { SESv2Client, SendEmailCommand } = require('@aws-sdk/client-sesv2');
+        await new SESv2Client({ region }).send(new SendEmailCommand({
+          FromEmailAddress: env.ALERT_FROM,
+          Destination: { ToAddresses: [office.alert_email] },
+          Content: { Simple: { Subject: { Data: subject }, Body: { Text: { Data: text }, Html: { Data: html } } } }
+        }));
+        return true;
       }
     };
   } else if (env.RESEND_API_KEY && env.EMAIL_FROM && env.DASHBOARD_URL) {

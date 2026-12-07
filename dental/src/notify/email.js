@@ -38,6 +38,17 @@ function createResendAlerter({ apiKey, from, appUrl, fetchImpl = globalThis.fetc
       });
       if (!res.ok) throw new Error(`resend ${res.status}`);
       return true;
+    },
+    /** Daily digest ({ subject, text, html } from notify/digest.js) to the office's alert address. */
+    async sendDigest(office, { subject, text, html }) {
+      if (!office.alert_email) return false;
+      const res = await fetchImpl('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ from, to: [office.alert_email], subject, text, html })
+      });
+      if (!res.ok) throw new Error(`resend ${res.status}`);
+      return true;
     }
   };
 }

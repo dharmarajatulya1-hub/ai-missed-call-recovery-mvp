@@ -13,6 +13,7 @@
  *   addOutreach(a) / outreachCount(officeId, phone, sinceIso)
  *   Dashboard: listCalls(officeIds, {status, limit, before}) / getCallById(id) / callDetail(retellCallId)
  *              setFollowUp(id, status, staffId) / staffBySub(sub) / logAccess(entry) / claimAlert(retellCallId)
+ *              digestSentOn(officeId) / markDigestSent(officeId, 'YYYY-MM-DD')  daily digest idempotency
  *   Admin:     usageSince(sinceIso)  PHI-free per-call usage rows (cost, tokens, latency) across all offices
  */
 
@@ -29,7 +30,7 @@ const USAGE_COLUMNS = ['id', 'office_id', 'started_at', 'duration_seconds', 'dir
 
 function createMemoryPhiStore({ staff = [] } = {}) {
   const calls = new Map(); const events = []; const refs = new Map();
-  const messages = []; const bookings = []; const consents = []; const optOuts = []; const outreach = []; const access = [];
+  const digestDays = new Map(); const messages = []; const bookings = []; const consents = []; const optOuts = []; const outreach = []; const access = [];
   return {
     _dump: () => ({ calls: [...calls.values()], events, messages, bookings, consents, optOuts, outreach, access }),
     async upsertCall(id, patch) {
@@ -94,6 +95,8 @@ function createMemoryPhiStore({ staff = [] } = {}) {
     },
     async staffBySub(sub) { return staff.filter((x) => x.cognito_sub === sub && x.active !== false); },
     async logAccess(e) { access.push({ created_at: new Date().toISOString(), ...e }); },
+    async digestSentOn(officeId) { return digestDays.get(officeId) || null; },
+    async markDigestSent(officeId, day) { digestDays.set(officeId, day); },
     async claimAlert(retellCallId) {
       const c = calls.get(retellCallId);
       if (!c || c.alert_sent_at) return false;
