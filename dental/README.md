@@ -62,7 +62,7 @@ npm run demo:dashboard # calls dashboard with made-up calls on http://localhost:
    NexHealth; a Svaraa↔practice BAA template reviewed by counsel.
 2. Replace memory sinks with real ones: `pg` pool for RDS (the one dependency to approve),
    S3 recording copy, BAA-covered SMS pager, Supabase metrics upsert.
-3. Verify field names marked `VERIFY` against the free NexHealth sandbox and Retell's API reference.
+3. ~~Verify NexHealth field names~~: checked against the current docs; test live booking end to end with `docs/NEXHEALTH-SANDBOX.md`.
 4. Dentist approves triage tiers and first-aid lines per office.
 5. ~~Staff inbox behind login + MFA~~: done, see `docs/DASHBOARD.md` (needs the Cognito pool created).
 

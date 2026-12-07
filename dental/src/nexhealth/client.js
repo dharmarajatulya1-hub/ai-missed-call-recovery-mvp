@@ -14,8 +14,16 @@
  * then sends the `appointment_insertion.complete` (or failure) webhook. Only tell
  * a caller "you're booked" after that event (see tools/booking.js).
  *
- * Field names marked VERIFY were not fully visible in public docs; confirm in the
- * free NexHealth sandbox before production.
+ * Checked against docs.nexhealth.com (Quickstart, Patients quickstart, Scheduling
+ * configuration guide, Webhooks; pages updated Oct-Nov 2026):
+ *   - Only `Nex-Api-Version` is sent. The old `Accept: application/vnd.Nexhealth+json`
+ *     header can make a call run as retired v2.
+ *   - Tokens last 1 hour (sandbox and production).
+ *   - /available_slots puts the provider on the group (`pid`), not on each slot;
+ *     availableSlots() copies it onto every slot as provider_id.
+ *   - `phone_number` WIDENS a patient search (OR), so searches use name + DOB only.
+ *   - Phones go to NexHealth as 10 digits ("5165550100").
+ *   - A duplicate POST /patients returns 400 "...already exists - id=123"; we reuse that id.
  */
 
 const DEFAULT_BASE = 'https://nexhealth.info';
@@ -35,12 +43,12 @@ class NexHealthClient {
     if (this.token && Date.now() < this.tokenExpiresAt) return this.token;
     const res = await this.fetch(`${this.baseUrl}/authenticates`, {
       method: 'POST',
-      headers: { Accept: 'application/vnd.Nexhealth+json', 'Nex-Api-Version': this.apiVersion, Authorization: this.apiKey }
+      headers: { 'Nex-Api-Version': this.apiVersion, Authorization: this.apiKey }
     });
     const body = await res.json();
     if (!res.ok || !body?.data?.token) throw new NexHealthError('auth_failed', res.status);
     this.token = body.data.token;
-    this.tokenExpiresAt = Date.now() + 50 * 60 * 1000; // refresh conservatively (VERIFY lifetime)
+    this.tokenExpiresAt = Date.now() + 50 * 60 * 1000; // tokens last 60 min; refresh at 50
     return this.token;
   }
 
@@ -54,7 +62,6 @@ class NexHealthClient {
     const res = await this.fetch(url, {
       method,
       headers: {
-        Accept: 'application/vnd.Nexhealth+json',
         'Content-Type': 'application/json',
         'Nex-Api-Version': this.apiVersion,
         Authorization: `Bearer ${await this._token()}`
@@ -62,15 +69,26 @@ class NexHealthClient {
       body: body ? JSON.stringify(body) : undefined
     });
     const json = await res.json().catch(() => ({}));
-    if (!res.ok || json.code === false) throw new NexHealthError(json?.error?.[0] || 'request_failed', res.status);
+    if (!res.ok || json.code === false) {
+      const msg = Array.isArray(json?.error) ? json.error[0] : json?.error;
+      throw new NexHealthError(classify(msg, res.status), res.status, msg);
+    }
     return json;
   }
 
-  searchPatients(loc, { name, dateOfBirth, phone }) {
+  /** Raw call for setup scripts (scripts/nexhealth-sandbox.js). Returns the full JSON body. */
+  request(method, path, query, body) { return this._req(method, path, query, body); }
+
+  // Name + DOB only: a phone number widens the search to everyone on that phone.
+  searchPatients(loc, { name, dateOfBirth }) {
     return this._req('GET', '/patients', {
       subdomain: loc.subdomain, location_id: loc.location_id,
-      name, date_of_birth: dateOfBirth, phone_number: phone, per_page: 5
-    }).then((r) => r.data?.patients || r.data || []);
+      name, date_of_birth: dateOfBirth, inactive: false, non_patient: false, per_page: 5
+    }).then((r) => {
+      const list = Array.isArray(r.data) ? r.data : r.data?.patients || [];
+      // Belt and braces: keep exact DOB matches only.
+      return dateOfBirth ? list.filter((p) => !p.bio?.date_of_birth || p.bio.date_of_birth === dateOfBirth) : list;
+    });
   }
 
   getPatient(loc, id) {
@@ -78,22 +96,33 @@ class NexHealthClient {
       .then((r) => r.data?.user || r.data);
   }
 
-  createPatient(loc, { providerId, firstName, lastName, email, dateOfBirth, phone, gender }) {
-    return this._req('POST', '/patients', { subdomain: loc.subdomain, location_id: loc.location_id }, {
-      provider: { provider_id: providerId },                       // VERIFY
-      patient: {
-        first_name: firstName, last_name: lastName, email,
-        bio: { date_of_birth: dateOfBirth, phone_number: phone, gender } // VERIFY; Dentrix/Eaglesoft need real gender
-      },
-      return_existing_if_match: true
-    }).then((r) => r.data?.user || r.data);
+  async createPatient(loc, { providerId, firstName, lastName, email, dateOfBirth, phone, gender }) {
+    try {
+      const r = await this._req('POST', '/patients', { subdomain: loc.subdomain, location_id: loc.location_id }, {
+        provider: { provider_id: providerId },
+        patient: {
+          // Some PMSs truncate: first names 15 chars, last names 20.
+          first_name: String(firstName || '').slice(0, 15), last_name: String(lastName || '').slice(0, 20), email,
+          // Dentrix and Eaglesoft need a real gender; NexHealth stores Female when it's missing.
+          bio: { date_of_birth: dateOfBirth, phone_number: tenDigits(phone), ...(gender ? { gender } : {}) }
+        }
+      });
+      return r.data?.user || r.data;
+    } catch (e) {
+      const m = /already exists - id=(\d+)/.exec(e.detail || '');
+      if (m) return { id: Number(m[1]), first_name: firstName, last_name: lastName, existing: true };
+      throw e;
+    }
   }
 
+  /** Groups as NexHealth returns them, with each slot carrying provider_id (from the group's pid). */
   availableSlots(loc, { startDate, days = 7, providerIds, appointmentTypeId }) {
     return this._req('GET', '/available_slots', {
       subdomain: loc.subdomain, start_date: startDate, days,
       lids: [loc.location_id], pids: providerIds, appointment_type_id: appointmentTypeId
-    }).then((r) => r.data || []);
+    }).then((r) => (r.data || []).map((g) => ({
+      ...g, slots: (g.slots || []).map((s) => ({ ...s, provider_id: s.provider_id ?? g.pid, location_id: g.lid }))
+    })));
   }
 
   createAppointment(loc, appt) {
@@ -108,8 +137,24 @@ class NexHealthClient {
   }
 }
 
-class NexHealthError extends Error {
-  constructor(code, status) { super(`NexHealth ${status}: ${code}`); this.code = code; this.status = status; }
+function tenDigits(phone) {
+  if (!phone) return undefined;
+  const d = String(phone).replace(/\D/g, '');
+  return d.length === 11 && d.startsWith('1') ? d.slice(1) : d;
 }
 
-module.exports = { NexHealthClient, NexHealthError };
+// Stable codes for the tool layer; the raw message stays on .detail (never logged: it can echo patient data).
+function classify(msg, status) {
+  const m = String(msg || '').toLowerCase();
+  if (/not available|already booked|overlap|taken|conflict/.test(m)) return 'slot_unavailable';
+  if (/already exists/.test(m)) return 'patient_exists';
+  if (status === 401) return 'auth_failed';
+  if (status === 403) return 'forbidden';
+  return 'request_failed';
+}
+
+class NexHealthError extends Error {
+  constructor(code, status, detail) { super(`NexHealth ${status}: ${code}`); this.code = code; this.status = status; this.detail = detail; }
+}
+
+module.exports = { NexHealthClient, NexHealthError, tenDigits };

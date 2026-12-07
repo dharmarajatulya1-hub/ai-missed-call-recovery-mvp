@@ -33,6 +33,13 @@ function isLive(office) {
   return office.booking_mode === 'live';
 }
 
+// The NexHealth demo practice never sends appointment_insertion. Honoured only when the
+// deployment runs on a sandbox key (NEXHEALTH_KEY_MODE=sandbox), so a stray flag on a real
+// office can't make the AI claim a booking that never reached Dentrix.
+function isSandbox(office, env = {}) {
+  return office.dental?.nexhealth?.sandbox === true && env.NEXHEALTH_KEY_MODE === 'sandbox';
+}
+
 const REQUEST_ONLY = {
   ok: true, mode: 'request',
   say: 'This office takes appointment requests. Collect the patient name, best callback number, whether they are new or existing, what the visit is for and preferred days or times, then call book_appointment.'
@@ -50,10 +57,10 @@ const handlers = {
     if (!args.first_name || !args.last_name || !/^\d{4}-\d{2}-\d{2}$/.test(args.date_of_birth || '')) {
       return { ok: false, say: 'I need the full name and date of birth to look that up.' };
     }
+    // Name + DOB only: NexHealth ORs a phone number into the search (household members would all match).
     const found = await nex.searchPatients(nexLoc(office), {
       name: `${args.first_name} ${args.last_name}`.trim(),
-      dateOfBirth: args.date_of_birth,
-      phone: toE164(args.phone) || undefined
+      dateOfBirth: args.date_of_birth
     });
     const match = found.length === 1 ? 'single' : found.length === 0 ? 'none' : 'multiple';
     await phi.addEvent(callId, 'tool.lookup_patient', match, {});
@@ -77,7 +84,7 @@ const handlers = {
       startDate, days: 7, appointmentTypeId: type.id, providerIds: office.dental.nexhealth.provider_ids
     });
     const nowMs = now().getTime();
-    const all = groups.flatMap((g) => g.slots || [])
+    const all = groups.flatMap((g) => (g.slots || []).map((s) => ({ ...s, provider_id: s.provider_id ?? g.pid })))
       .filter((s) => new Date(s.time).getTime() > nowMs + 30 * 60000)
       .filter((s) => {
         if (!args.time_of_day || args.time_of_day === 'any') return true;
@@ -173,9 +180,16 @@ const handlers = {
     });
 
     // Wait briefly for NexHealth's appointment_insertion.complete webhook.
+    // Sandbox demo practice: no PMS behind it, so that webhook never fires. A 201 there is
+    // as far as a booking can go, so treat it as confirmed (only with a sandbox key, see isSandbox).
     const deadline = Date.now() + waitForInsertionMs;
     let status = 'pending';
-    while (Date.now() < deadline) {
+    if (isSandbox(office, ctx.env)) {
+      status = 'confirmed';
+      await phi.updateBookingByAppointment(appt.id, { status: 'confirmed' });
+      await phi.addEvent(callId, 'tool.book_appointment', 'sandbox_accepted', { kind });
+    }
+    while (status === 'pending' && Date.now() < deadline) {
       const b = await phi.getBookingByAppointment(appt.id);
       if (b && b.status !== 'pending') { status = b.status; break; }
       await new Promise((r) => setTimeout(r, 100));

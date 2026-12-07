@@ -7,7 +7,7 @@
  *   POST /retell/inbound        call_inbound -> dynamic variables (Retell inbound webhook URL)
  *   POST /retell/events         call_started | call_ended | call_analyzed (agent webhook URL)
  *   POST /retell/tools/:name    custom functions
- *   POST /nexhealth/webhook     appointment_insertion.complete | .failed
+ *   POST /nexhealth/webhook     appointment_insertion.complete | .failed | .timed_out | .incomplete (signed)
  *   GET  /healthz
  *   GET  /app, /api/*           calls dashboard (src/dashboard/api.js, Cognito sign-in)
  */
@@ -86,9 +86,9 @@ function createRouter(deps) {
       }
 
       if (path === '/nexhealth/webhook') {
-        // NexHealth webhook auth: register the endpoint with a secret token in the URL/header.
-        // VERIFY whether NexHealth offers a signature header and switch to it if so.
-        if (!safeEqual(header(req.headers, 'x-svaraa-token'), env.NEXHEALTH_WEBHOOK_TOKEN)) return json(401, { error: 'unauthorized' });
+        // NexHealth signs each delivery: header `signature` = hex HMAC-SHA256(secret_key,
+        // `${timestamp}.${base64(body)}`), secret_key from POST /webhook_endpoints.
+        if (!nexHealthAuthorized(req, env)) return json(401, { error: 'unauthorized' });
         const evt = JSON.parse(req.rawBody || '{}');
         await handleNexHealthEvent(evt, deps);
         return json(200, { received: true });
@@ -103,11 +103,34 @@ function createRouter(deps) {
   };
 }
 
-async function handleNexHealthEvent(evt, { phi }) {
-  const apptId = evt?.data?.appointment_id ?? evt?.data?.appt?.id;
-  if (!apptId) return;
-  if (evt.event === 'appointment_insertion.complete') await phi.updateBookingByAppointment(apptId, { status: 'confirmed' });
-  else if (evt.event === 'appointment_insertion.failed') await phi.updateBookingByAppointment(apptId, { status: 'failed', failure_reason: 'pms_write_failed' });
+function nexHealthSignature(rawBody, timestamp, secret) {
+  return crypto.createHmac('sha256', secret).update(`${timestamp}.${Buffer.from(rawBody, 'utf8').toString('base64')}`).digest('hex');
 }
 
-module.exports = { createRouter, handleNexHealthEvent };
+function nexHealthAuthorized(req, env) {
+  const raw = req.rawBody || '';
+  const secret = env.NEXHEALTH_WEBHOOK_SECRET;
+  const sig = header(req.headers, 'signature'); const ts = header(req.headers, 'timestamp');
+  if (secret && sig && ts) {
+    if (safeEqual(sig, nexHealthSignature(raw, ts, secret))) return true;
+    // Their docs sample signs compact re-serialized JSON; accept that form too.
+    try { if (safeEqual(sig, nexHealthSignature(JSON.stringify(JSON.parse(raw)), ts, secret))) return true; } catch { /* not JSON */ }
+    return false;
+  }
+  // Legacy shared token (mock/dev only; NexHealth can't send custom headers).
+  return !!env.NEXHEALTH_WEBHOOK_TOKEN && safeEqual(header(req.headers, 'x-svaraa-token'), env.NEXHEALTH_WEBHOOK_TOKEN);
+}
+
+// Payload: { resource_type, event_name: 'appointment_insertion.complete' | .failed | .timed_out | .incomplete, data: { appointment: {...} } }
+async function handleNexHealthEvent(evt, { phi }) {
+  const name = evt?.event_name || evt?.event || '';
+  const apptId = evt?.data?.appointment?.id ?? evt?.data?.appointment_id ?? evt?.data?.appt?.id;
+  if (!apptId || !name.startsWith('appointment_insertion')) return;
+  if (name === 'appointment_insertion.complete') await phi.updateBookingByAppointment(apptId, { status: 'confirmed' });
+  else {
+    const reason = name.endsWith('.timed_out') ? 'pms_write_timed_out' : name.endsWith('.incomplete') ? 'pms_write_incomplete' : 'pms_write_failed';
+    await phi.updateBookingByAppointment(apptId, { status: 'failed', failure_reason: reason });
+  }
+}
+
+module.exports = { createRouter, handleNexHealthEvent, nexHealthSignature };

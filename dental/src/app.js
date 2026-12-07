@@ -1,7 +1,7 @@
 /**
  * Wire dependencies. DENTAL_MOCKS=1 runs everything in memory against
  * fixtures (no network, no PHI). Production wiring needs:
- *   RETELL_API_KEY, NEXHEALTH_API_KEY, NEXHEALTH_WEBHOOK_TOKEN,
+ *   RETELL_API_KEY, NEXHEALTH_API_KEY, NEXHEALTH_WEBHOOK_SECRET (NEXHEALTH_KEY_MODE=sandbox for the sandbox key),
  *   office settings: DynamoDB (PHI_BACKEND=dynamodb); SUPABASE_* only for the legacy RDS path,
  *   a pg-compatible `query` for the RDS PHI store (pass via overrides.phiQuery).
  */

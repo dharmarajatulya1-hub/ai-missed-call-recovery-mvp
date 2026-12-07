@@ -10,6 +10,12 @@
  *       Reads only; the Supabase rows are left as they are. Needs SUPABASE_URL, SUPABASE_SERVICE_KEY.
  *   node scripts/dental-office.js add --name "Smile Dental" --phone +15551234567 --email owner@x.com [--timezone America/Chicago]
  *       New office (request mode). Prints its id; edit the rest in the dashboard's Office settings.
+ *   node scripts/dental-office.js add --name "Svaraa Test Dental (sandbox)" --phone +1... --email you@x.com --copy-from <officeId>
+ *       --copy-from clones that office's dental settings (prompt, hours, services) into the new one.
+ *   node scripts/dental-office.js nexhealth <officeId> --file nexhealth-office.json [--live | --request]
+ *       Set ai_config.dental.nexhealth (subdomain, location_id, provider_ids, appointment_types, sandbox)
+ *       from the JSON that `scripts/nexhealth-sandbox.js setup` writes. --live turns on real booking
+ *       (booking_mode 'live'); --request puts the office back to taking requests.
  *   node scripts/dental-office.js list
  *
  * Env: AWS_REGION (us-east-1), PREFIX (svaraa-dental).
@@ -82,10 +88,33 @@ function add(args) {
   if (!name || !/^\+1\d{10}$/.test(phone || '') || !email) throw new Error('need --name, --phone +1XXXXXXXXXX and --email');
   if (getItem({ pk: `PHONE#${phone}`, sk: 'OFFICE' })) throw new Error(`${phone} already belongs to an office`);
   const id = opt('id') || crypto.randomUUID();
-  putItem(officeItem({ id, name, email, timezone: opt('timezone') || 'America/New_York', active: true, appointment_handling_enabled: true,
-    booking_mode: 'capture', call_summary_email_enabled: true, business_hours: {}, ai_config: { vertical: 'dental', dental: {} } }));
+  let base = { business_hours: {}, ai_config: { vertical: 'dental', dental: {} } };
+  if (opt('copy-from')) {
+    const src = getItem({ pk: `OFFICE#${opt('copy-from')}`, sk: 'PROFILE' });
+    if (!src) throw new Error(`office ${opt('copy-from')} not found`);
+    const o = fromAttr({ M: src });
+    const dental = { ...(o.ai_config?.dental || {}) }; delete dental.nexhealth; // never inherit a PMS connection
+    base = { business_hours: o.business_hours || {}, timezone: o.timezone, ai_config: { ...(o.ai_config || {}), vertical: 'dental', dental } };
+  }
+  putItem(officeItem({ id, name, email, timezone: opt('timezone') || base.timezone || 'America/New_York', active: true, appointment_handling_enabled: true,
+    booking_mode: 'capture', call_summary_email_enabled: true, business_hours: base.business_hours, ai_config: base.ai_config }));
   putItem(phoneItem(phone, id));
   console.log(`added ${name}  id=${id}  number=${phone}`);
+}
+
+function nexhealth(args) {
+  const id = args[0]; const opt = (k) => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[i + 1] : undefined; };
+  if (!id || !opt('file')) throw new Error('need <officeId> --file nexhealth-office.json');
+  const cfg = JSON.parse(fs.readFileSync(opt('file'), 'utf8'));
+  if (!cfg.subdomain || !cfg.location_id) throw new Error('file needs subdomain and location_id');
+  const item = getItem({ pk: `OFFICE#${id}`, sk: 'PROFILE' });
+  if (!item) throw new Error(`office ${id} not found`);
+  const o = fromAttr({ M: item });
+  o.ai_config = { ...(o.ai_config || {}), dental: { ...(o.ai_config?.dental || {}), nexhealth: cfg } };
+  if (args.includes('--live')) { o.appointment_handling_enabled = true; o.booking_mode = 'live'; }
+  if (args.includes('--request')) o.booking_mode = 'capture';
+  putItem(officeItem(o));
+  console.log(`${o.name}: nexhealth location ${cfg.location_id}${cfg.sandbox ? ' (sandbox)' : ''}, booking_mode=${o.booking_mode}`);
 }
 
 function list() {
@@ -99,5 +128,6 @@ function list() {
   if (cmd === 'migrate') await migrate(rest.includes('--force'));
   else if (cmd === 'add') add(rest);
   else if (cmd === 'list') list();
-  else { console.log('usage: dental-office.js migrate [--force] | add --name N --phone +1... --email E [--timezone TZ] | list'); process.exit(2); }
+  else if (cmd === 'nexhealth') nexhealth(rest);
+  else { console.log('usage: dental-office.js migrate [--force] | add --name N --phone +1... --email E [--timezone TZ] [--copy-from ID] | nexhealth ID --file F [--live|--request] | list'); process.exit(2); }
 })().catch((e) => { console.error(e.message); process.exit(1); });
