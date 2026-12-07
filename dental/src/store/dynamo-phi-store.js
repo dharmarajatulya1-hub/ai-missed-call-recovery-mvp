@@ -196,6 +196,13 @@ function createDynamoPhiStore({ kv, prefix = 'svaraa-dental' }) {
       const ts = nowIso();
       await kv.put(ITEMS, { ...e, created_at: ts, pk: `ACCESS#${ts.slice(0, 10)}`, sk: `${ts}#${n()}` });
     },
+    // Daily digest idempotency: one item per office in the existing items table (no new table).
+    async digestSentOn(officeId) {
+      return (await kv.get(ITEMS, { pk: `DIGEST#${officeId}`, sk: 'STATE' }))?.last_sent_day || null;
+    },
+    async markDigestSent(officeId, day) {
+      await kv.put(ITEMS, { pk: `DIGEST#${officeId}`, sk: 'STATE', office_id: officeId, last_sent_day: day, updated_at: nowIso() });
+    },
     async claimAlert(rid) {
       return !!(await kv.update(CALLS, { retell_call_id: rid }, { set: { alert_sent_at: nowIso() }, condition: { notExists: 'alert_sent_at' } }));
     }

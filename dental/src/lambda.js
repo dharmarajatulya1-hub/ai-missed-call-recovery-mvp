@@ -4,10 +4,15 @@
  * deploy/aws-deploy.sh creates the function, tables, bucket, Cognito pool and URL.
  */
 const { createApp } = require('./app');
+const { sendDigests } = require('./notify/digest');
 
 let app;
 exports.handler = async (event) => {
   app = app || createApp(process.env, globalThis.__svaraaOverrides || {});
+  // EventBridge schedule (deploy/aws-deploy.sh, ENABLE_DIGEST=1): daily follow-up digest, not HTTP.
+  if (event && (event.source === 'aws.events' || event['detail-type'] === 'Scheduled Event')) {
+    return sendDigests({ deps: app.deps, now: event.time ? new Date(event.time) : new Date() });
+  }
   const rawBody = event.isBase64Encoded ? Buffer.from(event.body || '', 'base64').toString('utf8') : (event.body || '');
   const out = await app.route({
     method: event.requestContext?.http?.method || event.httpMethod,

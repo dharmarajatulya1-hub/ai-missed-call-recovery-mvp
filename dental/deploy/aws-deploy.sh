@@ -184,6 +184,26 @@ aws lambda update-function-configuration --function-name "$FN" --environment "fi
 aws lambda wait function-updated-v2 --function-name "$FN"
 rm -f "$ENVJSON"
 
+# ---------- Daily follow-up digest (OPT-IN, default OFF) ----------
+# Set ENABLE_DIGEST=1 to schedule the digest email. EventBridge invokes the same Lambda
+# ($FN) every day at 13:00 UTC (8am US Eastern during EST; 9am during EDT), and src/lambda.js
+# routes the scheduled event to sendDigests() instead of HTTP. One email per office per local
+# day (idempotent), sent to the office's alert email, only when calls are open.
+# Needs the alerter configured (ALERT_FROM for SES, or RESEND_API_KEY + EMAIL_FROM) and DASHBOARD_URL.
+# Re-running is safe: put-rule/put-targets upsert, add-permission is skipped when it exists.
+if [ "${ENABLE_DIGEST:-0}" = "1" ]; then
+  log "Enabling daily digest schedule (svaraa-dental-digest)"
+  RULE="svaraa-dental-digest"
+  FN_ARN=$(aws lambda get-function --function-name "$FN" --query Configuration.FunctionArn --output text)
+  RULE_ARN=$(aws events put-rule --name "$RULE" --schedule-expression 'cron(0 13 * * ? *)' --state ENABLED \
+    --description "Svaraa Dental daily follow-up digest" --query RuleArn --output text)
+  if ! aws lambda get-policy --function-name "$FN" --query Policy --output text 2>/dev/null | grep -q "digest-schedule"; then
+    aws lambda add-permission --function-name "$FN" --statement-id digest-schedule --action lambda:InvokeFunction \
+      --principal events.amazonaws.com --source-arn "$RULE_ARN" >/dev/null
+  fi
+  aws events put-targets --rule "$RULE" --targets "Id=digest-lambda,Arn=$FN_ARN" >/dev/null
+fi
+
 log "Health check"
 curl -fsS "$URL/healthz" && echo
 curl -s -o /dev/null -w "unsigned webhook -> %{http_code} (expect 401)\n" -X POST "$URL/retell/events" -d '{}'
