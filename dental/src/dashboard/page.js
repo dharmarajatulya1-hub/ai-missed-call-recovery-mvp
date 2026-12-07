@@ -973,13 +973,17 @@ function dashboardPage(cfg) {
       ['Deductible left', val(m.deductible_remaining, usd)], ['Ortho lifetime', m.ortho_lifetime_max ? val(m.ortho_lifetime_max, usd) : null]]);
     const LABELS = { preventive: 'Preventive', diagnostic: 'Diagnostic', basic: 'Basic (fillings)', endo: 'Endodontics', perio: 'Periodontics', oral_surgery: 'Oral surgery', major: 'Major (crowns)', ortho: 'Orthodontics' };
     const cov = Object.entries(s.coverage || {}).filter(([, f]) => f);
-    sec('Plan pays', cov.length ? cov.map(([k, f]) => [LABELS[k] || k, val(f, (n) => n + '%')]) : [['All dental', val(s.general_coinsurance, (n) => n + '%')]]);
+    const pays = (f) => (n) => (f.not_covered ? 'Not covered' : n + '%' + (f.range ? ' (' + f.range[0] + '–' + f.range[1] + '% by procedure)' : ''));
+    sec('Plan pays', cov.length ? cov.map(([k, f]) => [LABELS[k] || k, val(f, pays(f))]) : [['All dental', val(s.general_coinsurance, (n) => n + '%')]]);
     if ((s.frequencies || []).length) sec('Frequencies', s.frequencies.map((f) => [f.code || f.service, f.rule]));
-    if ((s.history || []).length) sec('Last done', s.history.map((h) => [h.code || h.service, h.last_date]));
+    const done = (s.history || []).filter((h) => h.last_date), next = (s.history || []).filter((h) => h.next_eligible);
+    if (done.length) sec('Last done', done.map((h) => [h.code || h.service, h.last_date]));
+    if (next.length) sec('Next eligible', next.map((h) => [h.code || h.service, h.next_eligible]));
     const L = s.limits || {};
     sec('Limits', [['Waiting periods', L.waiting_periods ? L.waiting_periods.value.join('; ') : null], ['Missing tooth', L.missing_tooth_clause ? L.missing_tooth_clause.value : null],
       ['Downgrades', L.downgrades ? L.downgrades.value.join('; ') : null], ['Not covered', L.not_covered ? L.not_covered.value.join(', ') : null],
-      ['Other insurance', s.cob ? 'Payer says there may be other coverage' : null]]);
+      ['Age limits', L.age_limits ? L.age_limits.value.join('; ') : null],
+      ['Other insurance', s.cob ? 'Payer says there may be other coverage' + (s.cob.other_payer ? ' (' + s.cob.other_payer + ')' : '') : null]]);
     if ((s.notes || []).length) body.append(el('h3', { textContent: 'Payer notes' }), el('div', { className: 'box' }, ...s.notes.map((t) => el('div', { textContent: t }))));
     const note = el('textarea', { placeholder: 'Note (e.g. who you spoke to and the reference number)', maxLength: 1000, ariaLabel: 'Review note' });
     body.append(el('h3', { textContent: 'Staff review' }), el('div', { className: 'note-form' }, note));

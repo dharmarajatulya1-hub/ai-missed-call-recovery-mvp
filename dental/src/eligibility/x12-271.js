@@ -12,7 +12,8 @@
  *     subscriber: { firstName, lastName, memberId, dateOfBirth, groupNumber, groupName, planBegin, planEnd }
  *     dependent:  same shape or null (when the patient is a dependent)
  *     benefits: [{ code, coverageLevel, serviceTypes: [], insuranceType, planName, timePeriod, amount, percent,
- *                  quantityQualifier, quantity, authRequired, inNetwork, procedure, delivery: [], dates: {}, messages: [] }]
+ *                  quantityQualifier, quantity, authRequired, inNetwork, procedure, delivery: [], dates: {}, messages: [],
+ *                  related: [{ entity, name, id }] }]       related: the LS*2120 loop under the EB (e.g. the other payer on an EB*R)
  *   }
  * Only the segments the verification sheet needs are read; everything else is skipped.
  */
@@ -72,6 +73,10 @@ function parse271(raw) {
       continue;
     }
     if (id === 'LS') { inLoop2120 = true; continue; }
+    if (id === 'NM1' && inLoop2120) {
+      if (current) current.related.push({ entity: s[1] || null, name: s[3] || null, id: s[9] || null });
+      continue;
+    }
     if (id === 'LE') { inLoop2120 = false; continue; }
     if (id === 'AAA') {
       out.errors.push({ code: s[3] || null, followUp: s[4] || null, loop: party });
@@ -125,6 +130,7 @@ function parse271(raw) {
         delivery: [],
         dates: {},
         messages: [],
+        related: [],
         party
       };
       out.benefits.push(current);
@@ -132,9 +138,10 @@ function parse271(raw) {
     }
     if (!current || inLoop2120) continue;
     if (id === 'HSD') {
-      // HSD01 qualifier (VS visits, DY days...), HSD02 quantity, HSD05 period (7 day, 21 years, 22 service year,
-      // 23 calendar year, 24 year to date, 34 month), HSD06 number of periods.
-      current.delivery.push({ qualifier: s[1] || null, quantity: num(s[2]), unit: s[3] || null, period: s[5] || null, periods: num(s[6]) });
+      // HSD01 qualifier (VS visits, DY days...), HSD02 quantity, HSD03 unit (DA days, MO months, YR years) with
+      // HSD04 how many of them (Cigna: HSD***MO*36 = per 36 months), HSD05 period (7 day, 21 years, 22 service year,
+      // 23 calendar year, 24 year to date, 25 contract, 29 remaining, 34 month), HSD06 number of periods.
+      current.delivery.push({ qualifier: s[1] || null, quantity: num(s[2]), unit: s[3] || null, unitCount: num(s[4]), period: s[5] || null, periods: num(s[6]) });
     } else if (id === 'MSG') {
       if (s[1]) current.messages.push(s[1]);
     }

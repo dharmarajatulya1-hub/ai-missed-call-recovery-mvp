@@ -32,7 +32,7 @@ test('271 parser: delimiters from ISA, subscriber, dependent, EB rows with HSD, 
   assert.equal(p.subscriber.dateOfBirth, '1988-04-12');
   assert.equal(p.subscriber.groupNumber, '55501');
   const prophy = p.benefits.find((b) => b.procedure === 'D1110');
-  assert.deepEqual(prophy.delivery[0], { qualifier: 'VS', quantity: 2, unit: null, period: '23', periods: null });
+  assert.deepEqual(prophy.delivery[0], { qualifier: 'VS', quantity: 2, unit: null, unitCount: null, period: '23', periods: null });
   assert.equal(prophy.dates['304'], '2026-06-03');
   const dep = parse271(fx('dependent-cob.x12'));
   assert.equal(dep.dependent.firstName, 'AVERY');
@@ -58,6 +58,62 @@ test('sheet: plan-pays percentages, maximums, frequencies, history, clauses; ful
   assert.match(s.limits.downgrades.value[0], /AMALGAM/);
   assert.equal(s.coverage.basic.source, '271');
   assert.equal(s.status, 'green');
+});
+
+test('Stedi sandbox 271s (real mock-member responses): coverage per category, frequencies, history, limits', () => {
+  // Cigna splits categories into several rows with different percentages; the row naming the anchor code wins.
+  const cigna = sheetFor('sandbox-cigna.x12');
+  assert.equal(cigna.coverage.major.value, 60); // crowns D2740 at .4, not the D2920/D2980 recement row at .1
+  assert.deepEqual(cigna.coverage.major.range, [60, 90]);
+  assert.equal(cigna.coverage.perio.value, 90); // SRP D4341, not the D4346 row
+  assert.equal(cigna.coverage.basic.value, 90);
+  assert.equal(cigna.coverage.ortho.value, 50);
+  assert.equal(cigna.money.annual_max.value, 2000);
+  assert.equal(cigna.money.family_deductible.value, 150);
+  assert.equal(cigna.money.ortho_lifetime_max.value, 1500);
+  // STC 4 (diagnostic x-ray) rows and HSD unit + count (HSD***MO*36) are read; code-list MSGs label the row.
+  assert.ok(cigna.frequencies.some((f) => f.code === 'D0210 D0330' && f.rule === '1 per 36 months'));
+  assert.ok(cigna.frequencies.some((f) => f.code === 'D7939' && f.rule === '2 per 12 months'));
+  assert.ok(!cigna.notes.some((m) => /^D\d{4} D\d{4}/.test(m)), 'CDT code lists are not payer notes');
+  assert.equal(cigna.plan.plan_name.value, 'Dental PPO');
+
+  // MetLife puts frequencies (HSD) and last service dates (DTP*472) on procedure EB*A rows.
+  const met = sheetFor('sandbox-metlife.x12');
+  assert.ok(met.frequencies.some((f) => f.code === 'D1110' && f.rule === '2 per calendar year'));
+  assert.ok(met.frequencies.some((f) => f.code === 'D2750' && f.rule === '1 per 60 months'));
+  assert.equal(new Set(met.frequencies.map((f) => `${f.code}|${f.rule}`)).size, met.frequencies.length, 'in/out-of-network duplicates collapse');
+  assert.deepEqual(met.history.find((h) => h.code === 'D4341'), { code: 'D4341', service: null, last_date: '2024-05-01', source: '271' });
+  assert.match(met.limits.missing_tooth_clause.value, /PRIOR EXTRACTIONS/);
+  assert.equal(met.money.annual_max_remaining.value, 968.5);
+  assert.equal(met.coverage.basic.value, 80);
+  assert.equal(met.status, 'green');
+
+  // Ameritas: a 472 date after the check is the next date the procedure is allowed again; "no waiting periods" is not one.
+  const am = sheetFor('sandbox-ameritas.x12');
+  assert.deepEqual(am.history.find((h) => h.code === 'D0210'), { code: 'D0210', service: null, next_eligible: '2028-12-08', source: '271' });
+  assert.equal(am.history.find((h) => h.code === 'D1110').last_date, '2024-06-13');
+  assert.equal(am.limits.waiting_periods, null);
+  assert.equal(am.money.annual_max.value, 2500); // not the $250 carry-over row
+  assert.equal(am.coverage.ortho.value, 0);
+
+  // Anthem: child/student age 26 is an age limit, not a frequency, so the sheet asks staff to check frequencies.
+  const an = sheetFor('sandbox-anthem.x12');
+  assert.equal(an.frequencies.length, 0);
+  assert.ok(an.limits.age_limits.value.some((t) => /up to age 26 \(child age\)/.test(t)));
+  assert.equal(an.coverage.basic.value, 80); // BASIC RESTORATIVE row, not MAJOR RESTORATIVE (same STC 25)
+  assert.deepEqual(an.coverage.basic.range, [50, 80]);
+  assert.equal(an.money.annual_max.value, 1500);
+  assert.equal(an.money.annual_max_remaining.value, 1356);
+  assert.equal(an.status, 'yellow');
+
+  // UHC preventive-only Medicare plan: excluded categories read as not covered; COB names the other payer.
+  const uhc = sheetFor('sandbox-uhc.x12');
+  assert.deepEqual(uhc.coverage.major, { value: 0, source: '271', not_covered: true });
+  assert.equal(uhc.coverage.preventive.value, 100);
+  assert.equal(uhc.cob.other_payer, 'MEDICARE');
+  assert.equal(uhc.money.annual_max, null);
+  assert.equal(uhc.status, 'yellow');
+  assert.ok(uhc.reasons.includes('No annual maximum in the response'));
 });
 
 test('rules: thin 271 and crown prep need a call; inactive and bad member ID are red without a call', () => {
