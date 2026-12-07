@@ -121,12 +121,23 @@ function dashboardPage(cfg) {
   .alerts { display:flex; flex-wrap:wrap; gap:4px; padding:0 0 4px; }
   .alerts button { height:28px; gap:6px; display:inline-flex; align-items:center; }
   .alerts button[aria-pressed="true"] { color:var(--ink); }
-  .list { display:flex; flex-direction:column; }
-  .group-h { position:sticky; top:0; z-index:1; background:var(--surface); display:flex; justify-content:space-between; font-size:var(--t-meta); font-weight:600;
-             color:var(--ink-2); padding:16px 12px 8px; }
-  .item { display:grid; grid-template-columns:36px minmax(0,1fr) auto; gap:12px; padding:12px; border-radius:var(--r-md); cursor:pointer; align-items:start; position:relative; }
+  .list { display:flex; flex-direction:column; gap:8px; }
+  /* Each day is a bordered card; rows inside are split by hairline dividers. */
+  .group-h { position:sticky; top:0; z-index:2; background:var(--surface); display:flex; justify-content:space-between; font-size:var(--t-meta); font-weight:600;
+             color:var(--ink-2); padding:16px 4px 2px; }
+  .group { border:1px solid var(--line-2); border-radius:var(--r-md); background:var(--surface); overflow:hidden;
+           box-shadow:0 1px 2px rgba(29,29,29,.05); }
+  .item { display:grid; grid-template-columns:36px minmax(0,1fr) auto; gap:12px; padding:14px 16px; cursor:pointer; align-items:start; position:relative;
+          transition:background-color .12s ease; }
+  .item + .item { border-top:1px solid var(--line); }
+  .item::before { content:""; position:absolute; left:0; top:0; bottom:0; width:3px; background:transparent; }
+  .item.is-open::before { background:color-mix(in srgb, var(--amber) 55%, transparent); }
+  .item.is-urgent { background:color-mix(in srgb, var(--red-soft) 45%, transparent); }
+  .item.is-urgent::before { background:var(--red); }
   .item:hover { background:var(--hover); }
-  .item.cursor { background:var(--hover); box-shadow:inset 0 0 0 1px var(--line-2); }
+  .item.is-urgent:hover { background:color-mix(in srgb, var(--red-soft) 70%, transparent); }
+  .item.cursor { background:var(--hover); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+  .item.cursor::before, .item.active::before { background:var(--accent); }
   .item.active { background:var(--sel); }
   .av { width:36px; height:36px; border-radius:50%; background:var(--tile); color:var(--ink-2); display:grid; place-items:center; font-size:var(--t-meta); font-weight:600; flex:none; }
   .av.urgent { background:var(--red-soft); color:var(--red); }
@@ -472,15 +483,19 @@ function dashboardPage(cfg) {
       const [t, s] = state.q ? ['No matches', 'Nothing in this list matches "' + state.q + '". Try All calls.'] : EMPTY[state.status] || EMPTY[''];
       e.replaceChildren(el('b', { textContent: t }), s);
     }
-    let lastDay = '';
+    let lastDay = '', card = null;
     const groups = {};
     for (const c of shown) { const d = dayLabel(c.started_at); groups[d] = (groups[d] || 0) + 1; }
     shown.forEach((c, i) => {
       const d = dayLabel(c.started_at);
-      if (d !== lastDay) { lastDay = d; list.append(el('div', { className: 'group-h' }, el('span', { textContent: d }), el('span', { textContent: groups[d] + (groups[d] === 1 ? ' call' : ' calls') }))); }
+      if (d !== lastDay) {
+        lastDay = d; card = el('div', { className: 'group' });
+        list.append(el('div', { className: 'group-h' }, el('span', { textContent: d }), el('span', { textContent: groups[d] + (groups[d] === 1 ? ' call' : ' calls') })), card);
+      }
       const urgent = c.emergency_tier && c.follow_up_status === 'open';
       const multi = !state.office && state.offices.length > 1;
-      const item = el('div', { className: 'item' + (state.openId === c.id ? ' active' : '') + (state.cursor === i ? ' cursor' : ''), tabIndex: -1 },
+      const tone = urgent ? ' is-urgent' : c.follow_up_status === 'open' ? ' is-open' : '';
+      const item = el('div', { className: 'item' + tone + (state.openId === c.id ? ' active' : '') + (state.cursor === i ? ' cursor' : ''), tabIndex: -1 },
         avatar(c),
         el('div', { style: 'min-width:0' },
           el('div', { className: 'l1' }, el('span', { className: 'name', textContent: callerName(c) }), c.caller_name ? el('span', { className: 'phone', textContent: fmtPhone(c.from_number) }) : null),
@@ -490,7 +505,7 @@ function dashboardPage(cfg) {
           el('div', { className: 'badges' }, urgent ? el('span', { className: 'badge b-urgent', textContent: 'Urgent' }) : null, badge(c.follow_up_status)),
           el('span', { className: 'when', textContent: [fmtTime(c.started_at), fmtDur(c.duration_seconds)].filter(Boolean).join(' · ') })));
       item.onclick = () => { state.cursor = i; openCall(c.id); };
-      list.append(item);
+      card.append(item);
     });
   }
   async function loadStats() {
