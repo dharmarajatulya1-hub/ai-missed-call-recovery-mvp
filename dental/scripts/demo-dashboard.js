@@ -43,6 +43,8 @@ async function seed() {
   const c5 = await deps.phi.getCall('demo_5');
   await deps.phi.setFollowUp(c5.id, 'booked', '00000000-0000-4000-8000-00000000d000');
   for (const id of ['demo_3']) await deps.phi.upsertCall(id, { reason: 'Hours and insurance question', follow_up_status: 'none', outcome: 'info_only' });
+  // Insurance tab: run the nightly check against the fictional schedule and 271s.
+  await require('../src/eligibility/job').runVerification({ deps, now: new Date() });
 }
 
 seed().then(() => {

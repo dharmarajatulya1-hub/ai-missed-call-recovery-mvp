@@ -160,6 +160,13 @@ function dashboardPage(cfg) {
   .b-closed, .b-none { background:var(--tile); color:var(--ink-2); }
   .b-urgent { background:var(--red-soft); color:var(--red); }
   .badges { display:flex; gap:4px; }
+  .b-green { background:var(--green-soft); color:var(--green); } .b-yellow { background:var(--amber-soft); color:var(--amber); }
+  .b-red { background:var(--red-soft); color:var(--red); } .b-gray { background:var(--tile); color:var(--ink-2); }
+  .v-day { font-size:var(--t-meta); font-weight:600; color:var(--ink-2); margin:16px 0 8px; }
+  .v-row { display:grid; grid-template-columns:72px minmax(0,1fr) auto; gap:12px; align-items:center; padding:12px 16px; cursor:pointer; border-top:1px solid var(--line); }
+  .v-row:first-child { border-top:0; } .v-row:hover { background:var(--tile); }
+  .v-row .why { font-size:var(--t-meta); color:var(--ink-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .src { font-size:11px; color:var(--ink-3); margin-left:6px; }
 
   /* ---------- Drawer ---------- */
   .scrim { position:fixed; inset:0; background:rgba(29,29,29,.28); opacity:0; pointer-events:none; transition:opacity .18s ease; z-index:9; }
@@ -258,6 +265,7 @@ function dashboardPage(cfg) {
   <div class="office"><select id="office" aria-label="Office"></select></div>
   <div class="nav" id="tabs">
     <button data-view="calls" aria-pressed="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2.5 9.5h3l1 2h3l1-2h3"/><path d="M2.5 9.5 4 3.5h8l1.5 6v3h-11z"/></svg>Calls<span class="count" id="nav-open" hidden></span></button>
+    <button data-view="verify" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5 13.5 4v4c0 3-2.4 5.4-5.5 6.5C4.9 13.4 2.5 11 2.5 8V4z"/><path d="m5.5 8 1.8 1.8L10.8 6.3"/></svg>Insurance</button>
     <button data-view="settings" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 4.5h6M12 4.5h1M3 11.5h1M7 11.5h6"/><circle cx="10.5" cy="4.5" r="1.5"/><circle cx="5.5" cy="11.5" r="1.5"/></svg>Office settings</button>
     <button data-view="admin" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 13V8M8 13V3M13 13v-4"/></svg>Usage &amp; cost</button>
   </div>
@@ -291,6 +299,17 @@ function dashboardPage(cfg) {
     <div class="list" id="rows"></div>
     <div class="empty" id="empty" hidden></div>
     <div class="more" id="more" hidden><button id="loadmore">Load older calls</button></div>
+  </section>
+
+  <section id="verify" hidden>
+    <div class="page-head">
+      <div class="t"><h1>Insurance verification</h1><p class="lede" id="v-lede">Insurance checks for the next few days of visits. Checked automatically each night.</p></div>
+      <select id="v-office" aria-label="Office"></select>
+      <button id="v-run" type="button" title="Check visits that have no sheet yet">Check now</button>
+    </div>
+    <div class="stats" id="v-stats"></div>
+    <div id="v-list"></div>
+    <div class="empty" id="v-empty" hidden></div>
   </section>
 
   <section id="admin" hidden>
@@ -891,11 +910,94 @@ function dashboardPage(cfg) {
     else { st.className = 'err'; st.textContent = res.status === 400 && body.errors ? 'Please fix:\\n• ' + body.errors.join('\\n• ') : 'Could not save (' + res.status + '). Try again.'; }
   }
 
+  // ---------- Insurance verification ----------
+  const V_STATUS = { green: ['Ready', 'b-green'], yellow: ['Check before visit', 'b-yellow'], red: ['Problem', 'b-red'], none: ['No insurance', 'b-gray'] };
+  const REVIEW = { verified: 'Verified by staff', needs_attention: 'Needs attention', called_payer: 'Called the payer' };
+  const vBadge = (st) => { const [t, c] = V_STATUS[st] || [st, 'b-gray']; return el('span', { className: 'badge ' + c, textContent: t }); };
+  const fmtDay = (ymd) => new Date(ymd + 'T12:00:00Z').toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const SRC = { '271': 'payer response', pms: 'from PMS', staff: 'staff', call: 'payer call' };
+  const val = (f, fmt = (x) => x) => f && f.value != null ? el('span', {}, String(fmt(f.value)), el('span', { className: 'src', textContent: SRC[f.source] || f.source })) : el('span', { className: 'meta', textContent: 'Not in the response' });
+  const usd = (n) => '$' + Number(n).toLocaleString();
+  async function loadVerify() {
+    const id = $('v-office').value || state.vOffice;
+    if (!id) return;
+    const r = await api('/api/verifications?office_id=' + encodeURIComponent(id));
+    const counts = { green: 0, yellow: 0, red: 0, none: 0 };
+    for (const x of r.sheets) counts[x.status] = (counts[x.status] || 0) + 1;
+    $('v-stats').replaceChildren(tile('Visits checked', r.sheets.length), tile('Ready', counts.green), tile('Check before visit', counts.yellow), tile('Problems', counts.red));
+    $('v-lede').textContent = r.enabled ? 'Insurance checks for upcoming visits. Checked automatically each night; open a visit for the full breakdown.'
+      : 'Insurance verification is not turned on for this office yet.';
+    $('v-run').hidden = !r.enabled;
+    const list = $('v-list'); list.replaceChildren();
+    const byDay = new Map();
+    for (const x of r.sheets) { if (!byDay.has(x.visit_date)) byDay.set(x.visit_date, []); byDay.get(x.visit_date).push(x); }
+    for (const [day, rows] of byDay) {
+      const card = el('div', { className: 'card' });
+      for (const x of rows) {
+        const why = x.review_status ? REVIEW[x.review_status] : (x.reasons || [])[0] || (x.reused ? 'Re-used a recent check' : 'Complete from the payer response');
+        const row = el('div', { className: 'v-row', tabIndex: 0 },
+          el('div', { className: 'when', textContent: fmtTime(x.visit_start) }),
+          el('div', {}, el('div', { className: 'name', textContent: (x.patient_name || 'Patient') + (x.appointment_type ? ' · ' + x.appointment_type : '') }),
+            el('div', { className: 'why', textContent: [x.payer_name, why].filter(Boolean).join(' · ') })),
+          x.review_status === 'verified' ? el('span', { className: 'badge b-green', textContent: 'Verified' }) : vBadge(x.status));
+        row.onclick = () => openSheet(id, x.id).catch(() => {});
+        row.onkeydown = (e) => { if (e.key === 'Enter') row.onclick(); };
+        card.append(row);
+      }
+      list.append(el('div', { className: 'v-day', textContent: fmtDay(day) }), card);
+    }
+    $('v-empty').hidden = r.sheets.length > 0;
+    $('v-empty').replaceChildren(el('b', { textContent: 'No sheets yet' }), r.enabled ? 'Visits in the next few days are checked overnight. Use "Check now" to run it.' : 'Ask Svaraa to turn it on.');
+  }
+  async function openSheet(officeId, sheetId) {
+    const { sheet: s } = await api('/api/verifications/' + officeId + '/' + encodeURIComponent(sheetId));
+    state.openId = 'v:' + sheetId; // lets Escape and the scrim close the drawer
+    $('p-title').textContent = s.patient?.name || 'Patient';
+    $('p-av').replaceWith(Object.assign(el('span', { className: 'av big', textContent: String(s.patient?.name || '?')[0] }), { id: 'p-av' }));
+    $('p-sub').textContent = [fmtDay(s.visit_date), fmtTime(s.visit_start), s.appointment_type].filter(Boolean).join(' · ');
+    $('p-quick').replaceChildren(); $('p-quick').hidden = true;
+    const body = $('p-body'); body.replaceChildren();
+    const sec = (title, rows) => {
+      const dl = el('dl');
+      for (const [k, v] of rows) if (v != null) dl.append(el('dt', { textContent: k }), el('dd', {}, v));
+      if (dl.children.length) body.append(el('h3', { textContent: title }), dl);
+    };
+    sec('Status', [['Result', vBadge(s.status)], ['Review', s.review ? REVIEW[s.review.status] + ' (' + s.review.by + ', ' + ago(s.review.at) + ')' : null],
+      ['Checked', ago(s.checked_at) + (s.reused_from ? ' (re-used a recent check)' : '')]]);
+    if ((s.reasons || []).length) body.append(el('div', { className: 'box' }, ...s.reasons.map((t) => el('div', { textContent: t }))));
+    if ((s.call_for || []).length) body.append(el('h3', { textContent: 'Ask the payer' }), el('div', { className: 'box' }, ...s.call_for.map((t) => el('div', { textContent: '• ' + t }))));
+    sec('Plan', [['Payer', s.payer?.name || '–'], ['Coverage', val(s.plan?.status, (x) => ({ active: 'Active', inactive: 'Not active', error: 'Payer error', unknown: 'Unknown', no_insurance: 'No insurance on file' }[x] || x))], ['Member ID', val(s.subscriber?.member_id)], ['Group', val(s.plan?.group_number)],
+      ['Subscriber', s.subscriber?.name ? val(s.subscriber.name) : null], ['Relationship', s.subscriber?.relationship], ['Plan dates', s.plan?.begin?.value ? s.plan.begin.value + (s.plan.end?.value ? ' to ' + s.plan.end.value : '') : null]]);
+    const m = s.money || {};
+    sec('Maximums and deductible', [['Annual max', val(m.annual_max, usd)], ['Remaining', val(m.annual_max_remaining, usd)], ['Deductible', val(m.deductible, usd)],
+      ['Deductible left', val(m.deductible_remaining, usd)], ['Ortho lifetime', m.ortho_lifetime_max ? val(m.ortho_lifetime_max, usd) : null]]);
+    const LABELS = { preventive: 'Preventive', diagnostic: 'Diagnostic', basic: 'Basic (fillings)', endo: 'Endodontics', perio: 'Periodontics', oral_surgery: 'Oral surgery', major: 'Major (crowns)', ortho: 'Orthodontics' };
+    const cov = Object.entries(s.coverage || {}).filter(([, f]) => f);
+    sec('Plan pays', cov.length ? cov.map(([k, f]) => [LABELS[k] || k, val(f, (n) => n + '%')]) : [['All dental', val(s.general_coinsurance, (n) => n + '%')]]);
+    if ((s.frequencies || []).length) sec('Frequencies', s.frequencies.map((f) => [f.code || f.service, f.rule]));
+    if ((s.history || []).length) sec('Last done', s.history.map((h) => [h.code || h.service, h.last_date]));
+    const L = s.limits || {};
+    sec('Limits', [['Waiting periods', L.waiting_periods ? L.waiting_periods.value.join('; ') : null], ['Missing tooth', L.missing_tooth_clause ? L.missing_tooth_clause.value : null],
+      ['Downgrades', L.downgrades ? L.downgrades.value.join('; ') : null], ['Not covered', L.not_covered ? L.not_covered.value.join(', ') : null],
+      ['Other insurance', s.cob ? 'Payer says there may be other coverage' : null]]);
+    if ((s.notes || []).length) body.append(el('h3', { textContent: 'Payer notes' }), el('div', { className: 'box' }, ...s.notes.map((t) => el('div', { textContent: t }))));
+    const note = el('textarea', { placeholder: 'Note (e.g. who you spoke to and the reference number)', maxLength: 1000, ariaLabel: 'Review note' });
+    body.append(el('h3', { textContent: 'Staff review' }), el('div', { className: 'note-form' }, note));
+    const acts = $('p-actions'); acts.replaceChildren();
+    const act = (status, label, primary) => { const b = el('button', { textContent: label, className: primary ? 'primary' : '' });
+      b.onclick = async () => { b.disabled = true; await api('/api/verifications/' + officeId + '/' + encodeURIComponent(sheetId) + '/review', { method: 'POST', body: JSON.stringify({ status, note: note.value.trim() || undefined }) });
+        await loadVerify(); await openSheet(officeId, sheetId); };
+      acts.append(b); };
+    act('verified', 'Mark verified', true); act('called_payer', 'I called the payer'); act('needs_attention', 'Needs attention');
+    $('panel').classList.add('open'); $('panel').setAttribute('aria-hidden', 'false'); $('scrim').classList.add('open');
+  }
+
   function setView(v) {
     if (state.view === 'settings' && v !== 'settings' && dirty && !confirmLeave()) return;
     state.view = v;
     for (const b of $('tabs').children) b.setAttribute('aria-pressed', String(b.dataset.view === v));
-    $('app').hidden = v !== 'calls'; $('admin').hidden = v !== 'admin'; $('settings').hidden = v !== 'settings';
+    $('app').hidden = v !== 'calls'; $('admin').hidden = v !== 'admin'; $('settings').hidden = v !== 'settings'; $('verify').hidden = v !== 'verify';
+    if (v === 'verify') loadVerify().catch((e) => { $('v-empty').hidden = false; $('v-empty').textContent = 'Could not load insurance checks (' + e.message + ')'; });
     $('office').parentNode.style.visibility = v === 'calls' ? '' : 'hidden';
     if (v === 'admin') loadAdmin().catch(() => {});
     if (v === 'settings') loadSettings().catch((e) => { $('s-status').className = 'err'; $('s-status').textContent = 'Could not load settings (' + e.message + ')'; });
@@ -939,7 +1041,20 @@ function dashboardPage(cfg) {
     });
     $('signout').onclick = signOut;
     $('notice').hidden = true;
-    const views = { calls: me.offices.length > 0, settings: state.editable.length > 0, admin: state.isAdmin };
+    const vOffices = me.offices.filter((o) => o.verification);
+    const views = { calls: me.offices.length > 0, verify: vOffices.length > 0, settings: state.editable.length > 0, admin: state.isAdmin };
+    if (vOffices.length) {
+      const vo = $('v-office');
+      vo.replaceChildren(...vOffices.map((o) => el('option', { value: o.id, textContent: o.name })));
+      vo.hidden = vOffices.length < 2; state.vOffice = vOffices[0].id;
+      vo.onchange = () => loadVerify().catch(() => {});
+      $('v-run').onclick = async () => {
+        const b = $('v-run'); b.disabled = true; b.textContent = 'Checking…';
+        try { await api('/api/verifications/run', { method: 'POST', body: JSON.stringify({ office_id: vo.value || state.vOffice }) }); await loadVerify(); }
+        catch (e) { $('v-lede').textContent = 'Could not run the check (' + e.message + ')'; }
+        b.disabled = false; b.textContent = 'Check now';
+      };
+    }
     for (const b of $('tabs').children) { b.hidden = !views[b.dataset.view]; b.onclick = () => setView(b.dataset.view); }
     if (state.isAdmin) for (const chip of $('range').children) chip.onclick = () => {
       for (const c of $('range').children) c.setAttribute('aria-pressed', String(c === chip));
@@ -961,7 +1076,7 @@ function dashboardPage(cfg) {
     pollOpenCalls().catch(() => {}); // seeds the seen set
     const m = /call=([0-9a-f-]{36})/.exec(location.hash);
     if (m) openCall(m[1]).catch(() => {});
-    setInterval(() => { if (!document.hidden) (state.view === 'admin' ? loadAdmin() : refresh()).catch(() => {}); }, 60000);
+    setInterval(() => { if (!document.hidden) (state.view === 'admin' ? loadAdmin() : state.view === 'verify' ? loadVerify() : refresh()).catch(() => {}); }, 60000);
   }
   const refresh = () => Promise.all([loadCalls(), loadStats()]);
   boot().catch((e) => { $('notice').hidden = false; $('notice').textContent = 'Could not load your calls. Refresh to try again. (' + e.message + ')'; });

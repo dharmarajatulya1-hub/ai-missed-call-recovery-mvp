@@ -1,0 +1,197 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { makeApp, OFFICE, ES_OFFICE } = require('./helpers');
+const { parse271 } = require('../src/eligibility/x12-271');
+const { buildSheet } = require('../src/eligibility/sheet');
+const { evaluate } = require('../src/eligibility/rules');
+const { runVerification, normalizeCoverage } = require('../src/eligibility/job');
+const { StediClient, buildRequest } = require('../src/eligibility/stedi');
+
+const fx = (f) => fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'stedi', f), 'utf8');
+const VISIT = { appointment_id: 1, office_id: OFFICE, visit_date: '2027-01-13', start_time: '2027-01-13T13:00:00Z', appointment_type: 'Hygiene recall', patient: { id: 1, name: 'Test' } };
+const sheetFor = (f, visit = VISIT) => {
+  const s = buildSheet({ parsed: parse271(fx(f)), visit, coverage: { payer_id: 'X' }, checkedAt: '2027-01-12T09:00:00Z', checkId: 'ec_1' });
+  return { ...s, ...evaluate(s) };
+};
+
+const STAFF = [
+  { id: '22222222-2222-4222-8222-222222222222', cognito_sub: 'owner', email: 'o@x.test', office_id: OFFICE, role: 'owner' },
+  { id: '33333333-3333-4333-8333-333333333333', cognito_sub: 'desk-es', email: 'es@x.test', office_id: ES_OFFICE, role: 'front_desk' }
+];
+const verifyToken = async (t) => (['owner', 'desk-es'].includes(t) ? { sub: t } : null);
+const req = (route, method, p, token, body) => route({ method, path: p, headers: { Authorization: `Bearer ${token}` }, rawBody: body ? JSON.stringify(body) : '' })
+  .then((r) => ({ ...r, json: JSON.parse(r.body) }));
+
+test('271 parser: delimiters from ISA, subscriber, dependent, EB rows with HSD, dates and messages', () => {
+  const p = parse271(fx('full-ppo.x12'));
+  assert.deepEqual(p.errors, []);
+  assert.equal(p.payer.name, 'EXAMPLE DENTAL PPO');
+  assert.equal(p.subscriber.memberId, 'SVTEST0001');
+  assert.equal(p.subscriber.dateOfBirth, '1988-04-12');
+  assert.equal(p.subscriber.groupNumber, '55501');
+  const prophy = p.benefits.find((b) => b.procedure === 'D1110');
+  assert.deepEqual(prophy.delivery[0], { qualifier: 'VS', quantity: 2, unit: null, period: '23', periods: null });
+  assert.equal(prophy.dates['304'], '2026-06-03');
+  const dep = parse271(fx('dependent-cob.x12'));
+  assert.equal(dep.dependent.firstName, 'AVERY');
+  assert.equal(dep.subscriber.firstName, 'TAYLOR');
+  assert.deepEqual(parse271(fx('error.x12')).errors, [{ code: '72', followUp: 'C', loop: 'subscriber' }]);
+});
+
+test('sheet: plan-pays percentages, maximums, frequencies, history, clauses; full PPO is green', () => {
+  const s = sheetFor('full-ppo.x12');
+  assert.equal(s.plan.status.value, 'active');
+  assert.equal(s.coverage.preventive.value, 100);
+  assert.equal(s.coverage.basic.value, 80);
+  assert.equal(s.coverage.major.value, 50);
+  assert.equal(s.money.annual_max.value, 1500);
+  assert.equal(s.money.annual_max_remaining.value, 1120);
+  assert.equal(s.money.deductible.value, 50);
+  assert.equal(s.money.deductible_remaining.value, 0);
+  assert.equal(s.money.ortho_lifetime_max.value, 1500);
+  assert.deepEqual(s.frequencies.map((f) => `${f.code}: ${f.rule}`), [
+    'D1110: 2 per calendar year', 'D0274: 1 per 12 months', 'D0210: 1 per 5 years', 'D1206: up to age 14', 'D2740: 1 per 5 years']);
+  assert.deepEqual(s.history.map((h) => [h.code, h.last_date]), [['D1110', '2026-06-03'], ['D0210', '2023-02-10']]);
+  assert.match(s.limits.missing_tooth_clause.value, /MISSING TOOTH/);
+  assert.match(s.limits.downgrades.value[0], /AMALGAM/);
+  assert.equal(s.coverage.basic.source, '271');
+  assert.equal(s.status, 'green');
+});
+
+test('rules: thin 271 and crown prep need a call; inactive and bad member ID are red without a call', () => {
+  const thin = sheetFor('thin.x12', { ...VISIT, appointment_type: 'Crown prep #30' });
+  assert.equal(thin.status, 'yellow');
+  assert.ok(thin.needs_call);
+  assert.ok(thin.call_for.some((c) => /Annual maximum/.test(c)));
+  assert.ok(thin.call_for.some((c) => /History, frequency/.test(c)));
+  const inactive = sheetFor('inactive.x12');
+  assert.equal(inactive.status, 'red');
+  assert.equal(inactive.needs_call, false);
+  const bad = sheetFor('error.x12');
+  assert.equal(bad.status, 'red');
+  assert.ok(bad.reasons.includes('Member ID is invalid'));
+  const cob = sheetFor('dependent-cob.x12');
+  assert.equal(cob.status, 'yellow');
+  assert.ok(cob.reasons.includes('Patient may have other insurance'));
+  assert.match(cob.limits.waiting_periods.value[0], /WAITING PERIOD/);
+  const np = sheetFor('full-ppo.x12', { ...VISIT, appointment_type: 'New patient exam' });
+  assert.equal(np.status, 'yellow');
+});
+
+test('Stedi request body: STC 35, CDT codes, dependent, Key auth header; errors without x12 throw', async () => {
+  const body = buildRequest({ payerId: '00143', provider: { npi: '1999999984', organizationName: 'X' }, subscriber: { memberId: 'M1', firstName: 'A', lastName: 'B', dateOfBirth: '1990-01-01' },
+    dependent: { firstName: 'C', lastName: 'B', dateOfBirth: '2015-01-01' }, procedureCodes: ['D2740'], serviceDate: '2027-01-13' });
+  assert.equal(body.payerId, '00143');
+  assert.deepEqual(body.encounter.services, [{ system: 'STC', value: '35' }, { system: 'CDT', value: 'D2740' }]);
+  assert.deepEqual(body.dependent.name, { person: { firstName: 'C', lastName: 'B' } });
+  let seen;
+  const client = new StediClient({ apiKey: 'test_key', fetchImpl: async (url, init) => { seen = { url: String(url), init }; return { ok: true, status: 200, json: async () => ({ id: 'ec_9', x12: fx('thin.x12') }) }; } });
+  const res = await client.check({ payerId: '62308', provider: { npi: '1999999984' }, subscriber: { memberId: 'M' } });
+  assert.equal(seen.url, 'https://healthcare.us.stedi.com/2026-06-01/eligibility-check');
+  assert.equal(seen.init.headers.Authorization, 'Key test_key');
+  assert.equal(res.id, 'ec_9');
+  const bad = new StediClient({ apiKey: 'k', fetchImpl: async () => ({ ok: false, status: 401, json: async () => ({ code: 'unauthorized' }) }) });
+  await assert.rejects(bad.check({ payerId: '1', provider: { npi: '1' }, subscriber: { memberId: 'M' } }), /unauthorized/);
+});
+
+test('NexHealth coverage normalization and payer mapping', () => {
+  const c = normalizeCoverage({ subscriber_num: 'M1', subscription_relation: 'Child', priority: 1, insurance_plan: { payer_id: 'CDCA1', name: 'Plan', group_num: 'G' } }, { CDCA1: '77777' });
+  assert.deepEqual(c, { payer_id: '77777', payer_name: 'Plan', member_id: 'M1', group_number: 'G', relationship: 'child', subscriber: null, priority: 1 });
+});
+
+test('nightly job: next 3 days, one check per insured patient, no-insurance stub, re-use within 30 days, re-run skips', async () => {
+  const { deps } = makeApp({ now: '2027-01-12T09:00:00Z' });
+  const now = new Date('2027-01-12T09:00:00Z');
+  const [s1] = await runVerification({ deps, now });
+  assert.equal(s1.office_id, OFFICE);
+  assert.equal(s1.visits, 6);
+  assert.equal(s1.checked, 5, 'self-pay patient is not sent to the clearinghouse');
+  assert.deepEqual({ green: s1.green, yellow: s1.yellow, red: s1.red, none: s1.none }, { green: 1, yellow: 2, red: 2, none: 1 });
+  assert.equal(deps.stedi.calls.length, 5);
+  const dep = deps.stedi.calls.find((c) => c.memberId === 'SVTEST0005');
+  assert.equal(dep.payerId, '64246');
+
+  const list = await deps.verifications.list(OFFICE, { from: '2027-01-13', to: '2027-01-20' });
+  assert.equal(list.length, 6);
+  const crown = list.find((x) => x.appointment_type === 'Crown prep #30');
+  assert.equal(crown.status, 'yellow');
+  assert.ok(crown.needs_call);
+  const np = list.find((x) => x.appointment_type === 'New patient exam');
+  assert.equal(np.status, 'red');
+  assert.equal(list.find((x) => x.patient.name === 'Quinn Selfpay').status, 'none');
+
+  const [s2] = await runVerification({ deps, now });
+  assert.equal(s2.checked, 0);
+  assert.equal(s2.skipped, 6, 'sheets checked in the last 7 days are kept');
+
+  // Same patient, new visit next week: re-uses the active sheet instead of paying for another check.
+  deps.nex.schedule.push({ id: 7101, patient_id: 901, start_time: '2027-01-15T20:00:00Z', appointment_type: { name: 'Fillings' }, cancelled: false });
+  const [s3] = await runVerification({ deps, now });
+  assert.equal(s3.reused, 1);
+  assert.equal(s3.checked, 0);
+  const reused = await deps.verifications.get(OFFICE, '2027-01-15#7101');
+  assert.equal(reused.reused_from, '2027-01-13#7001');
+});
+
+test('dashboard API: list, detail, review, run; scoped to the user\'s offices and audited', async () => {
+  const { route, deps } = makeApp({ now: '2027-01-12T09:00:00Z', staff: STAFF, verifyToken });
+  const run = await req(route, 'POST', '/api/verifications/run', 'owner', { office_id: OFFICE });
+  assert.equal(run.status, 200);
+  assert.equal(run.json.summary[0].checked, 5);
+  assert.equal((await req(route, 'POST', '/api/verifications/run', 'desk-es', { office_id: OFFICE })).status, 403);
+
+  const list = await req(route, 'GET', `/api/verifications?office_id=${OFFICE}`, 'owner');
+  assert.equal(list.status, 200);
+  assert.equal(list.json.enabled, true);
+  assert.equal(list.json.from, '2027-01-12');
+  assert.equal(list.json.sheets.length, 6);
+  assert.ok(!('subscriber' in list.json.sheets[0]), 'list carries no member IDs');
+  assert.equal((await req(route, 'GET', `/api/verifications?office_id=${OFFICE}`, 'desk-es')).status, 403);
+
+  const id = encodeURIComponent(list.json.sheets[0].id);
+  const one = await req(route, 'GET', `/api/verifications/${OFFICE}/${id}`, 'owner');
+  assert.equal(one.status, 200);
+  assert.equal(one.json.sheet.subscriber.member_id.value, 'SVTEST0001');
+  assert.equal((await req(route, 'GET', `/api/verifications/${OFFICE}/${id}`, 'desk-es')).status, 404);
+  assert.equal((await req(route, 'GET', `/api/verifications/${OFFICE}/not-a-sheet`, 'owner')).status, 404);
+
+  const rv = await req(route, 'POST', `/api/verifications/${OFFICE}/${id}/review`, 'owner', { status: 'verified', note: 'Checked portal' });
+  assert.equal(rv.status, 200);
+  assert.equal(rv.json.review.by, 'o@x.test');
+  assert.equal((await req(route, 'POST', `/api/verifications/${OFFICE}/${id}/review`, 'owner', { status: 'nope' })).status, 400);
+  const after = await req(route, 'GET', `/api/verifications?office_id=${OFFICE}`, 'owner');
+  assert.equal(after.json.sheets[0].review_status, 'verified');
+
+  // A re-check keeps the staff review.
+  await runVerification({ deps, now: new Date('2027-01-12T09:00:00Z'), force: true });
+  assert.equal((await deps.verifications.get(OFFICE, list.json.sheets[0].id)).review.status, 'verified');
+
+  if (!deps.phi._dump) return; // DENTAL_PHI=dynamo-memory run: the access log lives in the table (covered by dashboard tests)
+  const actions = deps.phi._dump().access.map((a) => a.action);
+  for (const a of ['run_verification', 'list_verifications', 'view_verification', 'verification_verified']) assert.ok(actions.includes(a), a);
+});
+
+test('Lambda: {"job":"verify"} event runs the nightly job and returns counts only', async () => {
+  const { MockNexHealth } = require('../src/nexhealth/mock');
+  const { MockStedi } = require('../src/eligibility/stedi');
+  const { createMemoryKv } = require('../src/store/kv');
+  const { DYNAMO_SCHEMA } = require('../src/store/dynamo-phi-store');
+  const { createMemoryOfficeStore } = require('../src/store/office-store');
+  const seed = require('../fixtures/verification-seed.json');
+  const kv = createMemoryKv(DYNAMO_SCHEMA('svaraa-dental'));
+  globalThis.__svaraaOverrides = {
+    kv, officeStore: createMemoryOfficeStore(require('../fixtures/offices.json')), stedi: new MockStedi(),
+    nex: new MockNexHealth({ seed: { ...seed, timezone: 'America/New_York', now: '2027-01-12T09:00:00Z' } })
+  };
+  Object.assign(process.env, { PHI_BACKEND: 'dynamodb', RETELL_API_KEY: 'k', NODE_ENV: 'production', DENTAL_SILENT: '1' });
+  delete require.cache[require.resolve('../src/lambda')];
+  const { handler } = require('../src/lambda');
+  const summary = await handler({ job: 'verify', time: '2027-01-12T09:00:00Z' });
+  assert.equal(summary[0].checked, 5);
+  assert.ok(!JSON.stringify(summary).includes('SVTEST'), 'summary has no member IDs');
+  const stored = (await kv.query('svaraa-dental-items', { pk: ['pk', `VERIF#${OFFICE}`] })).items;
+  assert.equal(stored.length, 6, 'sheets land in the items table');
+  delete globalThis.__svaraaOverrides;
+});

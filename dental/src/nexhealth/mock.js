@@ -12,6 +12,20 @@ class MockNexHealth {
     this.slots = seed.slots || [];
     this.slotTemplate = seed.slot_template || null; // { timezone, weekdays:['mon',...], times:['09:00'], minutes:60, provider_id, operatory_id }
     this.appointments = (seed.appointments || []).map((a) => ({ ...a }));
+    this.coverages = (seed.insurance_coverages || []).map((c) => ({ ...c }));
+    // Existing schedule for verification (kept apart from booking writes, which tests count).
+    this.schedule = [];
+    // Demo schedule relative to today: { day_offset, time: 'HH:MM' } in seed.timezone (verification demos).
+    if (seed.relative_appointments) {
+      const { zonedTimeToUtc, localDate } = require('../lib/time');
+      const tz = seed.timezone || 'America/Los_Angeles';
+      const base = new Date(seed.now || Date.now());
+      for (const r of seed.relative_appointments) {
+        const day = localDate(new Date(base.getTime() + r.day_offset * 86400000), tz);
+        const { day_offset: _d, time, ...rest } = r;
+        this.schedule.push({ ...rest, start_time: zonedTimeToUtc(day, time, tz).toISOString(), cancelled: false });
+      }
+    }
     this.insertionDelayMs = insertionDelayMs;
     this.failInsertion = failInsertion;
     this.onWebhook = onWebhook;
@@ -92,6 +106,20 @@ class MockNexHealth {
     const s = new Date(start).getTime(); const e = new Date(end).getTime();
     return this.appointments.filter((a) => a.patient_id === patientId && !a.cancelled &&
       new Date(a.start_time).getTime() >= s && new Date(a.start_time).getTime() < e);
+  }
+
+  async listAppointmentsBetween(loc, { start, end }) {
+    this.calls.push(['listAppointmentsBetween', loc.location_id]);
+    const s = new Date(start).getTime(); const e = new Date(end).getTime();
+    return [...this.schedule, ...this.appointments]
+      .filter((a) => !a.cancelled && (a.location_id == null || a.location_id === loc.location_id) &&
+        new Date(a.start_time).getTime() >= s && new Date(a.start_time).getTime() < e)
+      .map((a) => ({ ...a, patient: this.patients.find((p) => p.id === a.patient_id) || null }));
+  }
+
+  async listInsuranceCoverages(loc, { patientId }) {
+    this.calls.push(['listInsuranceCoverages', patientId]);
+    return this.coverages.filter((c) => String(c.patient_id) === String(patientId) && c.active !== false);
   }
 }
 

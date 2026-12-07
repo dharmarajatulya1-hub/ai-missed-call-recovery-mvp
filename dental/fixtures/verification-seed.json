@@ -1,0 +1,28 @@
+{
+  "_comment": "Fictional patients and coverages for insurance verification demos and tests. Member IDs match fixtures/stedi/*.x12.",
+  "patients": [
+    { "id": 901, "first_name": "Jordan", "last_name": "Sample", "bio": { "date_of_birth": "1988-04-12", "phone_number": "+15555550901" } },
+    { "id": 902, "first_name": "Riley", "last_name": "Tester", "bio": { "date_of_birth": "1991-09-23", "phone_number": "+15555550902" } },
+    { "id": 903, "first_name": "Casey", "last_name": "Placeholder", "bio": { "date_of_birth": "1975-01-05", "phone_number": "+15555550903" } },
+    { "id": 904, "first_name": "Morgan", "last_name": "Doe", "bio": { "date_of_birth": "1990-03-14", "phone_number": "+15555550904" } },
+    { "id": 905, "first_name": "Avery", "last_name": "Example", "bio": { "date_of_birth": "2015-06-11", "phone_number": "+15555550905" } },
+    { "id": 906, "first_name": "Quinn", "last_name": "Selfpay", "bio": { "date_of_birth": "1983-12-01", "phone_number": "+15555550906" } }
+  ],
+  "relative_appointments": [
+    { "id": 7001, "patient_id": 901, "day_offset": 1, "time": "08:00", "appointment_type": { "name": "Hygiene recall" } },
+    { "id": 7002, "patient_id": 902, "day_offset": 1, "time": "09:00", "appointment_type": { "name": "Crown prep #30" } },
+    { "id": 7003, "patient_id": 903, "day_offset": 2, "time": "10:00", "appointment_type": { "name": "Hygiene recall" } },
+    { "id": 7004, "patient_id": 904, "day_offset": 2, "time": "11:00", "appointment_type": { "name": "New patient exam" } },
+    { "id": 7005, "patient_id": 905, "day_offset": 3, "time": "13:00", "appointment_type": { "name": "Child cleaning" } },
+    { "id": 7006, "patient_id": 906, "day_offset": 3, "time": "14:00", "appointment_type": { "name": "Emergency exam" } }
+  ],
+  "insurance_coverages": [
+    { "id": 1, "patient_id": 901, "priority": 0, "subscriber_num": "SVTEST0001", "subscription_relation": "self", "insurance_plan": { "name": "Example Dental PPO", "payer_id": "10134", "group_num": "55501" } },
+    { "id": 2, "patient_id": 902, "priority": 0, "subscriber_num": "SVTEST0002", "subscription_relation": "self", "insurance_plan": { "name": "Example Care Dental", "payer_id": "62308D" } },
+    { "id": 3, "patient_id": 903, "priority": 0, "subscriber_num": "SVTEST0003", "subscription_relation": "self", "insurance_plan": { "name": "Example Health Dental", "payer_id": "60054" } },
+    { "id": 4, "patient_id": 904, "priority": 0, "subscriber_num": "SVTEST0004", "subscription_relation": "self", "insurance_plan": { "name": "Example United Dental", "payer_id": "52133" } },
+    { "id": 5, "patient_id": 905, "priority": 0, "subscriber_num": "SVTEST0005", "subscription_relation": "child",
+      "subscriber": { "first_name": "Taylor", "last_name": "Example", "date_of_birth": "1980-02-20" },
+      "insurance_plan": { "name": "Example Dental PPO", "payer_id": "64246" } }
+  ]
+}

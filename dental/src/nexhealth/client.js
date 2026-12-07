@@ -8,6 +8,8 @@
  *   GET  /available_slots?subdomain&start_date&days&lids[]&pids[]&appointment_type_id
  *   POST /appointments?subdomain&location_id&notify_patient=false  { appt:{...} }
  *   GET  /appointments?subdomain&location_id&start&end&patient_ids[]
+ *   GET  /appointments?subdomain&location_id&start&end&include[]=patient     (insurance verification: the schedule)
+ *   GET  /insurance_coverages?subdomain&patient_id&active=true                (insurance verification: member ID, payer)
  *
  * IMPORTANT: a 201 from POST /appointments means NexHealth ACCEPTED the write.
  * The write reaches Dentrix / Eaglesoft / Open Dental asynchronously; NexHealth
@@ -105,6 +107,27 @@ class NexHealthClient {
     return this._req('GET', '/appointments', {
       subdomain: loc.subdomain, location_id: loc.location_id, start, end, patient_ids: [patientId]
     }).then((r) => r.data?.appointments || r.data || []);
+  }
+
+  /** Every appointment in [start, end) with the patient embedded (VERIFY include[]=patient and paging in the sandbox). */
+  async listAppointmentsBetween(loc, { start, end }) {
+    const out = [];
+    for (let page = 1; page <= 20; page++) {
+      const r = await this._req('GET', '/appointments', {
+        subdomain: loc.subdomain, location_id: loc.location_id, start, end, include: ['patient'], per_page: 300, page
+      });
+      const rows = r.data?.appointments || r.data || [];
+      out.push(...rows);
+      if (rows.length < 300) break;
+    }
+    return out;
+  }
+
+  /** Active insurance coverages for one patient, primary first (VERIFY field names: the docs don't show the schema). */
+  listInsuranceCoverages(loc, { patientId }) {
+    return this._req('GET', '/insurance_coverages', {
+      subdomain: loc.subdomain, location_id: loc.location_id, patient_id: patientId, active: true, per_page: 10
+    }).then((r) => r.data?.insurance_coverages || r.data || []);
   }
 }
 

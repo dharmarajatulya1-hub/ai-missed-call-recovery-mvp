@@ -36,6 +36,7 @@ npm run demo:dashboard # calls dashboard with made-up calls on http://localhost:
 | `src/lib/booking-mode.js` | Book vs. take a request, from `businesses.appointment_handling_enabled` + `booking_mode` (see `docs/DASHBOARD.md`) |
 | `src/dashboard/*` | Calls dashboard page + API (Cognito sign-in, per-office access, follow-up status, access audit) |
 | `src/notify/email.js` | "New call, view in Svaraa" email with no patient details |
+| `src/eligibility/*` | Insurance verification: Stedi 270/271 client, X12 271 parser, verification sheet, green/yellow/red rules, nightly job (see `docs/VERIFICATION.md`) |
 | `src/outbound/eligibility.js` | TCPA gate: consent scope, opt-outs, 9am–8pm local, no Sundays, 1/day and 3/week caps, STOP keywords |
 | `src/store/*` | Office store (DynamoDB; Supabase REST kept for the one-time copy) and PHI store (DynamoDB, memory, Postgres) |
 | `sql/001_phi_schema.sql` | PHI schema for RDS: call_logs, call_events, messages, booking_attempts, contact_consents, opt_outs, outreach_attempts, access_log |

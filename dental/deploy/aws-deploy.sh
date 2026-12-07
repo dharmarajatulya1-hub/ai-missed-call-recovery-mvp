@@ -250,7 +250,7 @@ const e = process.env; const v = {
   ...(e.OFFICE_BACKEND === "supabase" ? { OFFICE_BACKEND: "supabase", SUPABASE_URL: e.SUPABASE_URL, SUPABASE_SERVICE_KEY: e.SUPABASE_SERVICE_KEY } : {}),
   COGNITO_REGION: e.REGION, COGNITO_USER_POOL_ID: e.POOL_ID, COGNITO_CLIENT_ID: e.CLIENT_ID, COGNITO_DOMAIN: e.COGNITO_DOMAIN, SVARAA_ADMIN_SUBS: e.ADMIN_SUBS || "",
   DASHBOARD_URL: e.URL, ALERT_FROM: e.ALERT_FROM || "", RESEND_API_KEY: e.RESEND_API_KEY || "", EMAIL_FROM: e.EMAIL_FROM || "",
-  NEXHEALTH_API_KEY: e.NEXHEALTH_API_KEY || "", NEXHEALTH_WEBHOOK_TOKEN: e.NEXHEALTH_WEBHOOK_TOKEN || require("crypto").randomBytes(24).toString("hex") };
+  NEXHEALTH_API_KEY: e.NEXHEALTH_API_KEY || "", STEDI_API_KEY: e.STEDI_API_KEY || "", NEXHEALTH_WEBHOOK_TOKEN: e.NEXHEALTH_WEBHOOK_TOKEN || require("crypto").randomBytes(24).toString("hex") };
 for (const k of Object.keys(v)) if (!v[k]) delete v[k];
 require("fs").writeFileSync(process.argv[1], JSON.stringify({ Variables: v }));' "$ENVJSON"
 # Secrets in the environment (Retell, Supabase, Resend keys) are encrypted with the PHI key, not the default Lambda key.
@@ -276,6 +276,27 @@ if [ "${ENABLE_DIGEST:-0}" = "1" ]; then
       --principal events.amazonaws.com --source-arn "$RULE_ARN" >/dev/null
   fi
   aws events put-targets --rule "$RULE" --targets "Id=digest-lambda,Arn=$FN_ARN" >/dev/null
+fi
+
+# ---------- Nightly insurance verification (OPT-IN, default OFF) ----------
+# Set ENABLE_VERIFY=1 (and STEDI_API_KEY, NEXHEALTH_API_KEY) to check the next days' visits every night.
+# 10:00 UTC = 2-3am Pacific, before offices open anywhere in the US. The rule sends {"job":"verify"} as
+# constant input, which src/lambda.js routes to runVerification(). Only offices with
+# ai_config.dental.verification.enabled + npi are checked. Same upsert-safe pattern as the digest.
+if [ "${ENABLE_VERIFY:-0}" = "1" ]; then
+  log "Enabling nightly insurance verification (svaraa-dental-verify)"
+  RULE="svaraa-dental-verify"
+  FN_ARN=$(aws lambda get-function --function-name "$FN" --query Configuration.FunctionArn --output text)
+  RULE_ARN=$(aws events put-rule --name "$RULE" --schedule-expression 'cron(0 10 * * ? *)' --state ENABLED \
+    --description "Svaraa Dental nightly insurance verification" --query RuleArn --output text)
+  if ! aws lambda get-policy --function-name "$FN" --query Policy --output text 2>/dev/null | grep -q "verify-schedule"; then
+    aws lambda add-permission --function-name "$FN" --statement-id verify-schedule --action lambda:InvokeFunction \
+      --principal events.amazonaws.com --source-arn "$RULE_ARN" >/dev/null
+  fi
+  aws events put-targets --rule "$RULE" --targets "[{\"Id\":\"verify-lambda\",\"Arn\":\"$FN_ARN\",\"Input\":\"{\\\"job\\\":\\\"verify\\\"}\"}]" >/dev/null
+  # A payer can take up to 60 s to answer; give the nightly run room (webhooks still answer in well under a second).
+  aws lambda update-function-configuration --function-name "$FN" --timeout 600 >/dev/null
+  aws lambda wait function-updated-v2 --function-name "$FN"
 fi
 
 log "Health check"

@@ -11,6 +11,10 @@
  *   GET  /api/calls/:id/recording      { url } presigned S3 GET, valid 5 minutes (404 when there is no recording)
  *   GET  /api/offices/:id/settings     what the AI knows about an office (owners of that office, or Svaraa admins)
  *   PUT  /api/offices/:id/settings     save it; the next inbound call uses it (no redeploy)
+ *   GET  /api/verifications?office_id=&from=&to=   insurance verification sheets for upcoming visits (default: next 7 days)
+ *   GET  /api/verifications/:office/:sheet         one full sheet (sheet id = "<visit date>#<appointment id>", URL-encoded)
+ *   POST /api/verifications/:office/:sheet/review  { "status": "verified" | "needs_attention" | "called_payer", "note"?: "..." }
+ *   POST /api/verifications/run                    { "office_id" } run the check now (owners of that office, Svaraa admins)
  *   GET  /api/admin/usage?days=30      Svaraa admins only (Cognito group "svaraa-admins"): calls, minutes,
  *                                      Retell cost, LLM tokens and latency across ALL offices. PHI-free:
  *                                      no caller numbers, names, summaries or transcripts.
@@ -24,6 +28,8 @@ const { usageFrom } = require('../retell/events');
 const { localDate } = require('../lib/time');
 const { validateSettings, settingsView } = require('./settings');
 const { presignS3Get } = require('../lib/s3-presign');
+const { runVerification, addDays } = require('../eligibility/job');
+const { REVIEW_STATUS } = require('../store/verification-store');
 
 const ADMIN_GROUP = 'svaraa-admins';
 const BACKFILL_PER_REQUEST = 10;
@@ -197,7 +203,8 @@ function createDashboard(deps) {
       const offices = [];
       for (const m of user.memberships) {
         const o = await officeStore.getById(m.office_id);
-        offices.push({ id: m.office_id, name: o?.name || 'Office', role: m.role, booking_mode: o?.booking_mode || 'request' });
+        offices.push({ id: m.office_id, name: o?.name || 'Office', role: m.role, booking_mode: o?.booking_mode || 'request',
+          verification: !!o?.dental?.verification?.enabled });
       }
       return json(200, { email: user.email, offices, is_admin: user.isAdmin, editable_offices: await editableOffices(user) });
     }
@@ -233,6 +240,69 @@ function createDashboard(deps) {
         const out = await adminUsage(days);
         await audit(user, 'admin_usage', 'all_offices', `days=${days}`, req);
         return json(200, out);
+      }
+      return json(404, { error: 'not_found' });
+    }
+
+    if (path.startsWith('/api/verifications')) {
+      const ver = deps.verifications;
+      if (!ver) return json(404, { error: 'not_found' });
+      const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+      if (req.method === 'POST' && path === '/api/verifications/run') {
+        let body;
+        try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
+        const officeId = body.office_id;
+        const owner = user.memberships.some((m) => m.office_id === officeId && m.role === 'owner');
+        if (!UUID.test(officeId || '') || !(owner || user.isAdmin)) return json(403, { error: 'forbidden' });
+        if (!deps.stedi || !deps.nex) return json(503, { error: 'verification_not_configured' });
+        const summary = await runVerification({ deps, now: deps.now ? deps.now() : new Date(), officeId });
+        await audit(user, 'run_verification', 'office', officeId, req);
+        return json(200, { summary });
+      }
+
+      if (req.method === 'GET' && path === '/api/verifications') {
+        const q = parseQuery(req.path);
+        const officeId = q.office_id || officeIds[0];
+        if (!officeId || !officeIds.includes(officeId)) return json(403, { error: 'forbidden' });
+        const office = await officeStore.getById(officeId);
+        const today = localDate(deps.now ? deps.now() : new Date(), office?.timezone || 'America/New_York');
+        const from = DATE.test(q.from || '') ? q.from : today;
+        const to = DATE.test(q.to || '') ? q.to : addDays(from, 7);
+        const sheets = await ver.list(officeId, { from, to });
+        await audit(user, 'list_verifications', 'office', officeId, req);
+        return json(200, {
+          from, to, enabled: !!office?.dental?.verification?.enabled,
+          sheets: sheets.map((x) => ({
+            id: x.id, visit_date: x.visit_date, visit_start: x.visit_start, appointment_type: x.appointment_type,
+            patient_name: x.patient?.name || null, payer_name: x.payer?.name || null, status: x.status, reasons: x.reasons || [],
+            needs_call: !!x.needs_call, review_status: x.review?.status || null, checked_at: x.checked_at, reused: !!x.reused_from
+          }))
+        });
+      }
+
+      const oneV = /^\/api\/verifications\/([^/]+)\/([^/]+?)(\/review)?$/.exec(path);
+      if (oneV) {
+        const [, officeId, rawId, isReview] = oneV;
+        let sheetId;
+        try { sheetId = decodeURIComponent(rawId); } catch { return json(404, { error: 'not_found' }); }
+        if (!UUID.test(officeId) || !officeIds.includes(officeId) || !/^\d{4}-\d{2}-\d{2}#[\w-]{1,64}$/.test(sheetId)) return json(404, { error: 'not_found' });
+        if (req.method === 'GET' && !isReview) {
+          const sheet = await ver.get(officeId, sheetId);
+          if (!sheet) return json(404, { error: 'not_found' });
+          await audit(user, 'view_verification', 'verification', `${officeId}/${sheetId}`, req);
+          return json(200, { sheet });
+        }
+        if (req.method === 'POST' && isReview) {
+          let body;
+          try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
+          if (!REVIEW_STATUS.includes(body.status)) return json(400, { error: 'bad_status' });
+          if (body.note != null && (typeof body.note !== 'string' || body.note.length > 1000)) return json(400, { error: 'bad_note' });
+          const sheet = await ver.review(officeId, sheetId, { status: body.status, note: body.note || null, by: user.email });
+          if (!sheet) return json(404, { error: 'not_found' });
+          await audit(user, `verification_${body.status}`, 'verification', `${officeId}/${sheetId}`, req);
+          return json(200, { review: sheet.review });
+        }
       }
       return json(404, { error: 'not_found' });
     }

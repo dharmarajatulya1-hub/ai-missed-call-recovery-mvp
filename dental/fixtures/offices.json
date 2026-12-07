@@ -108,6 +108,14 @@
             "minutes": 30
           }
         }
+      },
+      "verification": {
+        "enabled": true,
+        "npi": "1999999984",
+        "organization_name": "Maple Grove Family Dental",
+        "days_ahead": 3,
+        "max_checks_per_run": 150,
+        "payer_map": {}
       }
     }
   },

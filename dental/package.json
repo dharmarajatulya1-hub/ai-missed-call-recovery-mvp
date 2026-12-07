@@ -12,6 +12,7 @@
     "simulate": "DENTAL_MOCKS=1 node scripts/simulate-call.js",
     "print-agent": "node scripts/print-retell-agent.js",
     "demo:dashboard": "node scripts/demo-dashboard.js",
-    "test:dynamo": "DENTAL_PHI=dynamo-memory node --test test/*.test.js"
+    "test:dynamo": "DENTAL_PHI=dynamo-memory node --test test/*.test.js",
+    "stedi:sandbox": "node scripts/stedi-sandbox-check.js"
   }
 }

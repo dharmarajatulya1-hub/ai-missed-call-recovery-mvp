@@ -5,10 +5,15 @@
  */
 const { createApp } = require('./app');
 const { sendDigests } = require('./notify/digest');
+const { runVerification } = require('./eligibility/job');
 
 let app;
 exports.handler = async (event) => {
   app = app || createApp(process.env, globalThis.__svaraaOverrides || {});
+  // EventBridge schedule with constant input {"job":"verify"} (deploy/aws-deploy.sh, ENABLE_VERIFY=1): nightly insurance checks.
+  if (event && event.job === 'verify') {
+    return runVerification({ deps: app.deps, now: event.time ? new Date(event.time) : new Date(), officeId: event.office_id, force: !!event.force });
+  }
   // EventBridge schedule (deploy/aws-deploy.sh, ENABLE_DIGEST=1): daily follow-up digest, not HTTP.
   if (event && (event.source === 'aws.events' || event['detail-type'] === 'Scheduled Event')) {
     return sendDigests({ deps: app.deps, now: event.time ? new Date(event.time) : new Date() });
