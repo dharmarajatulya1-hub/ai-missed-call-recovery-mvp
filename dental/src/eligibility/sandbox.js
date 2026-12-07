@@ -42,7 +42,10 @@ async function runSandbox({ office, stedi, verifications, now = new Date() }) {
       const sheet = buildSheet({ parsed: parse271(res.x12), visit, coverage, checkedAt, checkId: res.id });
       return { ...sheet, ...evaluate(sheet), check_source: 'stedi_sandbox', sandbox: true };
     } catch (e) {
-      return { failed: true, error: e.code || e.name || 'error', label: m.label };
+      const error = e.code || e.name || 'error';
+      // PHI-free: mock payer label, error code and HTTP status only.
+      console.warn(JSON.stringify({ msg: 'sandbox check failed', office_id: office.id, payer: m.label, error_code: error, status: e.status || null }));
+      return { failed: true, error, label: m.label };
     }
   }));
   for (const s of results) {

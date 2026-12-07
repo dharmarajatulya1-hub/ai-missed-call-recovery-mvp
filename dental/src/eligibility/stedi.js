@@ -6,7 +6,7 @@
  *
  * Request (Stedi JSON):
  *   { payerId, provider: { npi, name: { organization } }, subscriber: { memberId, dateOfBirth, name: { person: { firstName, lastName } } },
- *     dependent?, encounter: { services: [{ system: 'STC', value: '35' }, { system: 'CDT', value: 'D2740' }], dates: { service } },
+ *     dependent?, encounter: { services: [{ system: 'STC', value: '35' }, { system: 'CDT', value: 'D2740' }], dates: { service: { start } } },
  *     externalPatientId? }
  * Response: Stedi's JSON plus `x12`, the raw 271. We parse the raw 271 (src/eligibility/x12-271.js) so the
  * sheet doesn't depend on Stedi's JSON layout and a second clearinghouse can reuse the same parser.
@@ -25,6 +25,19 @@ class StediError extends Error {
   constructor(code, status) { super(`Stedi ${status}: ${code}`); this.code = code; this.status = status; }
 }
 
+/**
+ * A PHI-free error code for a non-2xx answer: Stedi's own code when it sends one, else http_<status>,
+ * plus the JSON path of the first validation error (a field path, never a value), e.g.
+ * "http_400:/encounter/dates/service". Stedi's free-text message is not kept: it may quote values.
+ */
+function errorCode(body, status) {
+  const own = body?.code || body?.errors?.[0]?.code;
+  if (own) return String(own);
+  const msg = String(body?.message || body?.errors?.[0]?.message || '');
+  const at = /Value at '(\/[A-Za-z0-9_/]+)'/.exec(msg)?.[1];
+  return `http_${status || 'unknown'}${at ? `:${at}` : ''}`;
+}
+
 function buildRequest({ payerId, provider, subscriber, dependent, services = ['35'], procedureCodes = [], serviceDate, externalPatientId }) {
   const person = (p) => ({
     ...(p.memberId ? { memberId: p.memberId } : {}),
@@ -38,7 +51,8 @@ function buildRequest({ payerId, provider, subscriber, dependent, services = ['3
     ...(dependent ? { dependent: person(dependent) } : {}),
     encounter: {
       services: [...services.map((s) => ({ system: 'STC', value: String(s) })), ...procedureCodes.map((c) => ({ system: 'CDT', value: String(c) }))],
-      ...(serviceDate ? { dates: { service: serviceDate } } : {})
+      // Stedi wants a range object here; a bare date string is a 400 (seen live 2026-12-07).
+      ...(serviceDate ? { dates: { service: { start: serviceDate } } } : {})
     },
     ...(externalPatientId ? { externalPatientId: String(externalPatientId).slice(0, 36) } : {})
   };
@@ -59,7 +73,7 @@ class StediClient {
       signal: AbortSignal.timeout ? AbortSignal.timeout(this.timeoutMs) : undefined
     });
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new StediError(body?.code || body?.errors?.[0]?.code || 'request_failed', res.status);
+    if (!res.ok) throw new StediError(errorCode(body, res.status), res.status);
     if (!body.x12) throw new StediError('no_x12_in_response', res.status);
     return { id: body.id || null, x12: body.x12, raw: body };
   }
@@ -90,4 +104,4 @@ class MockStedi {
   }
 }
 
-module.exports = { StediClient, MockStedi, StediError, buildRequest };
+module.exports = { StediClient, MockStedi, StediError, buildRequest, errorCode };

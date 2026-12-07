@@ -142,6 +142,9 @@ test('Stedi request body: STC 35, CDT codes, dependent, Key auth header; errors 
   assert.equal(body.payerId, '00143');
   assert.deepEqual(body.encounter.services, [{ system: 'STC', value: '35' }, { system: 'CDT', value: 'D2740' }]);
   assert.deepEqual(body.dependent.name, { person: { firstName: 'C', lastName: 'B' } });
+  // Stedi 400s on a bare string here ("must be of type object"): the service date goes in as a range.
+  assert.deepEqual(body.encounter.dates, { service: { start: '2027-01-13' } });
+  assert.equal(buildRequest({ payerId: '1', provider: { npi: '1' }, subscriber: { memberId: 'M' } }).encounter.dates, undefined);
   let seen;
   const client = new StediClient({ apiKey: 'test_key', fetchImpl: async (url, init) => { seen = { url: String(url), init }; return { ok: true, status: 200, json: async () => ({ id: 'ec_9', x12: fx('thin.x12') }) }; } });
   const res = await client.check({ payerId: '62308', provider: { npi: '1999999984' }, subscriber: { memberId: 'M' } });
@@ -150,6 +153,11 @@ test('Stedi request body: STC 35, CDT codes, dependent, Key auth header; errors 
   assert.equal(res.id, 'ec_9');
   const bad = new StediClient({ apiKey: 'k', fetchImpl: async () => ({ ok: false, status: 401, json: async () => ({ code: 'unauthorized' }) }) });
   await assert.rejects(bad.check({ payerId: '1', provider: { npi: '1' }, subscriber: { memberId: 'M' } }), /unauthorized/);
+  // No Stedi code: status plus the failing field path, never the message text (it may quote values).
+  const v400 = new StediClient({ apiKey: 'k', fetchImpl: async () => ({ ok: false, status: 400, json: async () => ({ message: "1 validation error detected. Value at '/encounter/dates/service' failed to satisfy constraint: Member must be of type object", errors: [{}] }) }) });
+  await assert.rejects(v400.check({ payerId: '1', provider: { npi: '1' }, subscriber: { memberId: 'M' } }), (e) => e.code === 'http_400:/encounter/dates/service' && e.status === 400);
+  const empty = new StediClient({ apiKey: 'k', fetchImpl: async () => ({ ok: false, status: 503, json: async () => { throw new Error('not json'); } }) });
+  await assert.rejects(empty.check({ payerId: '1', provider: { npi: '1' }, subscriber: { memberId: 'M' } }), (e) => e.code === 'http_503');
 });
 
 test('NexHealth coverage normalization and payer mapping', () => {
