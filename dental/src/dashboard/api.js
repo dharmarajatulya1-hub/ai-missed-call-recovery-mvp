@@ -1,0 +1,313 @@
+/**
+ * Calls dashboard API for office owners and the front desk.
+ * Served by the same Lambda as the Retell webhooks (AWS, under the BAA).
+ *
+ *   GET  /app                          the dashboard page (static, no PHI in it)
+ *   GET  /api/me                       signed-in user + offices they can see
+ *   GET  /api/calls?status=&office_id=&before=&limit=
+ *   GET  /api/calls/:id                one call: summary, transcript, requests, messages
+ *   POST /api/calls/:id/follow-up      { "status": "booked" | "called_back" | "closed" | "open" }
+ *   POST /api/calls/:id/notes          { "text": "1-1000 chars" }  -> the new note; detail also returns notes + history
+ *   GET  /api/calls/:id/recording      { url } presigned S3 GET, valid 5 minutes (404 when there is no recording)
+ *   GET  /api/offices/:id/settings     what the AI knows about an office (owners of that office, or Svaraa admins)
+ *   PUT  /api/offices/:id/settings     save it; the next inbound call uses it (no redeploy)
+ *   GET  /api/admin/usage?days=30      Svaraa admins only (Cognito group "svaraa-admins"): calls, minutes,
+ *                                      Retell cost, LLM tokens and latency across ALL offices. PHI-free:
+ *                                      no caller numbers, names, summaries or transcripts.
+ *
+ * Every /api request needs "Authorization: Bearer <Cognito access token>".
+ * Access is per office via phi.staff_members; every read and change is written
+ * to phi.access_log (HIPAA access audit).
+ */
+const { dashboardPage } = require('./page');
+const { usageFrom } = require('../retell/events');
+const { localDate } = require('../lib/time');
+const { validateSettings, settingsView } = require('./settings');
+const { presignS3Get } = require('../lib/s3-presign');
+
+const ADMIN_GROUP = 'svaraa-admins';
+const BACKFILL_PER_REQUEST = 10;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SET_STATUS = ['open', 'booked', 'called_back', 'closed'];
+const NOTE_MAX = 1000;
+const RECORDING_URL_SECONDS = 300;
+const LIST_STATUS = ['none', 'open', 'booked', 'called_back', 'closed'];
+
+const json = (status, obj) => ({
+  status,
+  headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+  body: JSON.stringify(obj)
+});
+
+function header(headers, name) {
+  const k = Object.keys(headers || {}).find((h) => h.toLowerCase() === name);
+  return k ? headers[k] : undefined;
+}
+
+function parseQuery(path) {
+  const i = path.indexOf('?');
+  return i < 0 ? {} : Object.fromEntries(new URLSearchParams(path.slice(i + 1)));
+}
+
+function createDashboard(deps) {
+  const { env, phi, officeStore, verifyToken } = deps;
+
+  async function authenticate(req) {
+    const m = /^Bearer (.+)$/.exec(header(req.headers, 'authorization') || '');
+    if (!m || !verifyToken) return null;
+    const claims = await verifyToken(m[1]);
+    if (!claims?.sub) return null;
+    const groups = claims['cognito:groups'] || [];
+    // Group claim, or the deploy-time list of admin user ids (covers tokens issued
+    // before the user was added to the group; they'd otherwise need to sign out/in).
+    const adminSubs = String(env.SVARAA_ADMIN_SUBS || '').split(',').map((x) => x.trim()).filter(Boolean);
+    const isAdmin = (Array.isArray(groups) && groups.includes(ADMIN_GROUP)) || adminSubs.includes(claims.sub);
+    const memberships = await phi.staffBySub(claims.sub);
+    if (!memberships.length && !isAdmin) return null;
+    return { sub: claims.sub, staffId: memberships[0]?.id || claims.sub, email: memberships[0]?.email || claims.username || '', memberships, isAdmin };
+  }
+
+  // Owners edit their own offices; Svaraa admins can edit every dental office.
+  async function editableOffices(user) {
+    const own = [];
+    for (const m of user.memberships.filter((x) => x.role === 'owner')) {
+      const o = await officeStore.getById(m.office_id);
+      if (o) own.push({ id: o.id, name: o.name });
+    }
+    if (!user.isAdmin || !officeStore.listDental) return own;
+    const all = await officeStore.listDental();
+    return [...own, ...all.filter((o) => !own.some((x) => x.id === o.id))];
+  }
+
+  // Retell GET /v2/get-call, used to fill usage for calls whose webhook lacked it.
+  const fetchRetellCall = deps.fetchRetellCall || (env.RETELL_API_KEY && env.DENTAL_MOCKS !== '1'
+    ? async (id) => {
+      const res = await fetch(`https://api.retellai.com/v2/get-call/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${env.RETELL_API_KEY}` } });
+      return res.ok ? res.json() : null;
+    }
+    : null);
+
+  async function adminUsage(days) {
+    const tz = env.ADMIN_TIMEZONE || 'America/New_York';
+    const now = deps.now ? deps.now() : new Date();
+    const since = new Date(now.getTime() - days * 86400000).toISOString();
+    let rows = await phi.usageSince(since);
+
+    // Self-heal: fetch usage from Retell for finished calls that don't have it yet.
+    if (fetchRetellCall) {
+      const missing = rows.filter((r) => r.cost_cents == null && r.duration_seconds != null && r.retell_call_id).slice(0, BACKFILL_PER_REQUEST);
+      for (const r of missing) {
+        try {
+          const c = await fetchRetellCall(r.retell_call_id);
+          const u = c ? usageFrom(c) : {};
+          if (Object.keys(u).length) { await phi.upsertCall(r.retell_call_id, u); Object.assign(r, u); }
+        } catch { /* leave it for the next load */ }
+      }
+    }
+
+    const names = new Map();
+    for (const id of new Set(rows.map((r) => r.office_id).filter(Boolean))) names.set(id, (await officeStore.getById(id))?.name || 'Unknown office');
+    const usd = (cents) => Math.round((cents || 0)) / 100;
+    const median = (xs) => { const v = xs.filter((x) => typeof x === 'number').sort((a, b) => a - b); return v.length ? v[Math.floor((v.length - 1) / 2)] : null; };
+    const bump = (map, key, init) => { if (!map.has(key)) map.set(key, init()); return map.get(key); };
+
+    const totals = { calls: rows.length, seconds: 0, cost_cents: 0, calls_with_cost: 0, llm_tokens: 0, calls_with_tokens: 0 };
+    const byDay = new Map(); const byOffice = new Map(); const byProduct = new Map(); const outcomes = {}; const disconnections = {};
+    for (const r of rows) {
+      const sec = Number(r.duration_seconds) || 0; const cents = typeof r.cost_cents === 'number' ? r.cost_cents : null;
+      totals.seconds += sec;
+      if (cents != null) { totals.cost_cents += cents; totals.calls_with_cost++; }
+      if (typeof r.llm_tokens === 'number') { totals.llm_tokens += r.llm_tokens; totals.calls_with_tokens++; }
+      const d = bump(byDay, localDate(new Date(r.started_at), tz), () => ({ calls: 0, seconds: 0, cost_cents: 0 }));
+      d.calls++; d.seconds += sec; d.cost_cents += cents || 0;
+      const o = bump(byOffice, r.office_id || 'unknown', () => ({ calls: 0, seconds: 0, cost_cents: 0, llm_tokens: 0, follow_up: 0, urgent: 0 }));
+      o.calls++; o.seconds += sec; o.cost_cents += cents || 0; o.llm_tokens += r.llm_tokens || 0;
+      if (r.follow_up_status && r.follow_up_status !== 'none') o.follow_up++;
+      if (r.emergency_tier) o.urgent++;
+      for (const p of r.cost_products || []) bump(byProduct, p.product, () => ({ cents: 0 })).cents += Number(p.cents) || 0;
+      outcomes[r.outcome || 'none'] = (outcomes[r.outcome || 'none'] || 0) + 1;
+      if (r.disconnection_reason) disconnections[r.disconnection_reason] = (disconnections[r.disconnection_reason] || 0) + 1;
+    }
+    const minutes = totals.seconds / 60;
+    return {
+      range: { since, days, timezone: tz },
+      totals: {
+        calls: totals.calls,
+        minutes: Math.round(minutes * 10) / 10,
+        avg_duration_seconds: totals.calls ? Math.round(totals.seconds / totals.calls) : 0,
+        cost_usd: usd(totals.cost_cents),
+        cost_per_call_usd: totals.calls_with_cost ? usd(totals.cost_cents / totals.calls_with_cost) : null,
+        cost_per_minute_usd: minutes ? usd(totals.cost_cents / minutes) : null,
+        calls_with_cost: totals.calls_with_cost,
+        llm_tokens: totals.llm_tokens,
+        avg_tokens_per_call: totals.calls_with_tokens ? Math.round(totals.llm_tokens / totals.calls_with_tokens) : null,
+        latency_p50_ms: median(rows.map((r) => r.latency_p50_ms))
+      },
+      by_day: [...byDay].map(([date, v]) => ({ date, calls: v.calls, minutes: Math.round(v.seconds / 6) / 10, cost_usd: usd(v.cost_cents) }))
+        .sort((a, b) => (a.date < b.date ? -1 : 1)),
+      by_office: [...byOffice].map(([id, v]) => ({ office_id: id, name: names.get(id) || 'Unknown office', calls: v.calls,
+        minutes: Math.round(v.seconds / 6) / 10, cost_usd: usd(v.cost_cents), llm_tokens: v.llm_tokens, follow_ups: v.follow_up, urgent: v.urgent }))
+        .sort((a, b) => b.calls - a.calls),
+      by_product: [...byProduct].map(([product, v]) => ({ product, cost_usd: usd(v.cents) })).sort((a, b) => b.cost_usd - a.cost_usd),
+      outcomes, disconnections,
+      calls: rows.sort((a, b) => (a.started_at < b.started_at ? 1 : -1)).slice(0, 200).map((r) => ({
+        id: r.id, started_at: r.started_at, office: names.get(r.office_id) || 'Unknown office', duration_seconds: r.duration_seconds,
+        cost_usd: typeof r.cost_cents === 'number' ? r.cost_cents / 100 : null, llm_tokens: r.llm_tokens ?? null, llm_requests: r.llm_requests ?? null,
+        latency_p50_ms: r.latency_p50_ms ?? null, intent: r.intent, outcome: r.outcome, follow_up_status: r.follow_up_status,
+        disconnection_reason: r.disconnection_reason, language: r.language, direction: r.direction
+      }))
+    };
+  }
+
+  const audit = (user, action, type, id, req) =>
+    phi.logAccess({ actor: user.staffId, action, target_type: type, target_id: String(id), ip: header(req.headers, 'x-forwarded-for')?.split(',')[0] });
+
+  return async function handle(req) {
+    const path = req.path.split('?')[0];
+
+    if (req.method === 'GET' && (path === '/app' || path === '/app/')) {
+      // Audio plays straight from the recordings bucket (presigned URL), so allow exactly that host.
+      const mediaSrc = env.RECORDINGS_BUCKET ? ` https://${env.RECORDINGS_BUCKET}.s3.${env.AWS_REGION || 'us-east-1'}.amazonaws.com` : '';
+      return {
+        status: 200,
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
+          'content-security-policy': `default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'${env.COGNITO_DOMAIN ? ' ' + env.COGNITO_DOMAIN : ''}; media-src 'self'${mediaSrc}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+          'x-content-type-options': 'nosniff',
+          'referrer-policy': 'no-referrer'
+        },
+        body: dashboardPage({
+          cognitoDomain: env.COGNITO_DOMAIN || '',
+          clientId: env.COGNITO_CLIENT_ID || '',
+          redirectUri: env.DASHBOARD_URL ? `${env.DASHBOARD_URL.replace(/\/$/, '')}/app` : ''
+        })
+      };
+    }
+    if (!path.startsWith('/api/')) return null;
+
+    const user = await authenticate(req);
+    if (!user) return json(401, { error: 'unauthorized' });
+    const officeIds = user.memberships.map((m) => m.office_id);
+
+    if (req.method === 'GET' && path === '/api/me') {
+      const offices = [];
+      for (const m of user.memberships) {
+        const o = await officeStore.getById(m.office_id);
+        offices.push({ id: m.office_id, name: o?.name || 'Office', role: m.role, booking_mode: o?.booking_mode || 'request' });
+      }
+      return json(200, { email: user.email, offices, is_admin: user.isAdmin, editable_offices: await editableOffices(user) });
+    }
+
+    const settingsPath = /^\/api\/offices\/([^/]+)\/settings$/.exec(path);
+    if (settingsPath) {
+      const officeId = settingsPath[1];
+      if (!UUID.test(officeId)) return json(404, { error: 'not_found' });
+      if (!(await editableOffices(user)).some((o) => o.id === officeId)) return json(403, { error: 'forbidden' });
+      if (req.method === 'GET') {
+        const office = await officeStore.getById(officeId);
+        if (!office) return json(404, { error: 'not_found' });
+        await audit(user, 'view_office_settings', 'office', officeId, req);
+        return json(200, settingsView(office));
+      }
+      if (req.method === 'PUT') {
+        let body;
+        try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
+        const v = validateSettings(body);
+        if (!v.ok) return json(400, { error: 'invalid', errors: v.errors });
+        const office = await officeStore.updateSettings(officeId, v.value);
+        if (!office) return json(404, { error: 'not_found' });
+        await audit(user, 'update_office_settings', 'office', officeId, req);
+        return json(200, settingsView(office));
+      }
+      return json(405, { error: 'method_not_allowed' });
+    }
+
+    if (path.startsWith('/api/admin/')) {
+      if (!user.isAdmin) return json(403, { error: 'forbidden' });
+      if (req.method === 'GET' && path === '/api/admin/usage') {
+        const days = Math.min(Math.max(Number(parseQuery(req.path).days) || 30, 1), 90);
+        const out = await adminUsage(days);
+        await audit(user, 'admin_usage', 'all_offices', `days=${days}`, req);
+        return json(200, out);
+      }
+      return json(404, { error: 'not_found' });
+    }
+
+    if (req.method === 'GET' && path === '/api/calls') {
+      const q = parseQuery(req.path);
+      if (q.office_id && !officeIds.includes(q.office_id)) return json(403, { error: 'forbidden' });
+      if (q.status && !LIST_STATUS.includes(q.status)) return json(400, { error: 'bad_status' });
+      const before = q.before && !Number.isNaN(Date.parse(q.before)) ? new Date(q.before).toISOString() : undefined;
+      const calls = await phi.listCalls(q.office_id ? [q.office_id] : officeIds, { status: q.status, before, limit: Math.min(Number(q.limit) || 50, 200) });
+      await audit(user, 'list_calls', 'office', q.office_id || officeIds.join(','), req);
+      return json(200, { calls });
+    }
+
+    const one = /^\/api\/calls\/([^/]+)(\/follow-up|\/notes|\/recording)?$/.exec(path);
+    if (one) {
+      const [, id, sub] = one;
+      const followUp = sub === '/follow-up';
+      if (!UUID.test(id)) return json(404, { error: 'not_found' });
+      const call = await phi.getCallById(id);
+      if (!call || !officeIds.includes(call.office_id)) return json(404, { error: 'not_found' }); // don't reveal other offices' ids
+
+      if (req.method === 'GET' && !sub) {
+        const detail = await phi.callDetail(call.retell_call_id);
+        await audit(user, 'view_call', 'call', id, req);
+        const { recording_s3_key: rec, purge_after: _p, metrics_counted: _m, alert_sent_at: _a, notes, history, ...rest } = call;
+        return json(200, {
+          call: { ...rest, has_recording: !!rec },
+          notes: notes || [],
+          history: history || [],
+          requests: detail.requests.map((b) => ({
+            id: b.id, status: b.status, appointment_kind: b.appointment_kind, patient_name: b.patient_name,
+            callback_number: b.callback_number, is_new_patient: b.is_new_patient, insurance_carrier: b.insurance_carrier,
+            reason: b.reason, preferred_times: typeof b.preferred_times === 'string' ? JSON.parse(b.preferred_times) : b.preferred_times,
+            start_time: b.start_time, created_at: b.created_at
+          })),
+          messages: detail.messages.map((m) => ({
+            id: m.id, reason: m.reason, urgency: m.urgency, caller_name: m.caller_name, callback_number: m.callback_number,
+            note: m.note, preferred_language: m.preferred_language, status: m.status, created_at: m.created_at
+          }))
+        });
+      }
+
+      if (req.method === 'POST' && followUp) {
+        let body;
+        try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
+        if (!SET_STATUS.includes(body.status)) return json(400, { error: 'bad_status' });
+        const updated = await phi.setFollowUp(id, body.status, user.staffId, user.email);
+        await audit(user, `follow_up_${body.status}`, 'call', id, req);
+        return json(200, { id, follow_up_status: updated.follow_up_status, follow_up_at: updated.follow_up_at });
+      }
+
+      if (req.method === 'POST' && sub === '/notes') {
+        let body;
+        try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
+        const text = typeof body.text === 'string' ? body.text.trim() : '';
+        if (!text || text.length > NOTE_MAX) return json(400, { error: 'bad_text' });
+        const note = await phi.addNote(id, { by: user.email, text });
+        if (!note) return json(404, { error: 'not_found' });
+        await audit(user, 'add_note', 'call', id, req);
+        return json(200, { note });
+      }
+
+      if (req.method === 'GET' && sub === '/recording') {
+        if (!env.RECORDINGS_BUCKET || !call.recording_s3_key) return json(404, { error: 'no recording' });
+        if (!env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY) return json(503, { error: 'recording_unavailable' });
+        const url = presignS3Get({
+          bucket: env.RECORDINGS_BUCKET, key: call.recording_s3_key, region: env.AWS_REGION || 'us-east-1',
+          accessKeyId: env.AWS_ACCESS_KEY_ID, secretAccessKey: env.AWS_SECRET_ACCESS_KEY, sessionToken: env.AWS_SESSION_TOKEN,
+          expiresIn: RECORDING_URL_SECONDS, now: deps.now ? deps.now() : new Date()
+        });
+        await audit(user, 'play_recording', 'call', id, req);
+        return json(200, { url });
+      }
+    }
+    return json(404, { error: 'not_found' });
+  };
+}
+
+module.exports = { createDashboard };

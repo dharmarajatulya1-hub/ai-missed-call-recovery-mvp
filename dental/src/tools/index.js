@@ -1,0 +1,348 @@
+/**
+ * Retell custom-function handlers. Each returns a small JSON object the agent
+ * reads. Rules:
+ *   - Never return PHI the caller didn't just say (no DOB, address, member IDs,
+ *     balances, treatment). Patient/slot/appointment ids are opaque refs.
+ *   - Every call writes an audit event (minimum necessary) to the PHI store.
+ *   - Errors return { ok:false, say } so the agent apologizes and takes a message.
+ */
+const { newRef } = require('../lib/ids');
+const { toE164 } = require('../lib/phone');
+const { localDate, zonedParts } = require('../lib/time');
+const log = require('../lib/log');
+
+const KINDS = ['new_patient_exam', 'hygiene_recall', 'emergency_exam', 'consult', 'follow_up'];
+
+const SMS_CONSENT_TEXT = {
+  appointments: 'Is it okay if we text this number about your appointment? Message and data rates may apply. Reply STOP to opt out.',
+  appointments_and_recall: 'Is it okay if we text this number about appointments and when you are due for a visit? Reply STOP anytime.'
+};
+
+function spokenTime(iso, tz) {
+  return new Date(iso).toLocaleString('en-US', { timeZone: tz, weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+function nexLoc(office) {
+  const n = office.dental?.nexhealth || {};
+  return { subdomain: n.subdomain, location_id: n.location_id };
+}
+
+// Resolved once per office from businesses.appointment_handling_enabled + booking_mode
+// (src/lib/booking-mode.js). Enforced here too, so a prompt slip can't write to the PMS.
+function isLive(office) {
+  return office.booking_mode === 'live';
+}
+
+const REQUEST_ONLY = {
+  ok: true, mode: 'request',
+  say: 'This office takes appointment requests. Collect the patient name, best callback number, whether they are new or existing, what the visit is for and preferred days or times, then call book_appointment.'
+};
+
+const KIND_LABEL = {
+  new_patient_exam: 'New patient exam', hygiene_recall: 'Cleaning / checkup', emergency_exam: 'Emergency visit',
+  consult: 'Consultation', follow_up: 'Follow-up'
+};
+
+const handlers = {
+  async lookup_patient(args, ctx) {
+    const { office, callId, phi, nex } = ctx;
+    if (!isLive(office)) return REQUEST_ONLY;
+    if (!args.first_name || !args.last_name || !/^\d{4}-\d{2}-\d{2}$/.test(args.date_of_birth || '')) {
+      return { ok: false, say: 'I need the full name and date of birth to look that up.' };
+    }
+    const found = await nex.searchPatients(nexLoc(office), {
+      name: `${args.first_name} ${args.last_name}`.trim(),
+      dateOfBirth: args.date_of_birth,
+      phone: toE164(args.phone) || undefined
+    });
+    const match = found.length === 1 ? 'single' : found.length === 0 ? 'none' : 'multiple';
+    await phi.addEvent(callId, 'tool.lookup_patient', match, {});
+    if (match !== 'single') return { ok: true, match };
+    const ref = newRef('pt');
+    await phi.putRef(callId, ref, { patient_id: found[0].id });
+    await phi.upsertCall(callId, { nexhealth_patient_id: String(found[0].id) });
+    await phi.upsertCall(callId, { caller_name: `${found[0].first_name || ''} ${found[0].last_name || ''}`.trim().slice(0, 80) || null });
+    return { ok: true, match, patient_ref: ref, first_name: found[0].first_name };
+  },
+
+  async find_open_slots(args, ctx) {
+    const { office, callId, phi, nex, now } = ctx;
+    if (!isLive(office)) return REQUEST_ONLY;
+    const kind = KINDS.includes(args.appointment_kind) ? args.appointment_kind : 'hygiene_recall';
+    const type = office.dental.nexhealth.appointment_types?.[kind];
+    if (!type) return { ok: true, mode: 'request', say: 'This visit type is booked by the team. Take preferred times and call book_appointment.' };
+    const today = localDate(now(), office.timezone);
+    const startDate = args.preferred_date && args.preferred_date > today ? args.preferred_date : today;
+    const groups = await nex.availableSlots(nexLoc(office), {
+      startDate, days: 7, appointmentTypeId: type.id, providerIds: office.dental.nexhealth.provider_ids
+    });
+    const nowMs = now().getTime();
+    const all = groups.flatMap((g) => g.slots || [])
+      .filter((s) => new Date(s.time).getTime() > nowMs + 30 * 60000)
+      .filter((s) => {
+        if (!args.time_of_day || args.time_of_day === 'any') return true;
+        const h = zonedParts(new Date(s.time), office.timezone).hh;
+        return args.time_of_day === 'morning' ? h < 12 : h >= 12;
+      })
+      .sort((a, b) => new Date(a.time) - new Date(b.time))
+      .slice(0, 3);
+    const slots = [];
+    for (const s of all) {
+      const ref = newRef('slot');
+      await phi.putRef(callId, ref, { ...s, appointment_type_id: type.id, kind });
+      slots.push({ slot_id: ref, time: spokenTime(s.time, office.timezone) });
+    }
+    await phi.addEvent(callId, 'tool.find_open_slots', String(slots.length), { kind, startDate });
+    if (!slots.length) return { ok: true, slots, say: 'No openings that week. Offer to take a request and have the team call with options.' };
+    return { ok: true, slots };
+  },
+
+  async book_appointment(args, ctx) {
+    const { office, callId, phi, nex, waitForInsertionMs = 6000 } = ctx;
+    const kind = KINDS.includes(args.appointment_kind) ? args.appointment_kind : 'hygiene_recall';
+
+    // Request mode (no PMS write): store a booking request for the front desk.
+    // Also used in live mode when there is no slot (no openings, or the visit type isn't bookable).
+    if (!isLive(office) || !args.slot_id) {
+      const np = args.new_patient || {};
+      const patientName = String(args.patient_name || [np.first_name, np.last_name].filter(Boolean).join(' ')).trim().slice(0, 80) || null;
+      const call = await phi.getCall(callId);
+      const given = args.callback_number || np.phone;
+      if (given && !toE164(given)) {
+        const last4 = String(call?.from_number || '').slice(-4);
+        return { ok: false, say: 'That isn\'t a valid US phone number. Ask for it once more' + (last4 ? `, or offer to use the number ending in ${last4}` : '') + '. Don\'t send the request until you have a real number.' };
+      }
+      const callback = toE164(given) || call?.from_number || null;
+      if (!patientName || !callback) {
+        return { ok: false, say: 'Before sending the request, get the patient\'s full name and the best number to call back.' };
+      }
+      const isNew = args.is_new_patient === true || !!args.new_patient;
+      const reason = args.reason ? String(args.reason).slice(0, 80) : null;
+      const label = `${isNew ? 'New patient' : 'Existing patient'}: ${KIND_LABEL[kind]}${reason ? ` (${reason})` : ''}`;
+      const b = await phi.saveBooking({
+        office_id: office.id, retell_call_id: callId, appointment_kind: kind,
+        preferred_times: [...(args.preferred_times || []).map((t) => String(t).slice(0, 60)).slice(0, 5),
+          ...(args.preferred_provider ? [`With ${String(args.preferred_provider).slice(0, 40)}`] : [])],
+        status: 'requested', nexhealth_patient_id: null,
+        patient_name: patientName, callback_number: callback, is_new_patient: isNew,
+        insurance_carrier: np.insurance_carrier ? String(np.insurance_carrier).slice(0, 60) : null, reason
+      });
+      await phi.addEvent(callId, 'tool.book_appointment', 'requested', { kind, booking_id: b.id });
+      await phi.upsertCall(callId, {
+        outcome: 'requested', caller_name: patientName, reason: label, follow_up_status: 'open',
+        intent: call?.intent || (isNew ? 'new_patient' : 'existing_booking')
+      });
+      return { ok: true, status: 'requested', say: 'Tell the caller the team will text or call to confirm the exact time.' };
+    }
+
+    const slot = await phi.getRef(callId, args.slot_id);
+    if (!slot) return { ok: false, say: 'That time is no longer available. Offer to check again.' };
+
+    let patientId;
+    if (args.patient_ref) {
+      patientId = (await phi.getRef(callId, args.patient_ref))?.patient_id;
+      if (!patientId) return { ok: false, say: 'I need to verify the patient first.' };
+    } else if (args.new_patient) {
+      const np = args.new_patient;
+      const created = await nex.createPatient(nexLoc(office), {
+        providerId: slot.provider_id, firstName: np.first_name, lastName: np.last_name,
+        email: np.email, dateOfBirth: np.date_of_birth, phone: toE164(np.phone), gender: np.gender
+      });
+      patientId = created.id;
+      await phi.upsertCall(callId, { nexhealth_patient_id: String(patientId), caller_name: `${np.first_name} ${np.last_name}`.slice(0, 80) });
+    } else {
+      return { ok: false, say: 'I need the patient details before booking.' };
+    }
+
+    let appt;
+    try {
+      appt = await nex.createAppointment(nexLoc(office), {
+        patient_id: patientId, provider_id: slot.provider_id, operatory_id: slot.operatory_id,
+        appointment_type_id: slot.appointment_type_id, start_time: slot.time, end_time: slot.end_time,
+        note: args.reason ? `Booked by Svaraa AI: ${String(args.reason).slice(0, 80)}` : 'Booked by Svaraa AI'
+      });
+    } catch (e) {
+      await phi.addEvent(callId, 'tool.book_appointment', 'error', { error_code: e.code || 'error' });
+      if (e.code === 'slot_unavailable') return { ok: false, status: 'slot_unavailable', say: 'That time was just taken. Offer to check the next openings.' };
+      throw e;
+    }
+
+    await phi.saveBooking({
+      office_id: office.id, retell_call_id: callId, nexhealth_appointment_id: String(appt.id),
+      nexhealth_patient_id: String(patientId), appointment_kind: kind, start_time: slot.time, status: 'pending'
+    });
+
+    // Wait briefly for NexHealth's appointment_insertion.complete webhook.
+    const deadline = Date.now() + waitForInsertionMs;
+    let status = 'pending';
+    while (Date.now() < deadline) {
+      const b = await phi.getBookingByAppointment(appt.id);
+      if (b && b.status !== 'pending') { status = b.status; break; }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    await phi.addEvent(callId, 'tool.book_appointment', status, { kind });
+    await phi.upsertCall(callId, {
+      outcome: status === 'confirmed' ? 'booked' : status === 'failed' ? 'failed' : 'pending_confirmation',
+      reason: `${args.new_patient ? 'New patient' : 'Existing patient'}: ${KIND_LABEL[kind]}`,
+      // A confirmed booking needs nothing from the desk; anything else does.
+      follow_up_status: status === 'confirmed' ? 'booked' : 'open'
+    });
+    const when = spokenTime(slot.time, office.timezone);
+    if (status === 'confirmed') return { ok: true, status, time: when };
+    if (status === 'failed') {
+      await phi.addMessage({ office_id: office.id, retell_call_id: callId, reason: 'callback', urgency: 'high', note: `Booking write-back failed for ${when}` });
+      return { ok: false, status, say: 'The schedule did not accept it. Tell the caller the team will call shortly to lock in a time.' };
+    }
+    return { ok: true, status: 'pending', time: when, say: 'Say it has been sent to the schedule and a text will confirm.' };
+  },
+
+  async get_upcoming_appointments(args, ctx) {
+    const { office, callId, phi, nex, now } = ctx;
+    if (!isLive(office)) return REQUEST_ONLY;
+    const pid = (await phi.getRef(callId, args.patient_ref))?.patient_id;
+    if (!pid) return { ok: false, say: 'I need to verify the patient first.' };
+    const start = now().toISOString();
+    const end = new Date(now().getTime() + 180 * 86400000).toISOString();
+    const appts = await nex.listAppointments(nexLoc(office), { patientId: pid, start, end });
+    const out = [];
+    for (const a of appts.slice(0, 3)) {
+      const ref = newRef('appt');
+      await phi.putRef(callId, ref, { appointment_id: a.id, start_time: a.start_time });
+      out.push({ appointment_ref: ref, time: spokenTime(a.start_time, office.timezone) });
+    }
+    await phi.addEvent(callId, 'tool.get_upcoming_appointments', String(out.length), {});
+    return { ok: true, appointments: out };
+  },
+
+  async request_change(args, ctx) {
+    const { office, callId, phi } = ctx;
+    const appt = await phi.getRef(callId, args.appointment_ref);
+    if (!appt) return { ok: false, say: 'I could not find that appointment. Take a message instead.' };
+    const call = await phi.getCall(callId);
+    await phi.addMessage({
+      office_id: office.id, retell_call_id: callId, reason: 'callback', urgency: 'normal',
+      callback_number: call?.from_number,
+      note: `${args.action === 'cancel' ? 'Cancel' : 'Reschedule'} request for ${spokenTime(appt.start_time, office.timezone)}` +
+        (args.preferred_times?.length ? `; prefers ${args.preferred_times.join(', ')}` : '')
+    });
+    await phi.addEvent(callId, 'tool.request_change', args.action, {});
+    await phi.upsertCall(callId, { outcome: 'message_taken', intent: 'reschedule_cancel', follow_up_status: 'open',
+      reason: args.action === 'cancel' ? 'Cancel appointment' : 'Reschedule appointment' });
+    return { ok: true, say: `Tell the caller the team will confirm the ${args.action} by text or call.` };
+  },
+
+  async escalate_emergency(args, ctx) {
+    const { office, callId, phi, notifier, now } = ctx;
+    const d = office.dental || {}; const onCall = d.on_call || {};
+    const tier = Number(args.tier) === 1 ? 1 : 2;
+    const call = await phi.getCall(callId);
+    await phi.addMessage({
+      office_id: office.id, retell_call_id: callId, reason: 'callback', urgency: 'emergency',
+      caller_name: args.patient_name, callback_number: toE164(args.callback_number) || call?.from_number,
+      note: `Tier ${tier}: ${String(args.summary || '').slice(0, 200)}`
+    });
+    await phi.upsertCall(callId, { intent: 'emergency', emergency_tier: tier, follow_up_status: 'open',
+      reason: tier === 1 ? 'Emergency: sent to ER / 911' : 'Urgent dental problem', ...(args.patient_name ? { caller_name: String(args.patient_name).slice(0, 80) } : {}) });
+    const { isOpen } = require('../lib/time');
+    const open = isOpen(office.business_hours, office.timezone, now());
+    let result;
+    if (tier === 1) {
+      result = { action: 'advised_er' };
+    } else if (open && d.office_transfer_number) {
+      result = { action: 'transfer', transfer_number: d.office_transfer_number };
+    } else if (!open && onCall.enabled && onCall.mode === 'transfer' && onCall.transfer_number) {
+      result = { action: 'transfer', transfer_number: onCall.transfer_number };
+    } else if (!open && onCall.enabled) {
+      result = { action: 'callback_promised', callback_within_minutes: onCall.callback_minutes || 30 };
+    } else {
+      result = { action: 'flagged_for_team', say: 'Advise urgent care or ER if it worsens; the team will call when the office opens.' };
+    }
+    // Page contains no PHI: who/what is behind the authenticated portal link.
+    if (notifier && (tier === 1 || result.action !== 'transfer')) {
+      await notifier.page(office, { kind: tier === 1 ? 'emergency_er_advised' : 'urgent_dental', callId });
+    }
+    await phi.addEvent(callId, 'tool.escalate_emergency', result.action, { tier });
+    await phi.upsertCall(callId, { outcome: result.action === 'transfer' ? 'transferred' : tier === 1 ? 'advised_er' : 'message_taken' });
+    log.info('emergency escalated', { call_id: callId, office_id: office.id, tier, outcome: result.action });
+    return { ok: true, ...result };
+  },
+
+  async take_message(args, ctx) {
+    const { office, callId, phi } = ctx;
+    const call = await phi.getCall(callId);
+    await phi.addMessage({
+      office_id: office.id, retell_call_id: callId, reason: args.reason || 'other', urgency: args.urgency === 'high' ? 'high' : 'normal',
+      caller_name: args.name, callback_number: toE164(args.callback_number) || call?.from_number,
+      note: String(args.note || '').slice(0, 300), preferred_language: args.preferred_language
+    });
+    await phi.addEvent(callId, 'tool.take_message', args.reason || 'other', {});
+    const patch = { follow_up_status: 'open' };
+    if (!call?.outcome) patch.outcome = 'message_taken';
+    if (!call?.reason) patch.reason = `Message: ${String(args.reason || 'other').replace(/_/g, ' ')}`;
+    if (args.name && !call?.caller_name) patch.caller_name = String(args.name).slice(0, 80);
+    await phi.upsertCall(callId, patch);
+    return { ok: true, say: 'Confirm the team will call back, and when (next business day if closed).' };
+  },
+
+  // ---- Outbound reactivation tools ----
+  async verify_identity(args, ctx) {
+    const { office, callId, phi, nex, call } = ctx;
+    const pid = call?.metadata?.nexhealth_patient_id;
+    if (!pid) return { ok: false, verified: false };
+    const p = await nex.getPatient(nexLoc(office), pid);
+    const verified = !!p && p.bio?.date_of_birth === args.date_of_birth;
+    await phi.addEvent(callId, 'tool.verify_identity', verified ? 'verified' : 'failed', {});
+    if (!verified) return { ok: true, verified: false };
+    const ref = newRef('pt');
+    await phi.putRef(callId, ref, { patient_id: p.id });
+    await phi.upsertCall(callId, { nexhealth_patient_id: String(p.id) });
+    return { ok: true, verified: true, patient_ref: ref };
+  },
+
+  async record_opt_out(args, ctx) {
+    const { office, callId, phi, call } = ctx;
+    const phone = toE164(call?.to_number || call?.from_number);
+    if (phone) {
+      await phi.addOptOut(office.id, phone, 'all', args.reason === 'left_practice' ? 'left_practice' : 'verbal_on_call');
+      await phi.revokeConsent(office.id, phone, 'verbal_on_call');
+    }
+    await phi.addEvent(callId, 'tool.record_opt_out', args.reason || 'verbal', {});
+    return { ok: true };
+  },
+
+  async record_callback_time(args, ctx) {
+    const { office, callId, phi, call } = ctx;
+    await phi.addMessage({ office_id: office.id, retell_call_id: callId, reason: 'callback', urgency: 'normal',
+      callback_number: toE164(call?.to_number), note: `Reactivation: call back ${String(args.when || '').slice(0, 60)}` });
+    return { ok: true };
+  },
+
+  async record_sms_consent(args, ctx) {
+    const { office, callId, phi } = ctx;
+    // "This number" = the caller ID unless they gave a different, valid number.
+    const phone = toE164(args.phone) || (await phi.getCall(callId))?.from_number || null;
+    if (!phone) return { ok: false, say: 'Confirm the mobile number digit by digit.' };
+    const scope = args.scope === 'appointments_and_recall' ? 'appointments_and_recall' : 'appointments';
+    if (args.consented) {
+      await phi.addConsent({
+        office_id: office.id, phone_e164: phone, channel: 'sms', scope, consent_type: 'prior_express',
+        source: 'inbound_call', evidence_ref: callId, disclosure_text: SMS_CONSENT_TEXT[scope]
+      });
+    }
+    await phi.addEvent(callId, 'tool.record_sms_consent', args.consented ? 'granted' : 'declined', { scope });
+    return { ok: true };
+  }
+};
+
+async function runTool(name, args, ctx) {
+  const h = handlers[name];
+  if (!h) return { ok: false, say: 'Sorry, I can\'t do that. Let me take a message.' };
+  try {
+    return await h(args || {}, ctx);
+  } catch (e) {
+    log.error('tool failed', { tool: name, call_id: ctx.callId, error_code: e.code || e.name });
+    return { ok: false, say: 'Apologize once, then take a message with take_message.' };
+  }
+}
+
+module.exports = { runTool, handlers, SMS_CONSENT_TEXT };

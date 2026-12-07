@@ -1,0 +1,224 @@
+/**
+ * PHI store on Amazon DynamoDB (HIPAA-eligible under the AWS BAA). Same interface
+ * as createMemoryPhiStore / createPostgresPhiStore. Chosen for the pilot because it
+ * costs ~$0 at low volume (on-demand, no instance) and needs no npm dependency.
+ *
+ * Tables (created by deploy/aws-deploy.sh, KMS encryption at rest, PITR on):
+ *   <prefix>-calls   PK retell_call_id
+ *                    GSI by_office (office_id, started_at)   GSI by_id (id)
+ *   <prefix>-items   PK pk, SK sk, GSI gsi1 (gsi1pk, gsi1sk), TTL attribute "ttl"
+ *     CALL#<rid>              EVT#<ts>#<n> | REF#<ref> | MSG#<ts>#<id> | BOOK#<ts>#<id>
+ *     CONTACT#<office>#<phone> CONSENT#<ts>#<id> | OPTOUT#<channel> | OUTREACH#<ts>#<n>
+ *     STAFF#<cognito sub>     OFFICE#<office id>
+ *     ACCESS#<yyyy-mm-dd>     <ts>#<n>
+ *   gsi1: APPT#<nexhealth appt id> -> booking;  OFFICE#<id>#MSG -> messages by time
+ */
+const crypto = require('node:crypto');
+
+const CALL_COLUMNS = new Set(['office_id', 'direction', 'from_number', 'to_number', 'started_at', 'ended_at', 'duration_seconds',
+  'disconnection_reason', 'language', 'intent', 'outcome', 'emergency_tier', 'nexhealth_patient_id', 'summary', 'transcript',
+  'recording_s3_key', 'sentiment', 'metrics_counted', 'purge_after', 'caller_name', 'reason', 'follow_up_status',
+  'notes', 'history', 'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms', 'latency_p90_ms']);
+// PHI-free columns for Svaraa admin analytics (no numbers, names, summaries or transcripts).
+const USAGE_COLUMNS = ['id', 'office_id', 'started_at', 'duration_seconds', 'direction', 'intent', 'outcome', 'disconnection_reason',
+  'language', 'emergency_tier', 'follow_up_status', 'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms',
+  'latency_p90_ms', 'retell_call_id'];
+const LIST_COLUMNS = ['id', 'office_id', 'retell_call_id', 'direction', 'from_number', 'started_at', 'duration_seconds', 'caller_name',
+  'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language'];
+const FOLLOW_UP = ['none', 'open', 'booked', 'called_back', 'closed'];
+const SCOPE_RANK = { appointments: 1, appointments_and_recall: 2, marketing: 3 };
+const SIX_YEARS_S = 6 * 365 * 86400;
+
+const LIST_CAP = 200; // notes and history are each capped; oldest drop first
+const capped = (list, entry) => [...(list || []), entry].slice(-LIST_CAP);
+const nowIso = () => new Date().toISOString();
+const n = () => crypto.randomBytes(4).toString('hex');
+const pick = (o, cols) => Object.fromEntries(cols.map((c) => [c, o[c] ?? null]));
+const strip = (o) => { const out = { ...o }; delete out.pk; delete out.sk; delete out.gsi1pk; delete out.gsi1sk; delete out.ttl; return out; };
+
+const DYNAMO_SCHEMA = (prefix) => ({
+  [`${prefix}-calls`]: { key: ['retell_call_id'], indexes: { by_office: ['office_id', 'started_at'], by_id: ['id'] } },
+  [`${prefix}-items`]: { key: ['pk', 'sk'], indexes: { gsi1: ['gsi1pk', 'gsi1sk'] } }
+});
+
+function createDynamoPhiStore({ kv, prefix = 'svaraa-dental' }) {
+  const CALLS = `${prefix}-calls`; const ITEMS = `${prefix}-items`;
+  const callPk = (rid) => `CALL#${rid}`;
+  const contactPk = (o, p) => `CONTACT#${o}#${p}`;
+
+  async function queryAll(table, q) {
+    const out = []; let startKey;
+    do {
+      const page = await kv.query(table, { ...q, startKey });
+      out.push(...page.items); startKey = page.lastKey;
+    } while (startKey);
+    return out;
+  }
+
+  async function callItems(rid, prefixSk) {
+    return (await queryAll(ITEMS, { pk: ['pk', callPk(rid)], sk: ['sk', 'begins_with', prefixSk] })).map(strip);
+  }
+
+  const store = {
+    async upsertCall(rid, patch) {
+      const set = {};
+      for (const [k, v] of Object.entries(patch)) {
+        if (!CALL_COLUMNS.has(k) || v === undefined) continue;
+        if (v === null && ['office_id', 'started_at'].includes(k)) continue; // index keys can't be null
+        set[k] = v;
+      }
+      set.updated_at = nowIso();
+      return kv.update(CALLS, { retell_call_id: rid }, {
+        set,
+        setIfMissing: { id: crypto.randomUUID(), created_at: set.updated_at, started_at: set.updated_at, follow_up_status: 'none',
+          purge_after_epoch: Math.floor(Date.now() / 1000) + SIX_YEARS_S }
+      });
+    },
+    getCall: (rid) => kv.get(CALLS, { retell_call_id: rid }),
+    async addEvent(rid, type, outcome, payload = {}) {
+      const ts = nowIso();
+      await kv.put(ITEMS, { pk: callPk(rid), sk: `EVT#${ts}#${n()}`, retell_call_id: rid, type, outcome, payload, created_at: ts });
+    },
+    async putRef(rid, ref, value) {
+      await kv.put(ITEMS, { pk: callPk(rid), sk: `REF#${ref}`, value, ttl: Math.floor(Date.now() / 1000) + 86400 });
+    },
+    async getRef(rid, ref) {
+      const r = await kv.get(ITEMS, { pk: callPk(rid), sk: `REF#${ref}` });
+      return r && (!r.ttl || r.ttl > Date.now() / 1000) ? r.value : null; // TTL deletion is lazy
+    },
+    async addMessage(m) {
+      const ts = nowIso(); const id = crypto.randomUUID();
+      const row = { id, status: 'new', created_at: ts, updated_at: ts, urgency: 'normal', ...m };
+      await kv.put(ITEMS, { ...row, pk: m.retell_call_id ? callPk(m.retell_call_id) : `NOCALL#${id}`, sk: `MSG#${ts}#${id}`,
+        gsi1pk: `OFFICE#${m.office_id}#MSG`, gsi1sk: ts });
+      return row;
+    },
+    async listMessages(officeId) {
+      return (await queryAll(ITEMS, { index: 'gsi1', pk: ['gsi1pk', `OFFICE#${officeId}#MSG`], desc: true })).map(strip);
+    },
+    async saveBooking(b) {
+      const ts = nowIso(); const id = crypto.randomUUID();
+      const row = { id, created_at: ts, updated_at: ts, ...b };
+      const item = { ...row, pk: callPk(b.retell_call_id || `none-${id}`), sk: `BOOK#${ts}#${id}` };
+      if (b.nexhealth_appointment_id) { item.gsi1pk = `APPT#${b.nexhealth_appointment_id}`; item.gsi1sk = 'BOOK'; }
+      await kv.put(ITEMS, item);
+      return row;
+    },
+    async getBookingByAppointment(apptId) {
+      const { items } = await kv.query(ITEMS, { index: 'gsi1', pk: ['gsi1pk', `APPT#${apptId}`], limit: 1 });
+      return items[0] ? strip(items[0]) : null;
+    },
+    async updateBookingByAppointment(apptId, patch) {
+      const { items } = await kv.query(ITEMS, { index: 'gsi1', pk: ['gsi1pk', `APPT#${apptId}`], limit: 1 });
+      if (!items[0]) return null;
+      const set = { updated_at: nowIso() };
+      if (patch.status) set.status = patch.status;
+      if (patch.failure_reason) set.failure_reason = patch.failure_reason;
+      return strip(await kv.update(ITEMS, { pk: items[0].pk, sk: items[0].sk }, { set }));
+    },
+    async addConsent(c) {
+      const ts = nowIso(); const id = crypto.randomUUID();
+      const row = { id, captured_at: ts, revoked_at: null, ...c };
+      await kv.put(ITEMS, { ...row, pk: contactPk(c.office_id, c.phone_e164), sk: `CONSENT#${ts}#${id}` });
+      return row;
+    },
+    async activeConsent(officeId, phone, channel, scope) {
+      const rows = await queryAll(ITEMS, { pk: ['pk', contactPk(officeId, phone)], sk: ['sk', 'begins_with', 'CONSENT#'], desc: true });
+      const hit = rows.find((c) => c.channel === channel && !c.revoked_at && c.consented !== false && SCOPE_RANK[c.scope] >= SCOPE_RANK[scope]);
+      return hit ? strip(hit) : null;
+    },
+    async revokeConsent(officeId, phone, source) {
+      const rows = await queryAll(ITEMS, { pk: ['pk', contactPk(officeId, phone)], sk: ['sk', 'begins_with', 'CONSENT#'] });
+      const ts = nowIso();
+      for (const r of rows.filter((x) => !x.revoked_at)) await kv.update(ITEMS, { pk: r.pk, sk: r.sk }, { set: { revoked_at: ts, revocation_source: source } });
+    },
+    async addOptOut(officeId, phone, channel = 'all', source = 'unknown') {
+      await kv.put(ITEMS, { pk: contactPk(officeId, phone), sk: `OPTOUT#${channel}`, office_id: officeId, phone_e164: phone, channel, source, created_at: nowIso() });
+    },
+    async isOptedOut(officeId, phone, channel) {
+      const rows = await queryAll(ITEMS, { pk: ['pk', contactPk(officeId, phone)], sk: ['sk', 'begins_with', 'OPTOUT#'] });
+      return rows.some((o) => o.channel === 'all' || o.channel === channel);
+    },
+    async addOutreach(a) {
+      const ts = nowIso();
+      await kv.put(ITEMS, { ...a, created_at: ts, pk: contactPk(a.office_id, a.phone_e164), sk: `OUTREACH#${ts}#${n()}` });
+    },
+    async outreachCount(officeId, phone, sinceIso) {
+      const rows = await queryAll(ITEMS, { pk: ['pk', contactPk(officeId, phone)], sk: ['sk', '>=', `OUTREACH#${sinceIso}`] });
+      return rows.filter((a) => String(a.sk).startsWith('OUTREACH#') && ['sent', 'delivered', 'answered', 'voicemail'].includes(a.status)).length;
+    },
+
+    // ---- Dashboard ----
+    async usageSince(sinceIso) {
+      const out = []; let startKey;
+      do {
+        const page = await kv.scan(CALLS, { attrs: USAGE_COLUMNS, since: ['started_at', sinceIso], startKey });
+        out.push(...page.items); startKey = page.lastKey;
+      } while (startKey);
+      return out.map((c) => pick(c, USAGE_COLUMNS));
+    },
+    async listCalls(officeIds, { status, limit = 50, before } = {}) {
+      const per = [];
+      for (const officeId of officeIds) {
+        const got = []; let startKey;
+        do {
+          const page = await kv.query(CALLS, { index: 'by_office', pk: ['office_id', officeId], sk: before ? ['started_at', '<', before] : undefined,
+            desc: true, limit: Math.max(limit, 25), filter: status ? ['follow_up_status', status] : undefined, startKey });
+          got.push(...page.items); startKey = page.lastKey;
+        } while (startKey && got.length < limit);
+        per.push(...got);
+      }
+      return per.sort((a, b) => (a.started_at < b.started_at ? 1 : -1)).slice(0, limit).map((c) => pick(c, LIST_COLUMNS));
+    },
+    async getCallById(id) {
+      const { items } = await kv.query(CALLS, { index: 'by_id', pk: ['id', id], limit: 1 });
+      return items[0] ? kv.get(CALLS, { retell_call_id: items[0].retell_call_id }) : null; // GSI may project keys only
+    },
+    async callDetail(rid) {
+      return { requests: await callItems(rid, 'BOOK#'), messages: await callItems(rid, 'MSG#') };
+    },
+    async setFollowUp(id, status, staffId, byEmail) {
+      if (!FOLLOW_UP.includes(status)) throw new Error('bad status');
+      const c = await store.getCallById(id);
+      if (!c) return null;
+      const ts = nowIso();
+      const history = capped(c.history, { at: ts, by: byEmail || '', action: `status:${status}` });
+      const updated = await kv.update(CALLS, { retell_call_id: c.retell_call_id }, { set: { follow_up_status: status, follow_up_by: staffId, follow_up_at: ts, updated_at: ts, history } });
+      const msgs = await queryAll(ITEMS, { pk: ['pk', callPk(c.retell_call_id)], sk: ['sk', 'begins_with', 'MSG#'] });
+      for (const m of msgs) await kv.update(ITEMS, { pk: m.pk, sk: m.sk }, { set: { status: status === 'open' ? 'new' : 'done', handled_by: staffId, updated_at: ts } });
+      return updated;
+    },
+    async addNote(id, { by, text }) {
+      const c = await store.getCallById(id);
+      if (!c) return null;
+      const at = nowIso();
+      const note = { id: crypto.randomUUID(), at, by: by || '', text };
+      await kv.update(CALLS, { retell_call_id: c.retell_call_id }, { set: { notes: capped(c.notes, note), history: capped(c.history, { at, by: by || '', action: 'note' }), updated_at: at } });
+      return note;
+    },
+    async staffBySub(sub) {
+      return (await queryAll(ITEMS, { pk: ['pk', `STAFF#${sub}`], sk: ['sk', 'begins_with', 'OFFICE#'] })).map(strip).filter((s) => s.active !== false);
+    },
+    async addStaff(s) {
+      await kv.put(ITEMS, { id: s.id || crypto.randomUUID(), active: true, role: 'front_desk', created_at: nowIso(), ...s,
+        pk: `STAFF#${s.cognito_sub}`, sk: `OFFICE#${s.office_id}` });
+    },
+    async logAccess(e) {
+      const ts = nowIso();
+      await kv.put(ITEMS, { ...e, created_at: ts, pk: `ACCESS#${ts.slice(0, 10)}`, sk: `${ts}#${n()}` });
+    },
+    // Daily digest idempotency: one item per office in the existing items table (no new table).
+    async digestSentOn(officeId) {
+      return (await kv.get(ITEMS, { pk: `DIGEST#${officeId}`, sk: 'STATE' }))?.last_sent_day || null;
+    },
+    async markDigestSent(officeId, day) {
+      await kv.put(ITEMS, { pk: `DIGEST#${officeId}`, sk: 'STATE', office_id: officeId, last_sent_day: day, updated_at: nowIso() });
+    },
+    async claimAlert(rid) {
+      return !!(await kv.update(CALLS, { retell_call_id: rid }, { set: { alert_sent_at: nowIso() }, condition: { notExists: 'alert_sent_at' } }));
+    }
+  };
+  return store;
+}
+
+module.exports = { createDynamoPhiStore, DYNAMO_SCHEMA };
