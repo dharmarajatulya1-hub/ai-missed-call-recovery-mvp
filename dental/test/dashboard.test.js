@@ -106,3 +106,12 @@ test('Cognito verifier: accepts a valid access token, rejects wrong client, expi
   assert.equal(await verify(`${parts[0]}.${enc({ ...good, sub: 'admin' })}.${parts[2]}`), null);
   assert.equal(await verify('garbage'), null);
 });
+
+test('dashboard page: export button present and inner script parses', () => {
+  const { dashboardPage } = require('../src/dashboard/page');
+  const html = dashboardPage({});
+  assert.match(html, /id="export-csv"/);
+  assert.match(html, /id="alerts-btn"/);
+  const body = /<script>([\s\S]*)<\/script>/.exec(html)[1];
+  assert.doesNotThrow(() => new Function(body));
+});
