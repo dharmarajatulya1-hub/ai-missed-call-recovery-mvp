@@ -1,7 +1,8 @@
 /**
  * The dashboard page: one static HTML file, vanilla JS, no build step, no PHI.
  * Data arrives from /api/* only after Cognito sign-in (authorization code + PKCE).
- * Tokens live in sessionStorage (cleared when the tab closes).
+ * Tokens live in sessionStorage (cleared when the tab closes). The short-lived PKCE
+ * state/verifier live in localStorage (10 min) so sign-in survives iOS tab/app switches.
  * Visual rules live in DESIGN.md (F6 dense metric grid; hue = what the call needs).
  */
 function dashboardPage(cfg) {
@@ -397,8 +398,7 @@ function dashboardPage(cfg) {
   const rand = () => b64url(crypto.getRandomValues(new Uint8Array(32)));
   async function login() {
     const verifier = rand(); const st = rand();
-    ss.setItem('pkce', verifier); ss.setItem('oauth_state', st);
-    if (location.hash) ss.setItem('after_login', location.hash);
+    pk.set({ verifier, state: st, after: location.hash || '', at: Date.now() });
     const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
     const q = new URLSearchParams({ response_type: 'code', client_id: CFG.clientId, redirect_uri: CFG.redirectUri,
       scope: 'openid email', code_challenge_method: 'S256', code_challenge: challenge, state: st });
@@ -412,21 +412,51 @@ function dashboardPage(cfg) {
     ss.setItem('at', t.access_token); ss.setItem('exp', String(Date.now() + (t.expires_in - 60) * 1000));
     if (t.refresh_token) ss.setItem('rt', t.refresh_token);
   }
+  // PKCE handoff in localStorage with a 10-minute expiry: on iPhone the hosted sign-in can come
+  // back in another tab (Gmail/WhatsApp in-app browser -> Safari, or after switching to the
+  // authenticator app for MFA setup), where sessionStorage is empty.
+  const ls = (() => { try { localStorage.setItem('_t', '1'); localStorage.removeItem('_t'); return localStorage; } catch { return ss; } })();
+  const pk = {
+    get: () => { try { const v = JSON.parse(ls.getItem('svaraa_pkce') || 'null'); return v && Date.now() - v.at < 600000 ? v : null; } catch { return null; } },
+    set: (v) => ls.setItem('svaraa_pkce', JSON.stringify(v)),
+    clear: () => ls.removeItem('svaraa_pkce')
+  };
+  function signInAgain(msg) {
+    const n = $('notice'); n.hidden = false;
+    const b = el('button', { className: 'primary', type: 'button', textContent: 'Sign in again' });
+    b.onclick = () => { ss.removeItem('auth_retry'); login(); };
+    n.replaceChildren(el('p', { textContent: msg }), b);
+    return new Promise(() => {});
+  }
+  let exchanging = null;  // boot fires several API calls at once; exchange the one-time code only once
   async function accessToken() {
     if (DEV) return 'dev';
     const u = new URL(location.href);
-    if (u.searchParams.get('code')) {
-      if (u.searchParams.get('state') !== ss.getItem('oauth_state')) throw new Error('state mismatch');
-      await tokenRequest({ grant_type: 'authorization_code', code: u.searchParams.get('code'), redirect_uri: CFG.redirectUri, code_verifier: ss.getItem('pkce') });
-      history.replaceState(null, '', u.pathname + (ss.getItem('after_login') || ''));
-      ss.removeItem('pkce'); ss.removeItem('oauth_state'); ss.removeItem('after_login');
+    if (u.searchParams.get('code') || u.searchParams.get('error')) {
+      if (!exchanging) exchanging = (async () => {
+        const saved = pk.get(); const code = u.searchParams.get('code');
+        history.replaceState(null, '', u.pathname + (saved?.after || ''));  // never leave a used code in the URL
+        pk.clear();
+        try {
+          if (!code || !saved || u.searchParams.get('state') !== saved.state) throw new Error('state mismatch');
+          await tokenRequest({ grant_type: 'authorization_code', code, redirect_uri: CFG.redirectUri, code_verifier: saved.verifier });
+          ss.removeItem('auth_retry');
+        } catch (e) {
+          ss.removeItem('at'); ss.removeItem('exp'); ss.removeItem('rt');
+          // Recover once by itself (the hosted sign-in usually still has a session, so this is instant).
+          if (!ss.getItem('auth_retry')) { ss.setItem('auth_retry', '1'); await login(); return new Promise(() => {}); }
+          ss.removeItem('auth_retry');
+          return signInAgain('Sign-in did not finish. Tap below to sign in again. If you opened this from an email or chat app, open the link in Safari or Chrome instead.');
+        }
+      })();
+      await exchanging;
     }
     if (ss.getItem('at') && Number(ss.getItem('exp')) > Date.now()) return ss.getItem('at');
     if (ss.getItem('rt')) { try { await tokenRequest({ grant_type: 'refresh_token', refresh_token: ss.getItem('rt') }); return ss.getItem('at'); } catch {} }
     await login(); return new Promise(() => {});
   }
   function signOut() {
-    ss.clear();
+    ss.clear(); pk.clear();
     if (DEV) return location.reload();
     location.assign(CFG.cognitoDomain + '/logout?' + new URLSearchParams({ client_id: CFG.clientId, logout_uri: CFG.redirectUri }));
   }
