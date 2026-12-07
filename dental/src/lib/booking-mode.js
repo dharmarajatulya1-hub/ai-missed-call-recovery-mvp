@@ -2,8 +2,8 @@
  * Decide whether the AI books real appointments ("live") or takes a booking
  * request for the front desk ("request").
  *
- * Source of truth is the existing Supabase businesses columns, the same ones the
- * Vapi path already reads (see api/debug/prompt-preview.js and migration 007):
+ * Source of truth is the office row (DynamoDB OFFICE#<id> PROFILE, migrated from the
+ * Supabase businesses columns of the same names; see api/debug/prompt-preview.js and migration 007):
  *   appointment_handling_enabled  boolean  the "appointment scheduling" switch
  *   booking_mode                  'capture' | 'live' | 'callback' | 'none'
  *

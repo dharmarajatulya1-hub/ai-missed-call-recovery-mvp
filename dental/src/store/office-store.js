@@ -1,7 +1,17 @@
 /**
- * Office settings (NOT PHI). Production source: the existing Supabase project.
- * Dental settings live in businesses.ai_config.dental, so no Supabase migration
- * is needed. Shape documented in fixtures/offices.json.
+ * Office settings (not PHI, but kept with the PHI in AWS so the dental product has
+ * no Supabase dependency). Production source: DynamoDB, in the <prefix>-items table
+ * (KMS-encrypted, PITR, AWS Backup), created by deploy/aws-deploy.sh:
+ *
+ *   OFFICE#<id>      PROFILE   the businesses-shaped row: id, name, email, timezone, business_hours,
+ *                              ai_config (dental settings under ai_config.dental), active,
+ *                              appointment_handling_enabled, booking_mode, call_summary_email_enabled
+ *                              gsi1: DENTAL_OFFICES / <name>   (list of offices)
+ *   PHONE#<e164>     OFFICE    { office_id, active }          (called number -> office)
+ *
+ * scripts/dental-office.js migrates offices from Supabase once and adds new ones.
+ * The Supabase store below is kept only for that migration and for local comparisons.
+ * Shape documented in fixtures/offices.json.
  */
 
 const { resolveBookingMode } = require('../lib/booking-mode');
@@ -97,4 +107,57 @@ function createSupabaseOfficeStore({ url, serviceKey, fetchImpl = globalThis.fet
   };
 }
 
-module.exports = { createMemoryOfficeStore, createSupabaseOfficeStore, normalizeOffice };
+const OFFICE_FIELDS = ['id', 'name', 'email', 'timezone', 'business_hours', 'ai_config', 'active', 'appointment_handling_enabled',
+  'booking_mode', 'call_summary_email_enabled'];
+const officeKey = (id) => ({ pk: `OFFICE#${id}`, sk: 'PROFILE' });
+const phoneKey = (e164) => ({ pk: `PHONE#${e164}`, sk: 'OFFICE' });
+
+/** Item for a businesses-shaped row (used by the store and by scripts/dental-office.js). */
+function officeItem(business) {
+  const row = Object.fromEntries(OFFICE_FIELDS.filter((k) => business[k] !== undefined).map((k) => [k, business[k]]));
+  return { ...officeKey(business.id), ...row, gsi1pk: 'DENTAL_OFFICES', gsi1sk: `${business.name || ''}#${business.id}`, updated_at: new Date().toISOString() };
+}
+const phoneItem = (e164, officeId, active = true) => ({ ...phoneKey(e164), office_id: officeId, active });
+
+/** DynamoDB office store over the kv interface (store/kv.js). */
+function createDynamoOfficeStore({ kv, prefix = 'svaraa-dental' }) {
+  const ITEMS = `${prefix}-items`;
+  return {
+    async getByNumber(e164) {
+      const ph = await kv.get(ITEMS, phoneKey(e164));
+      if (!ph || ph.active === false) return null;
+      const o = await kv.get(ITEMS, officeKey(ph.office_id));
+      return o ? normalizeOffice(o, e164) : null;
+    },
+    async getById(id) {
+      const o = await kv.get(ITEMS, officeKey(id));
+      return o ? normalizeOffice(o, null) : null;
+    },
+    async listDental() {
+      const out = []; let startKey;
+      do {
+        const page = await kv.query(ITEMS, { index: 'gsi1', pk: ['gsi1pk', 'DENTAL_OFFICES'], startKey });
+        out.push(...page.items.map((o) => ({ id: o.id, name: o.name }))); startKey = page.lastKey;
+      } while (startKey);
+      return out;
+    },
+    /** Same merge rules as the Supabase store: only ai_config.dental (key by key), hours and timezone change. */
+    async updateSettings(id, { timezone, business_hours: hours, dental }) {
+      const cur = await kv.get(ITEMS, officeKey(id));
+      if (!cur) return null;
+      const aiConfig = cur.ai_config || {};
+      const set = { ai_config: { ...aiConfig, dental: { ...(aiConfig.dental || {}), ...(dental || {}) } }, updated_at: new Date().toISOString() };
+      if (timezone) set.timezone = timezone;
+      if (hours) set.business_hours = hours;
+      const next = await kv.update(ITEMS, officeKey(id), { set });
+      return next ? normalizeOffice(next, null) : null;
+    },
+    /** Onboarding / migration: write an office and its phone numbers. */
+    async putOffice(business, phones = []) {
+      await kv.put(ITEMS, officeItem(business));
+      for (const p of phones) await kv.put(ITEMS, phoneItem(p, business.id));
+    }
+  };
+}
+
+module.exports = { createMemoryOfficeStore, createSupabaseOfficeStore, createDynamoOfficeStore, normalizeOffice, officeItem, phoneItem, fixtureToBusiness };

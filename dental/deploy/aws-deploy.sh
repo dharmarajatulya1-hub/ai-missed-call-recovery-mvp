@@ -27,7 +27,9 @@ FN="$PREFIX-api"; ROLE="$PREFIX-lambda"; BUCKET="$PREFIX-recordings-$ACCOUNT"
 CALLS="$PREFIX-calls"; ITEMS="$PREFIX-items"; POOL_NAME="$PREFIX-staff"
 OUT=deploy/.deploy-output.json
 log() { printf '\n== %s\n' "$*"; }
-: "${SUPABASE_URL:?}" "${SUPABASE_SERVICE_KEY:?}" "${STAFF_EMAIL:?}" "${OFFICE_ID:?}"
+: "${STAFF_EMAIL:?}" "${OFFICE_ID:?}"
+# Supabase is no longer used at runtime: office settings live in DynamoDB. SUPABASE_URL/KEY are only read
+# (if set) to copy dental offices over once; offices already in DynamoDB are never overwritten.
 RETELL_API_KEY="${RETELL_API_KEY:-}"; [ -n "$RETELL_API_KEY" ] || echo "NOTE: RETELL_API_KEY empty; AWS deploys now, Retell is skipped. Add it and re-run."
 
 log "Account $ACCOUNT, region $REGION"
@@ -91,6 +93,15 @@ for T_ in "$CALLS" "$ITEMS"; do
   aws dynamodb update-table --table-name "$T_" --deletion-protection-enabled >/dev/null 2>&1 || true
   aws dynamodb tag-resource --resource-arn "arn:aws:dynamodb:$REGION:$ACCOUNT:table/$T_" --tags Key=app,Value=svaraa-dental Key=phi,Value=true
 done
+
+# ---------- Office settings (DynamoDB; one-time copy from Supabase) ----------
+if [ -n "${SUPABASE_URL:-}" ] && [ -n "${SUPABASE_SERVICE_KEY:-}" ]; then
+  log "Copying dental offices from Supabase (skips offices already in DynamoDB)"
+  PREFIX="$PREFIX" node scripts/dental-office.js migrate
+fi
+OFFICES=$(PREFIX="$PREFIX" node scripts/dental-office.js list)
+echo "$OFFICES"
+[ -n "$OFFICES" ] || { echo "No dental offices in DynamoDB. Set SUPABASE_URL/KEY to migrate, or: node scripts/dental-office.js add ..."; exit 1; }
 
 # ---------- S3 ----------
 if ! aws s3api head-bucket --bucket "$BUCKET" 2>/dev/null; then
@@ -234,7 +245,9 @@ export PREFIX BUCKET REGION POOL_ID CLIENT_ID COGNITO_DOMAIN URL ADMIN_SUBS KMS_
 node -e '
 const e = process.env; const v = {
   NODE_ENV: "production", PHI_BACKEND: "dynamodb", DDB_PREFIX: e.PREFIX, RECORDINGS_BUCKET: e.BUCKET, PHI_KMS_KEY_ARN: e.KMS_ARN,
-  RETELL_API_KEY: e.RETELL_API_KEY, SUPABASE_URL: e.SUPABASE_URL, SUPABASE_SERVICE_KEY: e.SUPABASE_SERVICE_KEY,
+  RETELL_API_KEY: e.RETELL_API_KEY,
+  // Supabase key only when explicitly falling back to it; by default the Lambda holds no Supabase credential.
+  ...(e.OFFICE_BACKEND === "supabase" ? { OFFICE_BACKEND: "supabase", SUPABASE_URL: e.SUPABASE_URL, SUPABASE_SERVICE_KEY: e.SUPABASE_SERVICE_KEY } : {}),
   COGNITO_REGION: e.REGION, COGNITO_USER_POOL_ID: e.POOL_ID, COGNITO_CLIENT_ID: e.CLIENT_ID, COGNITO_DOMAIN: e.COGNITO_DOMAIN, SVARAA_ADMIN_SUBS: e.ADMIN_SUBS || "",
   DASHBOARD_URL: e.URL, ALERT_FROM: e.ALERT_FROM || "", RESEND_API_KEY: e.RESEND_API_KEY || "", EMAIL_FROM: e.EMAIL_FROM || "",
   NEXHEALTH_API_KEY: e.NEXHEALTH_API_KEY || "", NEXHEALTH_WEBHOOK_TOKEN: e.NEXHEALTH_WEBHOOK_TOKEN || require("crypto").randomBytes(24).toString("hex") };

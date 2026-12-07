@@ -5,7 +5,7 @@ Vapi/Vercel flow in the rest of this repo; existing customers keep running as th
 
 ```
 Caller ──► Retell number ──► Retell agent (STT + LLM + TTS, under Retell BAA)
-                                 │  call_inbound        ──► POST /retell/inbound   → office settings (Supabase, no PHI)
+                                 │  call_inbound        ──► POST /retell/inbound   → office settings (DynamoDB, no PHI)
                                  │  custom functions    ──► POST /retell/tools/:n  → NexHealth (Dentrix / Eaglesoft / Open Dental)
                                  │  call_* webhooks     ──► POST /retell/events    → PHI store (RDS Postgres + S3, AWS BAA)
 NexHealth ── appointment_insertion.complete ──────────► POST /nexhealth/webhook → marks booking confirmed
@@ -37,16 +37,17 @@ npm run demo:dashboard # calls dashboard with made-up calls on http://localhost:
 | `src/dashboard/*` | Calls dashboard page + API (Cognito sign-in, per-office access, follow-up status, access audit) |
 | `src/notify/email.js` | "New call, view in Svaraa" email with no patient details |
 | `src/outbound/eligibility.js` | TCPA gate: consent scope, opt-outs, 9am–8pm local, no Sundays, 1/day and 3/week caps, STOP keywords |
-| `src/store/*` | Office store (Supabase REST) and PHI store (memory + Postgres via injected `query`) |
+| `src/store/*` | Office store (DynamoDB; Supabase REST kept for the one-time copy) and PHI store (DynamoDB, memory, Postgres) |
 | `sql/001_phi_schema.sql` | PHI schema for RDS: call_logs, call_events, messages, booking_attempts, contact_consents, opt_outs, outreach_attempts, access_log |
 | `sql/002_supabase_metrics.sql` | Optional PHI-free daily counters for the existing Supabase project |
 | `src/lambda.js` / `src/server.js` | AWS Lambda handler / plain HTTP server (Cloud Run) around one router |
 
 ## Design rules baked into the code
 
-- **PHI never lands in Supabase, Vercel, logs, emails or pager texts.** Supabase holds office
-  settings (in `businesses.ai_config.dental`, no migration needed). Logs keep only event types,
-  opaque ids and masked phones (`src/lib/log.js`).
+- **PHI never lands in Supabase, Vercel, logs, emails or pager texts.** The dental product runs
+  entirely in AWS: office settings sit next to the PHI in DynamoDB (`scripts/dental-office.js`
+  copies them from Supabase once and adds new offices). Logs keep only event types,
+  opaque ids and masked phones (`src/lib/log.js`). HIPAA controls and runbook: `docs/HIPAA.md`.
 - **The model never sees PMS ids.** Patients, slots and appointments are opaque refs
   (`pt_…`, `slot_…`, `appt_…`) scoped to one call.
 - **"You're booked" only after the PMS confirms.** NexHealth writes to the PMS asynchronously;

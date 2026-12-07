@@ -2,13 +2,13 @@
  * Wire dependencies. DENTAL_MOCKS=1 runs everything in memory against
  * fixtures (no network, no PHI). Production wiring needs:
  *   RETELL_API_KEY, NEXHEALTH_API_KEY, NEXHEALTH_WEBHOOK_TOKEN,
- *   SUPABASE_URL, SUPABASE_SERVICE_KEY (office settings only),
+ *   office settings: DynamoDB (PHI_BACKEND=dynamodb); SUPABASE_* only for the legacy RDS path,
  *   a pg-compatible `query` for the RDS PHI store (pass via overrides.phiQuery).
  */
 const path = require('node:path');
 const fs = require('node:fs');
 const { createRouter } = require('./router');
-const { createMemoryOfficeStore, createSupabaseOfficeStore } = require('./store/office-store');
+const { createMemoryOfficeStore, createSupabaseOfficeStore, createDynamoOfficeStore, officeItem, phoneItem, fixtureToBusiness } = require('./store/office-store');
 const { createMemoryPhiStore, createPostgresPhiStore } = require('./store/phi-store');
 const { createDynamoPhiStore, DYNAMO_SCHEMA } = require('./store/dynamo-phi-store');
 const { createDynamoKv, createMemoryKv } = require('./store/kv');
@@ -46,10 +46,16 @@ function createApp(env = process.env, overrides = {}) {
     const offices = loadFixture('offices.json');
     const staff = overrides.staff || devStaff(offices);
     let phi = overrides.phi;
+    let officeStore = overrides.officeStore;
     if (!phi && env.DENTAL_PHI === 'dynamo-memory') {
-      // Same DynamoDB store code as production, over an in-memory table emulation.
-      phi = createDynamoPhiStore({ kv: createMemoryKv(DYNAMO_SCHEMA('svaraa-dental')) });
+      // Same DynamoDB store code as production (PHI and office settings), over an in-memory table emulation.
+      const kv = createMemoryKv(DYNAMO_SCHEMA('svaraa-dental'));
+      phi = createDynamoPhiStore({ kv });
       for (const s of staff) phi.addStaff(s);
+      if (!officeStore) {
+        for (const o of offices) { kv.put('svaraa-dental-items', officeItem(fixtureToBusiness(o))); kv.put('svaraa-dental-items', phoneItem(o.phone, o.id)); }
+        officeStore = createDynamoOfficeStore({ kv });
+      }
     }
     phi = phi || createMemoryPhiStore({ staff });
     const sinks = createMemorySinks();
@@ -61,7 +67,7 @@ function createApp(env = process.env, overrides = {}) {
     });
     deps = {
       env, phi, nex, ...sinks,
-      officeStore: overrides.officeStore || createMemoryOfficeStore(offices),
+      officeStore: officeStore || createMemoryOfficeStore(offices),
       verifyToken: overrides.verifyToken || (env.NODE_ENV !== 'production' ? async (t) => (t === 'dev' ? { sub: 'dev-user' } : null) : null),
       waitForInsertionMs: overrides.waitForInsertionMs ?? 2000,
       now: overrides.now,
@@ -70,12 +76,18 @@ function createApp(env = process.env, overrides = {}) {
   } else if (env.PHI_BACKEND === 'dynamodb') {
     // AWS pilot: DynamoDB + S3 + SES, all via the SDK bundled in the Lambda runtime.
     const region = env.AWS_REGION || 'us-east-1';
-    const phi = createDynamoPhiStore({ kv: overrides.kv || createDynamoKv({ region }), prefix: env.DDB_PREFIX || 'svaraa-dental' });
+    const kv = overrides.kv || createDynamoKv({ region });
+    const prefix = env.DDB_PREFIX || 'svaraa-dental';
+    const phi = createDynamoPhiStore({ kv, prefix });
     deps = {
       env, phi,
       // Request-mode offices never touch NexHealth; only build the client when a key exists.
       nex: env.NEXHEALTH_API_KEY ? new NexHealthClient({ apiKey: env.NEXHEALTH_API_KEY }) : null,
-      officeStore: overrides.officeStore || createSupabaseOfficeStore({ url: env.SUPABASE_URL, serviceKey: env.SUPABASE_SERVICE_KEY }),
+      // Office settings live in DynamoDB too (no Supabase in the dental product). OFFICE_BACKEND=supabase is the
+      // escape hatch for the pre-migration setup only.
+      officeStore: overrides.officeStore || (env.OFFICE_BACKEND === 'supabase'
+        ? createSupabaseOfficeStore({ url: env.SUPABASE_URL, serviceKey: env.SUPABASE_SERVICE_KEY })
+        : createDynamoOfficeStore({ kv, prefix })),
       ...createMemorySinks(), // pager + metrics stay in memory for the pilot (logged only)
       alerter: null,
       ...createAwsSinks(env),

@@ -46,6 +46,8 @@ chk "Lambda NODE_ENV=production (signature bypass impossible)" "$(q aws lambda g
 chk "Lambda log group encrypted with PHI key" "$(q aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/$FN" --query 'logGroups[0].kmsKeyId' --output text)" "$KMS_ARN"
 RET=$(q aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/$FN" --query 'logGroups[0].retentionInDays' --output text)
 [ "$RET" != "None" ] && [ "$RET" != "ERR" ] && pass "Lambda log retention set ($RET days)" || fail "Lambda log retention not set (logs kept forever)"
+ENVKEYS=$(q aws lambda get-function-configuration --function-name "$FN" --query 'keys(Environment.Variables)' --output text)
+echo "$ENVKEYS" | grep -q SUPABASE && fail "Lambda still holds a Supabase key (office settings should be in DynamoDB)" || pass "No Supabase credential in the Lambda (office settings in DynamoDB)"
 ATT=$(q aws iam list-attached-role-policies --role-name "$ROLE" --query 'AttachedPolicies[].PolicyName' --output text)
 [ -z "$ATT" ] || [ "$ATT" = "None" ] && pass "Lambda role: no broad AWS-managed policies" || fail "Lambda role has managed policies attached: $ATT"
 q aws iam get-role-policy --role-name "$ROLE" --policy-name "$PREFIX-data" --query PolicyDocument --output json | grep -q AuditLogAppendOnly \
