@@ -17,6 +17,9 @@
  *   POST /api/verifications/run                    { "office_id" } run the check now (owners of that office, Svaraa admins)
  *   POST /api/verifications/sandbox                { "office_id" } Svaraa admins, test offices only, Stedi TEST key only:
  *                                                  run Stedi's 5 mock members (fictional) and store their sheets
+ *   POST /api/verifications/try                    { office_id, first_name, last_name, dob, payer_id, member_id, procedure? }
+ *                                                  "Check a patient": one typed-in check. Svaraa admins or the office's owners,
+ *                                                  test offices only, Stedi TEST key only. -> { sheet_id, status, errors }
  *   GET  /api/admin/usage?days=30      Svaraa admins only (Cognito group "svaraa-admins"): calls, minutes,
  *                                      Retell cost, LLM tokens and latency across ALL offices. PHI-free:
  *                                      no caller numbers, names, summaries or transcripts.
@@ -31,7 +34,7 @@ const { localDate } = require('../lib/time');
 const { validateSettings, settingsView } = require('./settings');
 const { presignS3Get } = require('../lib/s3-presign');
 const { runVerification, addDays } = require('../eligibility/job');
-const { runSandbox } = require('../eligibility/sandbox');
+const { runSandbox, runOne, validateTry, PAYERS, CATEGORY_STC } = require('../eligibility/sandbox');
 const { REVIEW_STATUS } = require('../store/verification-store');
 
 const ADMIN_GROUP = 'svaraa-admins';
@@ -213,9 +216,12 @@ function createDashboard(deps) {
         offices.push({ id: m.office_id, name: o?.name || 'Office', role: m.role, booking_mode: o?.booking_mode || 'request',
           verification: !!o?.dental?.verification?.enabled,
           // Stedi sandbox check: Svaraa admins, test offices, and only with a Stedi TEST key (or offline mocks).
-          verify_sandbox: !!(user.isAdmin && o?.test_office && sandboxReady()) });
+          verify_sandbox: !!(user.isAdmin && o?.test_office && sandboxReady()),
+          // "Check a patient" form: same gates, but the test office's owners may use it too.
+          verify_try: !!((user.isAdmin || m.role === 'owner') && o?.test_office && sandboxReady()) });
       }
-      return json(200, { email: user.email, offices, is_admin: user.isAdmin, editable_offices: await editableOffices(user) });
+      return json(200, { email: user.email, offices, is_admin: user.isAdmin, editable_offices: await editableOffices(user),
+        ...(offices.some((o) => o.verify_try) ? { try_options: { payers: PAYERS, categories: Object.entries(CATEGORY_STC).map(([key, [, label]]) => ({ key, label })) } } : {}) });
     }
 
     const settingsPath = /^\/api\/offices\/([^/]+)\/settings$/.exec(path);
@@ -281,6 +287,31 @@ function createDashboard(deps) {
         const summary = await runSandbox({ office, stedi: deps.stedi, verifications: ver, now: deps.now ? deps.now() : new Date() });
         await audit(user, 'run_verification_sandbox', 'office', officeId, req);
         return json(200, { summary });
+      }
+
+      if (req.method === 'POST' && path === '/api/verifications/try') {
+        let body;
+        try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
+        const officeId = body.office_id;
+        const member = user.memberships.find((m) => m.office_id === officeId);
+        if (!UUID.test(officeId || '') || !member || !(user.isAdmin || member.role === 'owner')) return json(403, { error: 'forbidden' });
+        const office = await officeStore.getById(officeId);
+        if (!office?.test_office) return json(403, { error: 'not_a_test_office' });
+        if (!sandboxReady()) return json(403, { error: 'stedi_key_not_test' });
+        const v = validateTry(body);
+        if (!v.ok) return json(400, { error: 'invalid', errors: v.errors });
+        let out;
+        try {
+          out = await runOne({ office, stedi: deps.stedi, verifications: ver, input: v.value, now: deps.now ? deps.now() : new Date() });
+        } catch (e) {
+          // PHI-free: payer label, error code and HTTP status only.
+          console.warn(JSON.stringify({ msg: 'manual check failed', office_id: officeId, payer: v.value.payer.label, error_code: e.code || e.name || 'error', status: e.status || null }));
+          await audit(user, 'run_verification_try_failed', 'office', officeId, req);
+          return json(502, { error: 'stedi_error', code: e.code || 'error' });
+        }
+        console.log(JSON.stringify({ msg: 'manual check', office_id: officeId, payer: v.value.payer.label, status: out.status, aaa: out.errors }));
+        await audit(user, 'run_verification_try', 'verification', `${officeId}/${out.sheet_id}`, req);
+        return json(200, out);
       }
 
       if (req.method === 'GET' && path === '/api/verifications') {

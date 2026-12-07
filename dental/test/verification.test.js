@@ -309,6 +309,67 @@ test('sandbox check: admin + test office + test key only; stores the 5 Stedi moc
   assert.ok(deps.phi._dump().access.some((a) => a.action === 'run_verification_sandbox' && a.target_id === ES_OFFICE));
 });
 
+test('check a patient: admin or test-office owner, test office + test key only; validated; stores one sheet; AAA shows as an error', async () => {
+  const { createMemoryOfficeStore } = require('../src/store/office-store');
+  const { validateTry } = require('../src/eligibility/sandbox');
+  const offices = require('../fixtures/offices.json').map((o) => (o.id === ES_OFFICE ? { ...o, ai_config: { test_office: true } } : o));
+  const staff = [
+    { id: '44444444-4444-4444-8444-444444444444', cognito_sub: 'admin', email: 'a@svaraa.test', office_id: ES_OFFICE, role: 'front_desk' },
+    { id: '55555555-5555-4555-8555-555555555555', cognito_sub: 'admin', email: 'a@svaraa.test', office_id: OFFICE, role: 'owner' },
+    { id: '66666666-6666-4666-8666-666666666666', cognito_sub: 'owner-es', email: 'oe@x.test', office_id: ES_OFFICE, role: 'owner' },
+    { id: '77777777-7777-4777-8777-777777777777', cognito_sub: 'desk-es', email: 'de@x.test', office_id: ES_OFFICE, role: 'front_desk' }
+  ];
+  const verify = async (t) => (['admin', 'owner-es', 'desk-es'].includes(t) ? { sub: t } : null);
+  const mk = (extra = {}) => makeApp({ now: '2027-01-12T15:00:00Z', staff, verifyToken: verify, officeStore: createMemoryOfficeStore(offices), env: { SVARAA_ADMIN_SUBS: 'admin' }, ...extra });
+  const { route, deps } = mk();
+  const FALCON = { first_name: 'Falcon', last_name: 'Dent', dob: '1985-06-07', payer_id: 'AMTAS00425', member_id: '007007007' };
+  const go = (token, body) => req(route, 'POST', '/api/verifications/try', token, { office_id: ES_OFFICE, ...body });
+
+  const me = await req(route, 'GET', '/api/me', 'owner-es');
+  assert.equal(me.json.offices[0].verify_try, true, 'test-office owner gets the form');
+  assert.ok(me.json.try_options.payers.some((p) => p.id === '62308'));
+  assert.equal((await req(route, 'GET', '/api/me', 'desk-es')).json.offices[0].verify_try, false, 'front desk does not');
+  assert.equal((await req(route, 'GET', '/api/me', 'desk-es')).json.try_options, undefined);
+  assert.equal((await req(route, 'GET', '/api/me', 'admin')).json.offices.find((o) => o.id === OFFICE).verify_try, false, 'real office: no form');
+
+  assert.equal((await go('desk-es', FALCON)).status, 403);
+  assert.equal((await req(route, 'POST', '/api/verifications/try', 'admin', { ...FALCON, office_id: OFFICE })).json.error, 'not_a_test_office');
+
+  const bad = await go('admin', { ...FALCON, dob: '1985-02-30', payer_id: '99999', member_id: 'x', first_name: '<b>', procedure: 'teeth' });
+  assert.equal(bad.status, 400);
+  assert.deepEqual(Object.keys(bad.json.errors).sort(), ['dob', 'first_name', 'member_id', 'payer_id', 'procedure']);
+  assert.equal(deps.stedi.calls.length, 0, 'invalid input never reaches Stedi');
+
+  const ok = await go('owner-es', { ...FALCON, procedure: 'd2740' });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(ok.json.errors, []);
+  assert.match(ok.json.sheet_id, /^2027-01-12#try-[\w-]+$/);
+  const sheet = (await req(route, 'GET', `/api/verifications/${ES_OFFICE}/${encodeURIComponent(ok.json.sheet_id)}`, 'owner-es')).json.sheet;
+  assert.equal(sheet.plan.status.value, 'active');
+  assert.equal(sheet.patient.name, 'Falcon Dent');
+  assert.equal(sheet.appointment_type, 'Manual check · D2740 crown');
+  assert.equal(sheet.status, 'yellow', 'a crown triggers the history/limits reason');
+
+  const miss = await go('admin', { ...FALCON, member_id: '123456789' });
+  assert.equal(miss.status, 200);
+  assert.equal(miss.json.status, 'red');
+  assert.ok(miss.json.errors.length >= 1);
+  assert.ok(miss.json.reasons.length >= 1);
+  assert.equal((await req(route, 'GET', `/api/verifications?office_id=${ES_OFFICE}`, 'admin')).json.sheets.length, 2, 'each check is its own sheet');
+
+  // Category procedure maps to an X12 service type; validator trims and upper-cases member IDs.
+  const v = validateTry({ ...FALCON, member_id: ' afk987654321 ', procedure: 'preventive' });
+  assert.equal(v.value.subscriber.memberId, 'AFK987654321');
+  assert.equal(v.value.procedure.stc, '41');
+
+  const prod = mk({ stediMode: 'production' });
+  assert.equal((await req(prod.route, 'POST', '/api/verifications/try', 'admin', { office_id: ES_OFFICE, ...FALCON })).json.error, 'stedi_key_not_test');
+  assert.equal((await req(prod.route, 'GET', '/api/me', 'owner-es')).json.offices[0].verify_try, false);
+
+  if (!deps.phi._dump) return;
+  assert.equal(deps.phi._dump().access.filter((a) => a.action === 'run_verification_try').length, 2);
+});
+
 test('app: STEDI_KEY_MODE decides the sandbox gate in production', () => {
   const { createApp } = require('../src/app');
   const base = { PHI_BACKEND: 'dynamodb', RETELL_API_KEY: 'k', NODE_ENV: 'production', DENTAL_SILENT: '1' };

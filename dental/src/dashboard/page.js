@@ -87,7 +87,7 @@ function dashboardPage(cfg) {
   button.primary:hover, .btn.primary:hover { background:color-mix(in srgb, var(--ink) 86%, var(--surface)); }
   button.ghost { box-shadow:none; background:none; color:var(--ink-2); padding:0 8px; }
   button.ghost:hover { background:var(--hover); color:var(--ink); }
-  select, input[type=text], input[type=tel], input[type=search], input[type=time], textarea {
+  select, input[type=text], input[type=tel], input[type=search], input[type=time], input[type=date], textarea {
     font:inherit; color:var(--ink); background:var(--field); border:0; border-radius:var(--r); box-shadow:0 0 0 1px var(--line-2);
     height:32px; padding:0 10px; transition:box-shadow .12s; }
   textarea { height:auto; padding:8px 10px; line-height:1.5; }
@@ -237,6 +237,17 @@ function dashboardPage(cfg) {
   .savebar { position:sticky; bottom:8px; display:flex; gap:12px; align-items:center; padding:12px 16px; margin-top:16px; background:var(--surface);
              border-radius:var(--r-md); box-shadow:0 0 0 1px var(--line), 0 8px 24px -12px rgba(29,29,29,.25); }
   .ok { color:var(--green); } .err { color:var(--red); white-space:pre-line; }
+  .try { padding:16px; margin-bottom:16px; }
+  .try h4 { padding:0 0 4px; } .try .lede { margin:0 0 12px; }
+  .try-grid { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:12px; }
+  .try-grid label { display:grid; gap:4px; font-size:var(--t-meta); font-weight:500; color:var(--ink-2); }
+  .try-grid input, .try-grid select { width:100%; }
+  .try-grid .ferr { color:var(--red); font-weight:400; min-height:0; }
+  .try-bar { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:12px; }
+  .try-people { display:flex; flex-wrap:wrap; gap:6px; margin-top:16px; padding-top:12px; border-top:1px solid var(--line); }
+  .try-people .t { width:100%; font-size:var(--t-meta); font-weight:600; color:var(--ink-2); }
+  .try-people button { height:auto; min-height:28px; padding:4px 10px; font-size:var(--t-meta); text-align:left; white-space:normal; }
+  .try-people button.bad { color:var(--red); }
   .meter { font-size:var(--t-meta); color:var(--ink-2); font-variant-numeric:tabular-nums; }
   .meter.over { color:var(--amber); font-weight:600; }
 
@@ -252,7 +263,7 @@ function dashboardPage(cfg) {
   }
   @media (max-width: 760px) {
     .stats { grid-template-columns:repeat(2, minmax(0,1fr)); } .grid2 { grid-template-columns:1fr; }
-    .field { grid-template-columns:1fr; } .hours { grid-template-columns:80px 70px 1fr 1fr; }
+    .field { grid-template-columns:1fr; } .try-grid { grid-template-columns:1fr 1fr; } .hours { grid-template-columns:80px 70px 1fr 1fr; }
     .hide-sm { display:none; } .search { width:100%; }
     .item { grid-template-columns:32px minmax(0,1fr); } .item .av { width:32px; height:32px; }
     .item .side-meta { grid-column:2; flex-direction:row; align-items:center; justify-content:space-between; }
@@ -308,7 +319,27 @@ function dashboardPage(cfg) {
       <select id="v-office" aria-label="Office"></select>
       <button id="v-run" type="button" title="Check visits that have no sheet yet">Check now</button>
       <button id="v-sandbox" type="button" hidden title="Svaraa admins, test office only: run the 5 Stedi test members (fictional people) with the Stedi test key">Run sandbox check</button>
+      <button id="v-try-open" type="button" class="primary" hidden title="Test office only: type in one patient and check their insurance with the Stedi test key">Check a patient</button>
     </div>
+    <form class="card try" id="v-try" hidden novalidate>
+      <h4>Check a patient</h4>
+      <p class="lede">Stedi test mode: only Stedi's fictional test patients return benefits. Anyone else comes back as a payer error. Pick one below to fill the form.</p>
+      <div class="try-grid">
+        <label>First name<input type="text" name="first_name" autocomplete="off" maxlength="35" required><span class="ferr" data-err="first_name"></span></label>
+        <label>Last name<input type="text" name="last_name" autocomplete="off" maxlength="35" required><span class="ferr" data-err="last_name"></span></label>
+        <label>Date of birth<input type="date" name="dob" required><span class="ferr" data-err="dob"></span></label>
+        <label>Insurer<select name="payer_id" id="v-try-payer" required></select><span class="ferr" data-err="payer_id"></span></label>
+        <label>Member ID<input type="text" name="member_id" autocomplete="off" maxlength="30" required><span class="ferr" data-err="member_id"></span></label>
+        <label>Procedure (optional)<input type="text" name="procedure" list="v-try-procs" autocomplete="off" maxlength="20" placeholder="D2740 or a category"><span class="ferr" data-err="procedure"></span></label>
+      </div>
+      <datalist id="v-try-procs"></datalist>
+      <div class="try-bar">
+        <button type="submit" class="primary" id="v-try-go">Check insurance</button>
+        <button type="button" class="ghost" id="v-try-close">Close</button>
+        <span id="v-try-status" role="status"></span>
+      </div>
+      <div class="try-people" id="v-try-people"><span class="t">Try these test patients (fictional, from Stedi)</span></div>
+    </form>
     <div class="stats" id="v-stats"></div>
     <div id="v-list"></div>
     <div class="empty" id="v-empty" hidden></div>
@@ -468,7 +499,7 @@ function dashboardPage(cfg) {
   async function api(path, opts = {}) {
     const res = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), authorization: 'Bearer ' + await accessToken(), 'content-type': 'application/json' } });
     if (res.status === 401) { ss.removeItem('at'); ss.removeItem('exp'); await login(); }
-    if (!res.ok) throw new Error(path + ' ' + res.status);
+    if (!res.ok) { const err = new Error(path + ' ' + res.status); err.status = res.status; err.body = await res.json().catch(() => null); throw err; }
     return res.json();
   }
 
@@ -962,6 +993,8 @@ function dashboardPage(cfg) {
       : 'Insurance verification is not turned on for this office yet.';
     $('v-run').hidden = !r.enabled;
     $('v-sandbox').hidden = !sandbox;
+    const canTry = !!(state.vOffices.find((o) => o.id === id) || {}).verify_try;
+    $('v-try-open').hidden = !canTry; if (!canTry) $('v-try').hidden = true;
     const list = $('v-list'); list.replaceChildren();
     const byDay = new Map();
     for (const x of r.sheets) { if (!byDay.has(x.visit_date)) byDay.set(x.visit_date, []); byDay.get(x.visit_date).push(x); }
@@ -982,7 +1015,7 @@ function dashboardPage(cfg) {
     }
     $('v-empty').hidden = r.sheets.length > 0;
     $('v-empty').replaceChildren(el('b', { textContent: 'No sheets yet' }), r.enabled ? 'Visits in the next few days are checked overnight. Use "Check now" to run it.'
-      : sandbox ? 'Use "Run sandbox check" to see five sample verification sheets.' : 'Ask Svaraa to turn it on.');
+      : sandbox || canTry ? 'Use "Check a patient" to try one of the Stedi test patients' + (sandbox ? ', or "Run sandbox check" for all five.' : '.') : 'Ask Svaraa to turn it on.');
   }
   async function openSheet(officeId, sheetId) {
     const { sheet: s } = await api('/api/verifications/' + officeId + '/' + encodeURIComponent(sheetId));
@@ -1029,6 +1062,56 @@ function dashboardPage(cfg) {
       acts.append(b); };
     act('verified', 'Mark verified', true); act('called_payer', 'I called the payer'); act('needs_attention', 'Needs attention');
     $('panel').classList.add('open'); $('panel').setAttribute('aria-hidden', 'false'); $('scrim').classList.add('open');
+  }
+
+  // ---------- Check a patient (test office, Stedi test key) ----------
+  // Stedi's published dental test members (fictional). The last one has a wrong member ID on purpose.
+  const TRY_PEOPLE = [
+    { first_name: 'Falcon', last_name: 'Dent', dob: '1985-06-07', payer_id: 'AMTAS00425', member_id: '007007007' },
+    { first_name: 'Aardvark', last_name: 'Dent', dob: '1970-12-12', payer_id: '84103', member_id: 'AFK987654321' },
+    { first_name: 'Jaguar', last_name: 'Dent', dob: '1996-05-05', payer_id: '62308', member_id: 'U3141592653', procedure: 'D2740' },
+    { first_name: 'James', last_name: 'Doe', dob: '1901-01-01', payer_id: '62308', member_id: 'U9876543210', procedure: 'D4341' },
+    { first_name: 'Elephant', last_name: 'Dent', dob: '1984-02-29', payer_id: '10134', member_id: '88877788' },
+    { first_name: 'Beaver', last_name: 'Dent', dob: '1969-06-28', payer_id: '52133', member_id: '404404404', procedure: 'preventive' },
+    { first_name: 'Falcon', last_name: 'Dent', dob: '1985-06-07', payer_id: 'AMTAS00425', member_id: '123456789', bad: 'wrong member ID: shows the error' }
+  ];
+  const TRY_ERR = { stedi_key_not_test: 'Stedi is not in test mode, so manual checks are off.', not_a_test_office: 'Manual checks only run for the test office.', forbidden: 'Only Svaraa admins or the office owner can run this.' };
+  function wireTry(opts, officeId) {
+    if (!opts) return;
+    const f = $('v-try'), payers = opts.payers || [];
+    $('v-try-payer').replaceChildren(el('option', { value: '', textContent: 'Choose…' }), ...payers.map((p) => el('option', { value: p.id, textContent: p.label })));
+    $('v-try-procs').replaceChildren(...(opts.categories || []).map((c) => el('option', { value: c.key, label: c.label })));
+    const payerLabel = (id) => (payers.find((p) => p.id === id) || {}).label || id;
+    const people = $('v-try-people');
+    for (const p of TRY_PEOPLE) {
+      const b = el('button', { type: 'button', className: p.bad ? 'bad' : '', textContent: p.first_name + ' ' + p.last_name + ' · ' + payerLabel(p.payer_id) + ' · ' + p.member_id + (p.procedure ? ' · ' + p.procedure : '') + (p.bad ? ' (' + p.bad + ')' : '') });
+      b.onclick = () => { for (const k of ['first_name', 'last_name', 'dob', 'payer_id', 'member_id', 'procedure']) f.elements[k].value = p[k] || ''; clearErr(); f.elements.first_name.focus(); };
+      people.append(b);
+    }
+    const st = $('v-try-status');
+    const clearErr = () => { for (const s of f.querySelectorAll('[data-err]')) s.textContent = ''; st.className = ''; st.textContent = ''; };
+    $('v-try-open').onclick = () => { f.hidden = !f.hidden; if (!f.hidden) f.elements.first_name.focus(); };
+    $('v-try-close').onclick = () => { f.hidden = true; };
+    f.onsubmit = async (e) => {
+      e.preventDefault(); clearErr();
+      const body = { office_id: officeId() };
+      for (const k of ['first_name', 'last_name', 'dob', 'payer_id', 'member_id', 'procedure']) body[k] = f.elements[k].value.trim();
+      const go = $('v-try-go'); go.disabled = true; go.textContent = 'Checking…'; st.textContent = 'Asking ' + payerLabel(body.payer_id) + '. Some payers take up to 20 seconds.';
+      try {
+        const r = await api('/api/verifications/try', { method: 'POST', body: JSON.stringify(body) });
+        await loadVerify();
+        if (r.errors && r.errors.length) { st.className = 'err'; st.textContent = 'Payer could not match this patient: ' + ((r.reasons || [])[0] || 'error ' + r.errors.join(', ')) + '. Sheet saved.'; }
+        else { st.className = 'ok'; st.textContent = 'Done. Opening the sheet.'; }
+        await openSheet(body.office_id, r.sheet_id);
+      } catch (err) {
+        const b = err.body || {};
+        st.className = 'err';
+        if (b.error === 'invalid') { for (const [k, m] of Object.entries(b.errors || {})) { const s = f.querySelector('[data-err="' + k + '"]'); if (s) s.textContent = m; } st.textContent = 'Fix the fields marked in red.'; }
+        else if (b.error === 'stedi_error') st.textContent = 'Stedi refused the request (' + b.code + '). In test mode only the listed test patients work.';
+        else st.textContent = TRY_ERR[b.error] || 'Could not run the check (' + err.message + ')';
+      }
+      go.disabled = false; go.textContent = 'Check insurance';
+    };
   }
 
   function setView(v) {
@@ -1103,6 +1186,7 @@ function dashboardPage(cfg) {
         } catch (e) { $('v-lede').textContent = 'Could not run the sandbox check (' + e.message + ')'; }
         b.disabled = false; b.textContent = 'Run sandbox check';
       };
+      wireTry(me.try_options, () => vo.value || state.vOffice);
     }
     for (const b of $('tabs').children) { b.hidden = !views[b.dataset.view]; b.onclick = () => setView(b.dataset.view); }
     if (state.isAdmin) for (const chip of $('range').children) chip.onclick = () => {
