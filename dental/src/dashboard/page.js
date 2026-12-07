@@ -131,14 +131,12 @@ function dashboardPage(cfg) {
           transition:background-color .12s ease; }
   .item + .item { border-top:1px solid var(--line); }
   .item::before { content:""; position:absolute; left:0; top:0; bottom:0; width:3px; background:transparent; }
-  .item.is-open::before { background:color-mix(in srgb, var(--amber) 55%, transparent); }
   .item.is-urgent { background:color-mix(in srgb, var(--red-soft) 45%, transparent); }
   .item.is-urgent::before { background:var(--red); }
   .item:hover { background:var(--hover); }
   .item.is-urgent:hover { background:color-mix(in srgb, var(--red-soft) 70%, transparent); }
-  .item.cursor { background:var(--hover); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
-  .item.cursor::before, .item.active::before { background:var(--accent); }
-  .item.active { background:var(--sel); }
+  .item.cursor, .item.active { background:var(--sel); }
+  .item.is-urgent.cursor, .item.is-urgent.active { background:color-mix(in srgb, var(--red-soft) 80%, transparent); }
   .av { width:36px; height:36px; border-radius:50%; background:var(--tile); color:var(--ink-2); display:grid; place-items:center; font-size:var(--t-meta); font-weight:600; flex:none; }
   .av.urgent { background:var(--red-soft); color:var(--red); }
   .av.big { width:44px; height:44px; }
@@ -501,7 +499,7 @@ function dashboardPage(cfg) {
       }
       const urgent = c.emergency_tier && c.follow_up_status === 'open';
       const multi = !state.office && state.offices.length > 1;
-      const tone = urgent ? ' is-urgent' : c.follow_up_status === 'open' ? ' is-open' : '';
+      const tone = urgent ? ' is-urgent' : '';
       const item = el('div', { className: 'item' + tone + (state.openId === c.id ? ' active' : '') + (state.cursor === i ? ' cursor' : ''), tabIndex: -1 },
         avatar(c),
         el('div', { style: 'min-width:0' },
