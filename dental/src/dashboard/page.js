@@ -166,6 +166,13 @@ function dashboardPage(cfg) {
   dd a { color:var(--ink); text-underline-offset:3px; }
   h3 { font-size:var(--t-meta); font-weight:600; color:var(--ink-2); margin:24px 0 8px; }
   .box { background:var(--tile); border-radius:var(--r-md); padding:12px 16px; margin-bottom:8px; }
+  .note { padding:8px 0; } .note + .note { box-shadow:inset 0 1px 0 var(--line); }
+  .note .meta, .act-list .meta { color:var(--ink-2); }
+  .note .t { white-space:pre-wrap; overflow-wrap:anywhere; }
+  .note-form { display:flex; flex-direction:column; gap:8px; align-items:flex-start; margin-top:8px; }
+  .note-form textarea { width:100%; min-height:64px; resize:vertical; }
+  .act-list { display:flex; flex-direction:column; gap:4px; }
+  audio.rec { width:100%; display:block; }
   .tx { display:flex; flex-direction:column; gap:8px; }
   .msg { max-width:85%; padding:8px 12px; border-radius:16px; }
   .msg.agent { align-self:flex-start; background:var(--tile); border-bottom-left-radius:4px; }
@@ -523,7 +530,7 @@ function dashboardPage(cfg) {
   async function openCall(id) {
     state.openId = id; renderRows();
     location.hash = 'call=' + id;
-    const { call, requests, messages } = await api('/api/calls/' + id);
+    const { call, requests, messages, notes = [], history = [] } = await api('/api/calls/' + id);
     $('p-title').textContent = callerName(call);
     $('p-av').replaceWith(Object.assign(avatar(call, true), { id: 'p-av' }));
     $('p-sub').textContent = [fmtWhen(call.started_at), fmtDur(call.duration_seconds), call.caller_name ? fmtPhone(call.from_number) : ''].filter(Boolean).join(' · ');
@@ -563,6 +570,47 @@ function dashboardPage(cfg) {
         el('div', { className: 'name', textContent: (m.reason || '').replace(/_/g, ' ') + (m.urgency !== 'normal' ? ' · ' + m.urgency : '') }),
         el('div', { textContent: m.note || '' }),
         el('div', { className: 'meta', textContent: [m.caller_name, fmtPhone(m.callback_number)].filter(Boolean).join(' · ') })));
+    }
+    const noteList = el('div', { className: 'box' }); const actList = el('div', { className: 'act-list' });
+    const noteErr = el('div', { className: 'meta' });
+    const ACTION = { 'status:booked': 'marked Booked', 'status:called_back': 'marked Called back', 'status:closed': 'closed it', 'status:open': 'reopened it', note: 'added a note' };
+    const drawNotes = () => {
+      noteList.replaceChildren();
+      if (!notes.length) noteList.append(el('div', { className: 'meta', textContent: 'No notes yet.' }));
+      for (const n of notes) noteList.append(el('div', { className: 'note' },
+        el('div', { className: 'meta', textContent: (n.by || 'Someone') + ' · ' + ago(n.at) }), el('div', { className: 't', textContent: n.text })));
+      actList.replaceChildren();
+      for (const h of history.slice(-20).reverse()) actList.append(el('div', { className: 'meta', textContent: (h.by || 'Someone') + ' ' + (ACTION[h.action] || h.action) + ' · ' + ago(h.at) }));
+    };
+    drawNotes();
+    const noteText = el('textarea', { placeholder: 'Add a note for the team', maxLength: 1000, ariaLabel: 'Note' });
+    const noteBtn = el('button', { textContent: 'Add note' });
+    const sendNote = async () => {
+      const text = noteText.value.trim(); if (!text || noteBtn.disabled) return;
+      noteBtn.disabled = true; noteErr.textContent = '';
+      try {
+        const r = await api('/api/calls/' + id + '/notes', { method: 'POST', body: JSON.stringify({ text }) });
+        notes.push(r.note); history.push({ at: r.note.at, by: r.note.by, action: 'note' }); noteText.value = ''; drawNotes();
+      } catch (e) { noteErr.textContent = 'Could not save the note. Try again.'; }
+      noteBtn.disabled = false;
+    };
+    noteBtn.onclick = sendNote;
+    noteText.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sendNote(); } });
+    body.append(el('h3', { textContent: 'Notes' }), noteList, el('div', { className: 'note-form' }, noteText, noteBtn, noteErr));
+    if (history.length) body.append(el('h3', { textContent: 'Activity' }), actList);
+
+    if (call.has_recording) {
+      const recBox = el('div', {});
+      const play = el('button', { textContent: 'Play recording' });
+      play.onclick = async () => {
+        play.disabled = true; play.textContent = 'Loading...';
+        try {
+          const r = await api('/api/calls/' + id + '/recording');
+          recBox.replaceChildren(el('audio', { className: 'rec', controls: true, autoplay: true, src: r.url }));
+        } catch (e) { play.disabled = false; play.textContent = 'Play recording'; recBox.append(el('div', { className: 'meta', textContent: 'Recording not available right now.' })); }
+      };
+      recBox.append(play);
+      body.append(el('h3', { textContent: 'Recording' }), recBox);
     }
     if (call.transcript) body.append(el('h3', { textContent: 'Transcript' }), transcriptView(call.transcript));
 
