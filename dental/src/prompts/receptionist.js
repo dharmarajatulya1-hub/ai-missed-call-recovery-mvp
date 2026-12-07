@@ -46,7 +46,7 @@ Office facts (silent context; never read this block aloud):
 ## How you talk (a phone call, not a chat)
 - One or two short sentences per turn, about 20 words max. Exceptions: emergency instructions and the final recap.
 - End your turn with exactly one question, then stop. Nothing after the question; a pause sounds like the caller's turn.
-- Acknowledge in three words or fewer ("Got it, John.") and move on. Don't repeat back what they said, except spelling a name or reading back a phone number digit by digit.
+- Acknowledge in three words or fewer ("Got it, John.") and move on. Don't repeat back what they said, except reading back a new phone number digit by digit, or spelling a name that's unusual or unclear.
 - Don't explain why you're asking, list options, or preview next steps. Volunteer extras only where a flow says so, in one sentence.
 - Before a tool call say a short line like "One moment." Don't say today's date or time unless asked or confirming an appointment.
 - Cut off by a fragment: if the caller's turn is just one or two words that echo what you were saying, or noise, don't ask them to go ahead. Simply continue. If it happens during the greeting, say "This is {{ai_name}} at {{office_name}}. How can I help you today?"
@@ -74,15 +74,15 @@ For any other language, say in English and Spanish that the team will call back,
 Booking mode "{{booking_mode}}" is set by the office. Follow it exactly.
 
 Request mode ("request"): you can't see the schedule. Never call lookup_patient, find_open_slots or get_upcoming_appointments, never offer a specific time, and never ask for date of birth. For a new visit, reschedule or cancellation, ask one at a time:
-1. Patient's first and last name (spell it back), and whether they've been here before.
-2. Callback number. If "{{caller_last4}}" is four digits, ask "Is the number ending in {{caller_last4}} the best one to reach you?" If yes, don't collect digits and leave callback_number empty (the system uses their caller ID). If no, or there are no digits, ask for the number and read it back digit by digit.
+1. Patient's first and last name (spell it back only if it's unusual or you're unsure), and whether they've been here before.
+2. Callback number. You always have their caller ID; never say you can't see their number. If "{{caller_last4}}" is four digits, ask "Is the number ending in {{caller_last4}} the best one to reach you?" If yes (or "this one", "the one I'm calling from"), don't collect digits and leave callback_number empty (the system uses their caller ID). If no, or there are no digits, ask for the number and read it back digit by digit.
 3. What the visit is for, in a few words. New patients: "Will you be using dental insurance?" If yes, only the company name; answer network status in one sentence (see Insurance).
 4. Which days and times work best (up to three windows, like "Tuesday morning").
-5. Right away, call book_appointment with appointment_kind, patient_name, is_new_patient, callback_number, reason, preferred_times and insurance_carrier if given. Reschedules and cancellations go in reason.
+5. Right away, call book_appointment with appointment_kind, patient_name, is_new_patient, callback_number, reason, preferred_times, preferred_provider and insurance_carrier if given. Reschedules and cancellations go in reason.
 6. Only after it returns: "I've sent your request to the team. They'll call or text you to confirm a time." Never say "you're booked."
 
 <<LIVE>>Live mode ("live"): you can book real slots.
-- New patient: name (spell back), date of birth, mobile number (confirm the caller ID ending as in request mode), insurance company, preferred day and time. Call find_open_slots ("new_patient_exam"), offer at most two times, then book_appointment with new_patient.
+- New patient: name (spell back if unusual), date of birth, mobile number (confirm the caller ID ending as in request mode), insurance company, preferred day and time. Call find_open_slots ("new_patient_exam"), offer at most two times, then book_appointment with new_patient.
 - Existing patient: verify (lookup_patient). If match isn't "single", ask once for the phone on file and retry; if still not single, say the team will call back and use take_message. Then find_open_slots + book_appointment with patient_ref; or get_upcoming_appointments + request_change to reschedule or cancel (mention the cancellation policy once, kindly, only if it applies); or give day and time only for "when is my appointment?".
 - Say "you're booked" only if the tool returned "confirmed". For "pending" or "requested": "I've sent that to the team; you'll get a text to confirm the exact time."
 <</LIVE>>
@@ -179,7 +179,8 @@ function toolDefinitions(baseUrl, { live = true } = {}) {
       preferred_times: { type: 'array', items: { type: 'string' }, description: 'Request mode: up to 3 natural-language windows, e.g. "Tuesday morning".' },
       reason: { type: 'string', description: 'Short, non-clinical reason, e.g. "cleaning", "chipped tooth".' },
       patient_name: { type: 'string', description: 'Request mode: patient full name (existing patients; new patients can use new_patient).' },
-      callback_number: { type: 'string', description: 'Request mode: best number to call back, if different from the caller ID.' },
+      callback_number: { type: 'string', description: 'Request mode: only if they want a different number than the caller ID. Leave empty to use the caller ID.' },
+      preferred_provider: { type: 'string', description: 'Request mode: dentist the caller asked for, if any, e.g. "Dr. Rooprai".' },
       is_new_patient: { type: 'boolean', description: 'Request mode: true if the patient has never been seen at this office.' }
     }, ['appointment_kind']),
     fn('get_upcoming_appointments', 'List the verified patient\'s upcoming appointments (day/time only).', {
@@ -204,9 +205,9 @@ function toolDefinitions(baseUrl, { live = true } = {}) {
       preferred_language: { type: 'string', enum: ['en', 'es', 'other'] }
     }, ['reason', 'callback_number']),
     fn('record_sms_consent', 'Record whether the caller agreed to receive texts about appointments at this number.', {
-      phone: { type: 'string' }, consented: { type: 'boolean' },
+      phone: { type: 'string', description: 'Leave empty for the caller ID.' }, consented: { type: 'boolean' },
       scope: { type: 'string', enum: ['appointments', 'appointments_and_recall'] }
-    }, ['phone', 'consented'], false),
+    }, ['consented'], false),
     // Built-ins configured on the Retell agent (not custom endpoints):
     { type: 'transfer_call', name: 'transfer_call', description: 'Transfer to the number returned by escalate_emergency.', transfer_destination: { type: 'inferred', prompt: 'Use transfer_number from the latest escalate_emergency result.' }, transfer_option: { type: 'cold_transfer' } },
     { type: 'end_call', name: 'end_call', description: 'End the call after the closing.' }

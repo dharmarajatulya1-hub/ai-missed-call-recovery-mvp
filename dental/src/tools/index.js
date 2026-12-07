@@ -107,7 +107,12 @@ const handlers = {
       const np = args.new_patient || {};
       const patientName = String(args.patient_name || [np.first_name, np.last_name].filter(Boolean).join(' ')).trim().slice(0, 80) || null;
       const call = await phi.getCall(callId);
-      const callback = toE164(args.callback_number || np.phone) || call?.from_number || null;
+      const given = args.callback_number || np.phone;
+      if (given && !toE164(given)) {
+        const last4 = String(call?.from_number || '').slice(-4);
+        return { ok: false, say: 'That isn\'t a valid US phone number. Ask for it once more' + (last4 ? `, or offer to use the number ending in ${last4}` : '') + '. Don\'t send the request until you have a real number.' };
+      }
+      const callback = toE164(given) || call?.from_number || null;
       if (!patientName || !callback) {
         return { ok: false, say: 'Before sending the request, get the patient\'s full name and the best number to call back.' };
       }
@@ -116,7 +121,8 @@ const handlers = {
       const label = `${isNew ? 'New patient' : 'Existing patient'}: ${KIND_LABEL[kind]}${reason ? ` (${reason})` : ''}`;
       const b = await phi.saveBooking({
         office_id: office.id, retell_call_id: callId, appointment_kind: kind,
-        preferred_times: (args.preferred_times || []).map((t) => String(t).slice(0, 60)).slice(0, 5),
+        preferred_times: [...(args.preferred_times || []).map((t) => String(t).slice(0, 60)).slice(0, 5),
+          ...(args.preferred_provider ? [`With ${String(args.preferred_provider).slice(0, 40)}`] : [])],
         status: 'requested', nexhealth_patient_id: null,
         patient_name: patientName, callback_number: callback, is_new_patient: isNew,
         insurance_carrier: np.insurance_carrier ? String(np.insurance_carrier).slice(0, 60) : null, reason
@@ -313,7 +319,8 @@ const handlers = {
 
   async record_sms_consent(args, ctx) {
     const { office, callId, phi } = ctx;
-    const phone = toE164(args.phone);
+    // "This number" = the caller ID unless they gave a different, valid number.
+    const phone = toE164(args.phone) || (await phi.getCall(callId))?.from_number || null;
     if (!phone) return { ok: false, say: 'Confirm the mobile number digit by digit.' };
     const scope = args.scope === 'appointments_and_recall' ? 'appointments_and_recall' : 'appointments';
     if (args.consented) {
