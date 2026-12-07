@@ -406,7 +406,7 @@ function dashboardPage(cfg) {
   const badge = (s) => el('span', { className: 'badge b-' + (s || 'none'), textContent: STATUS_LABEL[s || 'none'] });
   const officeName = (id) => (state.offices.find((o) => o.id === id) || {}).name || '';
   const callerName = (c) => c.caller_name || (c.from_number ? fmtPhone(c.from_number) : 'Unknown caller');
-  const reasonText = (c) => c.reason || ({ emergency: 'Urgent', new_patient: 'New patient', insurance: 'Insurance question' }[c.intent]) || (c.outcome === 'abandoned' ? 'Hung up' : 'General question');
+  const reasonText = (c) => c.reason || ({ emergency: 'Urgent', new_patient: 'New patient', insurance: 'Insurance question', spam: 'Spam / robocall' }[c.intent]) || (c.outcome === 'abandoned' ? 'Hung up' : 'General question');
   const PHONE_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M5.5 2.5h-2a1 1 0 0 0-1 1C2.5 9 7 13.5 12.5 13.5a1 1 0 0 0 1-1v-2l-2.5-1-1.25 1.25a7 7 0 0 1-3.5-3.5L7.5 6 6.5 3.5z"/></svg>';
   function avatar(c, big) {
     const a = el('span', { className: 'av' + (big ? ' big' : '') + (c.emergency_tier && c.follow_up_status === 'open' ? ' urgent' : '') });

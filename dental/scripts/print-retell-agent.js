@@ -40,7 +40,7 @@ const agentCommon = {
   enable_backchannel: true,
   // HIPAA hygiene (confirm option names in the dashboard): PII redaction on, short data retention.
   post_call_analysis_data: [
-    { type: 'enum', name: 'intent', description: 'Main reason for the call', choices: ['new_patient', 'existing_booking', 'reschedule_cancel', 'insurance', 'emergency', 'billing', 'records', 'other'] },
+    { type: 'enum', name: 'intent', description: 'Main reason for the call', choices: ['new_patient', 'existing_booking', 'reschedule_cancel', 'insurance', 'emergency', 'billing', 'records', 'spam', 'other'] },
     { type: 'enum', name: 'language', description: 'Language the caller mostly used', choices: ['en', 'es', 'other'] }
   ]
 };
