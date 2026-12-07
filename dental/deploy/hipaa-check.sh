@@ -59,7 +59,7 @@ if [ "$URL" != "ERR" ]; then
   chk "Dashboard API without login rejected" "$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/calls")" "401"
   H=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "http://${URL#https://}/healthz")
   [ "$H" != "200" ] && pass "Plain HTTP does not serve the API (got $H)" || fail "API answers over plain HTTP"
-  curl -sI "$URL/app" | grep -qi '^strict-transport-security' && pass "Dashboard sends HSTS" || fail "Dashboard missing HSTS header (deploy latest code)"
+  curl -s -o /dev/null -D - "$URL/app" | grep -qi '^strict-transport-security' && pass "Dashboard sends HSTS" || fail "Dashboard missing HSTS header (deploy latest code)"
 fi
 
 POOL_ID=$(q aws cognito-idp list-user-pools --max-results 60 --query "UserPools[?Name=='$PREFIX-staff'].Id | [0]" --output text)
