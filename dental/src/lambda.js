@@ -5,10 +5,13 @@
  */
 const { createApp } = require('./app');
 const { sendDigests } = require('./notify/digest');
+const { runOutreach } = require('./outbound/runner');
 
 let app;
 exports.handler = async (event) => {
   app = app || createApp(process.env, globalThis.__svaraaOverrides || {});
+  // EventBridge every 5 min with constant input {"job":"outreach"} (ENABLE_OUTREACH=1): reactivation dialer.
+  if (event && event.job === 'outreach') return runOutreach({ deps: app.deps, now: new Date() });
   // EventBridge schedule (deploy/aws-deploy.sh, ENABLE_DIGEST=1): daily follow-up digest, not HTTP.
   if (event && (event.source === 'aws.events' || event['detail-type'] === 'Scheduled Event')) {
     return sendDigests({ deps: app.deps, now: event.time ? new Date(event.time) : new Date() });

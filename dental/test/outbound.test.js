@@ -57,7 +57,8 @@ test('outbound tools: verify identity by DOB, verbal opt-out blocks future outre
   const ok = await tool(route, 'verify_identity', { date_of_birth: '1986-04-12' }, ctx);
   assert.equal(ok.verified, true);
   assert.match(ok.patient_ref, /^pt_/);
-  // Outbound: the patient's number is to_number (helpers sets +15555550100 as to_number; use from for inbound)
+  // Inbound-shaped call (helpers): the patient is the caller (from_number), never the office line.
   await tool(route, 'record_opt_out', { reason: 'verbal' }, ctx);
-  assert.equal(await deps.phi.isOptedOut(OFFICE, '+15555550100', 'voice'), true);
+  assert.equal(await deps.phi.isOptedOut(OFFICE, '+15555550123', 'voice'), true);
+  assert.equal(await deps.phi.isOptedOut(OFFICE, '+15555550100', 'voice'), false);
 });

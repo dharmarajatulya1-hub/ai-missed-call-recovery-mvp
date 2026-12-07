@@ -240,23 +240,39 @@ aws dynamodb put-item --table-name "$ITEMS" --item "{
   \"email\":{\"S\":\"$STAFF_EMAIL\"},\"office_id\":{\"S\":\"$OFFICE_ID\"},\"role\":{\"S\":\"owner\"},\"active\":{\"BOOL\":true},\"created_at\":{\"S\":\"$NOW\"}}"
 
 # ---------- Lambda environment ----------
-ENVJSON=$(mktemp)
-export PREFIX BUCKET REGION POOL_ID CLIENT_ID COGNITO_DOMAIN URL ADMIN_SUBS KMS_ARN
-node -e '
-const e = process.env; const v = {
+# Outreach (reactivation dialer) switches. Defaults dial nobody:
+#   ENABLE_OUTREACH=1          turn on the 5-minute dialer schedule + OUTREACH_ENABLED in the Lambda
+#   OUTREACH_TEST_NUMBERS      comma-separated E.164 numbers; until OUTREACH_LIVE=1 only these are called
+#   OUTREACH_LIVE=1            call real patients (only after the AWS + Retell + carrier BAAs are signed)
+#   OUTREACH_FROM_NUMBER       default caller ID (offices can set their own in Office settings)
+#   OUTREACH_MAX_PER_TICK, OUTREACH_RETRY_HOURS   pacing (defaults 2 calls / 5 min / office, retry after 48 h)
+set_lambda_env() {
+  ENVJSON=$(mktemp)
+  export PREFIX BUCKET REGION POOL_ID CLIENT_ID COGNITO_DOMAIN URL ADMIN_SUBS KMS_ARN
+  node -e '
+const e = process.env;
+let st = {}; try { st = JSON.parse(require("fs").readFileSync(".retell-state.json", "utf8")); } catch {}
+const v = {
   NODE_ENV: "production", PHI_BACKEND: "dynamodb", DDB_PREFIX: e.PREFIX, RECORDINGS_BUCKET: e.BUCKET, PHI_KMS_KEY_ARN: e.KMS_ARN,
   RETELL_API_KEY: e.RETELL_API_KEY,
   // Supabase key only when explicitly falling back to it; by default the Lambda holds no Supabase credential.
   ...(e.OFFICE_BACKEND === "supabase" ? { OFFICE_BACKEND: "supabase", SUPABASE_URL: e.SUPABASE_URL, SUPABASE_SERVICE_KEY: e.SUPABASE_SERVICE_KEY } : {}),
   COGNITO_REGION: e.REGION, COGNITO_USER_POOL_ID: e.POOL_ID, COGNITO_CLIENT_ID: e.CLIENT_ID, COGNITO_DOMAIN: e.COGNITO_DOMAIN, SVARAA_ADMIN_SUBS: e.ADMIN_SUBS || "",
   DASHBOARD_URL: e.URL, ALERT_FROM: e.ALERT_FROM || "", RESEND_API_KEY: e.RESEND_API_KEY || "", EMAIL_FROM: e.EMAIL_FROM || "",
-  NEXHEALTH_API_KEY: e.NEXHEALTH_API_KEY || "", NEXHEALTH_WEBHOOK_TOKEN: e.NEXHEALTH_WEBHOOK_TOKEN || require("crypto").randomBytes(24).toString("hex") };
+  NEXHEALTH_API_KEY: e.NEXHEALTH_API_KEY || "", NEXHEALTH_WEBHOOK_TOKEN: e.NEXHEALTH_WEBHOOK_TOKEN || require("crypto").randomBytes(24).toString("hex"),
+  RETELL_OUTBOUND_AGENT_ID: e.RETELL_OUTBOUND_AGENT_ID || st.outbound_agent_id || "",
+  OUTREACH_ENABLED: e.ENABLE_OUTREACH === "1" ? "1" : "", OUTREACH_LIVE: e.OUTREACH_LIVE === "1" ? "1" : "",
+  OUTREACH_TEST_NUMBERS: e.OUTREACH_TEST_NUMBERS || "", OUTREACH_FROM_NUMBER: e.OUTREACH_FROM_NUMBER || "",
+  OUTREACH_MAX_PER_TICK: e.OUTREACH_MAX_PER_TICK || "", OUTREACH_RETRY_HOURS: e.OUTREACH_RETRY_HOURS || "" };
 for (const k of Object.keys(v)) if (!v[k]) delete v[k];
 require("fs").writeFileSync(process.argv[1], JSON.stringify({ Variables: v }));' "$ENVJSON"
-# Secrets in the environment (Retell, Supabase, Resend keys) are encrypted with the PHI key, not the default Lambda key.
-aws lambda update-function-configuration --function-name "$FN" --environment "file://$ENVJSON" --kms-key-arn "$KMS_ARN" >/dev/null
-aws lambda wait function-updated-v2 --function-name "$FN"
-rm -f "$ENVJSON"
+  # Secrets in the environment (Retell, Supabase, Resend keys) are encrypted with the PHI key, not the default Lambda key.
+  # 60 s timeout: campaign imports write up to 5,000 patients in one request.
+  aws lambda update-function-configuration --function-name "$FN" --environment "file://$ENVJSON" --kms-key-arn "$KMS_ARN" --timeout 60 >/dev/null
+  aws lambda wait function-updated-v2 --function-name "$FN"
+  rm -f "$ENVJSON"
+}
+set_lambda_env
 
 # ---------- Daily follow-up digest (OPT-IN, default OFF) ----------
 # Set ENABLE_DIGEST=1 to schedule the digest email. EventBridge invokes the same Lambda
@@ -278,6 +294,27 @@ if [ "${ENABLE_DIGEST:-0}" = "1" ]; then
   aws events put-targets --rule "$RULE" --targets "Id=digest-lambda,Arn=$FN_ARN" >/dev/null
 fi
 
+# ---------- Outreach dialer schedule (OPT-IN, default OFF) ----------
+# Every 5 minutes EventBridge invokes $FN with {"job":"outreach"}; src/outbound/runner.js places at most
+# OUTREACH_MAX_PER_TICK calls per office, each through the consent / calling-hours gate.
+O_RULE="svaraa-dental-outreach"
+if [ "${ENABLE_OUTREACH:-0}" = "1" ]; then
+  log "Enabling outreach dialer schedule ($O_RULE)"
+  FN_ARN=$(aws lambda get-function --function-name "$FN" --query Configuration.FunctionArn --output text)
+  O_RULE_ARN=$(aws events put-rule --name "$O_RULE" --schedule-expression 'rate(5 minutes)' --state ENABLED \
+    --description "Svaraa Dental reactivation dialer" --query RuleArn --output text)
+  if ! aws lambda get-policy --function-name "$FN" --query Policy --output text 2>/dev/null | grep -q "outreach-schedule"; then
+    aws lambda add-permission --function-name "$FN" --statement-id outreach-schedule --action lambda:InvokeFunction \
+      --principal events.amazonaws.com --source-arn "$O_RULE_ARN" >/dev/null
+  fi
+  O_TARGETS=$(mktemp)
+  FN_ARN="$FN_ARN" node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify([{ Id: "outreach-lambda", Arn: process.env.FN_ARN, Input: JSON.stringify({ job: "outreach" }) }]))' "$O_TARGETS"
+  aws events put-targets --rule "$O_RULE" --targets "file://$O_TARGETS" >/dev/null
+  rm -f "$O_TARGETS"
+elif aws events describe-rule --name "$O_RULE" >/dev/null 2>&1; then
+  aws events disable-rule --name "$O_RULE" && echo "Outreach schedule disabled (ENABLE_OUTREACH is not 1)"
+fi
+
 log "Health check"
 curl -fsS "$URL/healthz" && echo
 curl -s -o /dev/null -w "unsigned webhook -> %{http_code} (expect 401)\n" -X POST "$URL/retell/events" -d '{}'
@@ -287,6 +324,11 @@ curl -s -o /dev/null -w "dashboard API without login -> %{http_code} (expect 401
 if [ -n "$RETELL_API_KEY" ]; then
   log "Configuring Retell"
   PUBLIC_BASE_URL="$URL" node scripts/retell-setup.js | tee deploy/.retell-output.txt
+  # First run creates the outreach agent: put its id into the Lambda environment.
+  OUT_AGENT=$(node -e 'try{console.log(require("./.retell-state.json").outbound_agent_id||"")}catch{console.log("")}')
+  if [ -n "$OUT_AGENT" ] && ! aws lambda get-function-configuration --function-name "$FN" --query 'Environment.Variables.RETELL_OUTBOUND_AGENT_ID' --output text | grep -q "$OUT_AGENT"; then
+    set_lambda_env
+  fi
 fi
 PHONE=$(node -e 'try{console.log(require("./.retell-state.json").phone_number||"")}catch{console.log("")}')
 

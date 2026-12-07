@@ -5,11 +5,13 @@
  *   RETELL_API_KEY=... PUBLIC_BASE_URL=https://<lambda url> node scripts/retell-setup.js
  *   ... BUY_NUMBER_AREA_CODE=919 node scripts/retell-setup.js     # buys one US number (~$2/mo)
  *
+ * Also creates/updates the outbound reactivation agent (state.outbound_agent_id); RETELL_SKIP_OUTBOUND=1 skips it.
  * Needs network access to api.retellai.com (run it on your machine).
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const { buildPrompt, BEGIN_MESSAGE, toolDefinitions } = require('../src/prompts/receptionist');
+const { OUTBOUND_PROMPT, OUTBOUND_BEGIN_MESSAGE, VOICEMAIL_TEXT, outboundToolDefinitions } = require('../src/prompts/reactivation');
 // Live booking (PMS) prompt + tools only when an office needs it; request mode stays under the 4k-token surcharge.
 const LIVE = process.env.RETELL_LIVE_BOOKING === '1';
 
@@ -73,6 +75,34 @@ const agentBody = (llmId) => ({
   ]
 });
 
+// ---------- Outreach (reactivation) agent: outbound only, never bound to inbound ----------
+const outboundLlmBody = {
+  model_config: { type: 'cascading', primary: { model: process.env.RETELL_MODEL || 'gpt-6.1-terra' }, temperature: 0.2 },
+  start_speaker: 'agent',
+  // Wait for the callee's "Hello?" before the greeting, so it isn't spoken over a ringback or lost.
+  begin_after_user_silence_ms: 1500,
+  begin_message: OUTBOUND_BEGIN_MESSAGE,
+  general_prompt: OUTBOUND_PROMPT,
+  general_tools: outboundToolDefinitions(BASE),
+  default_dynamic_variables: { office_name: 'our office', ai_name: 'Ava', patient_first_name: 'there', office_phone: '', campaign: 'hygiene_recall', recommending_provider: 'Your dentist', recording_disclosure: '' }
+};
+const outboundAgentBody = (llmId) => {
+  const base = agentBody(llmId);
+  return {
+    ...base,
+    agent_name: 'Svaraa Dental Outreach (test)',
+    max_call_duration_ms: Number(process.env.RETELL_OUTBOUND_MAX_CALL_MS || 300000), // 5 min; outreach calls aim for under 2
+    // Voicemail: leave the fixed, PHI-free message (office, first name, call-back number) and hang up.
+    voicemail_option: { action: { type: 'static_text', text: VOICEMAIL_TEXT } },
+    post_call_analysis_data: [
+      { type: 'system-presets', name: 'call_summary' },
+      { type: 'system-presets', name: 'user_sentiment' },
+      { type: 'enum', name: 'reactivation_result', description: 'What happened on this outreach call',
+        choices: ['wants_appointment', 'callback_later', 'not_interested', 'left_practice', 'wrong_person', 'opted_out', 'voicemail', 'no_conversation'] }
+    ]
+  };
+};
+
 (async () => {
   if (state.llm_id) await api('PATCH', `/update-retell-llm/${state.llm_id}`, llmBody);
   else { state.llm_id = (await api('POST', '/create-retell-llm', llmBody)).llm_id; save(); }
@@ -90,5 +120,13 @@ const agentBody = (llmId) => ({
     state.phone_number = num.phone_number; save();
   }
   console.log('Phone', state.phone_number || '(none; set BUY_NUMBER_AREA_CODE to buy one)');
+
+  if (process.env.RETELL_SKIP_OUTBOUND !== '1') {
+    if (state.outbound_llm_id) await api('PATCH', `/update-retell-llm/${state.outbound_llm_id}`, outboundLlmBody);
+    else { state.outbound_llm_id = (await api('POST', '/create-retell-llm', outboundLlmBody)).llm_id; save(); }
+    if (state.outbound_agent_id) await api('PATCH', `/update-agent/${state.outbound_agent_id}`, outboundAgentBody(state.outbound_llm_id));
+    else { state.outbound_agent_id = (await api('POST', '/create-agent', outboundAgentBody(state.outbound_llm_id))).agent_id; save(); }
+    console.log('Outreach agent', state.outbound_agent_id, '(set as RETELL_OUTBOUND_AGENT_ID; calls use it via override_agent_id)');
+  }
   console.log(JSON.stringify(state));
 })().catch((e) => { console.error(e.message); process.exit(1); });

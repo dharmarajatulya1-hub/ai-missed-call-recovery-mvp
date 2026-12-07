@@ -65,6 +65,21 @@ function validateSettings(body) {
     dental.on_call = { enabled, ...(num ? { transfer_number: num } : {}) };
   }
 
+  if (d.outreach != null) {
+    const o = d.outreach || {};
+    const out = {};
+    for (const k of ['from_number', 'callback_number']) {
+      if (!o[k]) continue;
+      const num = toE164(o[k]);
+      if (!num) errors.push(`outreach ${k.replace('_', ' ')} must be a valid phone number`); else out[k] = num;
+    }
+    const days = Array.isArray(o.holidays) ? o.holidays.map((x) => String(x).trim()).filter(Boolean) : [];
+    if (days.some((x) => !/^\d{4}-\d{2}-\d{2}$/.test(x))) errors.push('outreach holidays must be YYYY-MM-DD');
+    if (days.length > 40) errors.push('outreach holidays: 40 at most');
+    out.holidays = days;
+    dental.outreach = out;
+  }
+
   const value = { dental };
   if (body.timezone != null) {
     if (!validTimezone(body.timezone)) errors.push('timezone is not valid');
@@ -93,7 +108,8 @@ function settingsView(office) {
     id: office.id, name: office.name, timezone: office.timezone, booking_mode: office.booking_mode,
     business_hours: office.business_hours || {},
     dental: { ...pickText, ...pickLists, recording_enabled: d.recording_enabled !== false, default_language: d.default_language || 'en',
-      on_call: { enabled: !!d.on_call?.enabled, transfer_number: d.on_call?.transfer_number || '' } },
+      on_call: { enabled: !!d.on_call?.enabled, transfer_number: d.on_call?.transfer_number || '' },
+      outreach: { from_number: d.outreach?.from_number || '', callback_number: d.outreach?.callback_number || '', holidays: d.outreach?.holidays || [] } },
     estimated_tokens: estimateTokens(d, office.business_hours), token_budget: TOKEN_BUDGET
   };
 }

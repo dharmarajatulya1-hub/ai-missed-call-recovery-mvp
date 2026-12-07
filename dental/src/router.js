@@ -74,7 +74,9 @@ function createRouter(deps) {
           const office = officeId ? await deps.officeStore.getById(officeId) : null;
           if (!office || !callId) return json(200, { ok: false, say: 'Apologize and take a message.' });
           if (!(await deps.phi.getCall(callId))) {
-            await deps.phi.upsertCall(callId, { office_id: office.id, direction: call.direction || 'inbound', from_number: call.from_number, to_number: call.to_number });
+            const out = call.direction === 'outbound';
+            await deps.phi.upsertCall(callId, { office_id: office.id, direction: call.direction || 'inbound',
+              from_number: out ? call.to_number : call.from_number, to_number: out ? call.from_number : call.to_number });
           }
           const result = await runTool(payload.name || m[1], payload.args || {}, { ...deps, office, callId, call, now });
           log.info('tool', { tool: m[1], call_id: callId, outcome: result.status || result.match || result.action || (result.ok ? 'ok' : 'fail'), ms: Date.now() - started });

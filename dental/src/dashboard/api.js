@@ -11,6 +11,8 @@
  *   GET  /api/calls/:id/recording      { url } presigned S3 GET, valid 5 minutes (404 when there is no recording)
  *   GET  /api/offices/:id/settings     what the AI knows about an office (owners of that office, or Svaraa admins)
  *   PUT  /api/offices/:id/settings     save it; the next inbound call uses it (no redeploy)
+ *   GET  /api/outreach, POST /api/campaigns, GET /api/campaigns/:id, POST /api/campaigns/:id/status
+ *                                      reactivation campaigns (src/dashboard/outreach-api.js)
  *   GET  /api/admin/usage?days=30      Svaraa admins only (Cognito group "svaraa-admins"): calls, minutes,
  *                                      Retell cost, LLM tokens and latency across ALL offices. PHI-free:
  *                                      no caller numbers, names, summaries or transcripts.
@@ -24,6 +26,7 @@ const { usageFrom } = require('../retell/events');
 const { localDate } = require('../lib/time');
 const { validateSettings, settingsView } = require('./settings');
 const { presignS3Get } = require('../lib/s3-presign');
+const { createOutreachApi } = require('./outreach-api');
 
 const ADMIN_GROUP = 'svaraa-admins';
 const BACKFILL_PER_REQUEST = 10;
@@ -52,6 +55,7 @@ function parseQuery(path) {
 
 function createDashboard(deps) {
   const { env, phi, officeStore, verifyToken } = deps;
+  const outreach = createOutreachApi(deps);
 
   async function authenticate(req) {
     const m = /^Bearer (.+)$/.exec(header(req.headers, 'authorization') || '');
@@ -224,6 +228,11 @@ function createDashboard(deps) {
         return json(200, settingsView(office));
       }
       return json(405, { error: 'method_not_allowed' });
+    }
+
+    if (path === '/api/outreach' || path.startsWith('/api/campaigns')) {
+      const res = await outreach(req, path, user, { json, audit, parseQuery });
+      if (res) return res;
     }
 
     if (path.startsWith('/api/admin/')) {

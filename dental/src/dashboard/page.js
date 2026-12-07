@@ -4,6 +4,8 @@
  * Tokens live in sessionStorage (cleared when the tab closes).
  * Visual rules live in DESIGN.md (F6 dense metric grid; hue = what the call needs).
  */
+const { OUTREACH_CSS, OUTREACH_HTML, OUTREACH_JS } = require('./outreach-page');
+
 function dashboardPage(cfg) {
   const config = JSON.stringify(cfg).replace(/</g, '\\u003c');
   return `<!doctype html>
@@ -250,6 +252,7 @@ function dashboardPage(cfg) {
     .item .side-meta { grid-column:2; flex-direction:row; align-items:center; justify-content:space-between; }
     dl { grid-template-columns:96px 1fr; }
   }
+${OUTREACH_CSS}
 </style>
 </head>
 <body>
@@ -258,6 +261,7 @@ function dashboardPage(cfg) {
   <div class="office"><select id="office" aria-label="Office"></select></div>
   <div class="nav" id="tabs">
     <button data-view="calls" aria-pressed="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2.5 9.5h3l1 2h3l1-2h3"/><path d="M2.5 9.5 4 3.5h8l1.5 6v3h-11z"/></svg>Calls<span class="count" id="nav-open" hidden></span></button>
+    <button data-view="outreach" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 2.5h-2a1 1 0 0 0-1 1C2.5 9 7 13.5 12.5 13.5a1 1 0 0 0 1-1v-2l-2.5-1-1.25 1.25a7 7 0 0 1-3.5-3.5L7.5 6 6.5 3.5z"/><path d="M10 2.5h3.5V6M13.5 2.5 9.5 6.5"/></svg>Outreach</button>
     <button data-view="settings" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 4.5h6M12 4.5h1M3 11.5h1M7 11.5h6"/><circle cx="10.5" cy="4.5" r="1.5"/><circle cx="5.5" cy="11.5" r="1.5"/></svg>Office settings</button>
     <button data-view="admin" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 13V8M8 13V3M13 13v-4"/></svg>Usage &amp; cost</button>
   </div>
@@ -293,6 +297,7 @@ function dashboardPage(cfg) {
     <div class="more" id="more" hidden><button id="loadmore">Load older calls</button></div>
   </section>
 
+${OUTREACH_HTML}
   <section id="admin" hidden>
     <div class="page-head">
       <div class="t"><h1>Usage &amp; cost</h1><p class="lede">What Retell bills per call (voice, LLM, transcription). Twilio and AWS aren't included. No patient details here.</p></div>
@@ -348,6 +353,11 @@ function dashboardPage(cfg) {
       <div class="field"><label for="f-emergency_policy">Emergency policy</label><div><textarea id="f-emergency_policy"></textarea></div></div>
       <div class="field"><label for="f-oncall">On-call dentist</label><div><label><input type="checkbox" id="f-oncall"> Transfer urgent callers to an on-call number</label><input type="tel" id="f-oncall_number" placeholder="On-call phone number" style="margin-top:8px"></div></div>
       <div class="field"><label for="f-approved_first_aid">Approved first-aid lines</label><div><textarea id="f-approved_first_aid"></textarea><div class="hint">One per line. Read to callers word for word, so the dentist must approve each line. Leave empty for none.</div></div></div>
+    </div>
+    <div class="card"><h4>Outreach calls</h4>
+      <div class="field"><label for="f-o_from">Call from</label><div><input type="tel" id="f-o_from" placeholder="Number outreach calls come from"><div class="hint">Must be a number set up in Svaraa. Usually the office's AI line, so patients who call back reach the receptionist.</div></div></div>
+      <div class="field"><label for="f-o_callback">Number to call back</label><div><input type="tel" id="f-o_callback" placeholder="Leave empty to use the number above"><div class="hint">Said on the call and in voicemails.</div></div></div>
+      <div class="field"><label for="f-o_holidays">No-call days</label><div><textarea id="f-o_holidays" placeholder="2026-12-25"></textarea><div class="hint">One date per line (YYYY-MM-DD). Outreach never calls on these days or on Sundays.</div></div></div>
     </div>
     <div class="card"><h4>FAQ</h4>
       <div class="field"><label for="f-faq">Anything else callers ask</label><div><textarea id="f-faq" class="tall" maxlength="3000"></textarea><div class="hint">Specials, languages spoken, sedation, kids' age, etc. Short sentences work best.</div></div></div>
@@ -480,7 +490,8 @@ function dashboardPage(cfg) {
   }
   function renderRows() {
     const list = $('rows'); list.replaceChildren();
-    const shown = state.calls.filter((c) => matches(c, state.q));
+    // Outreach attempts that never reached a person (voicemail, no answer) live on the Outreach tab, not here.
+    const shown = state.calls.filter((c) => matches(c, state.q) && !(c.direction === 'outbound' && ['voicemail', 'no_answer'].includes(c.outcome)));
     state.visible = shown.map((c) => c.id);
     if (state.cursor >= shown.length) state.cursor = shown.length - 1;
     const e = $('empty'); e.hidden = shown.length > 0;
@@ -507,7 +518,7 @@ function dashboardPage(cfg) {
           el('div', { className: 'reason' }, reasonText(c), multi ? el('span', { className: 'loc', textContent: ' · ' + officeName(c.office_id) }) : null),
           c.summary ? el('div', { className: 'snip hide-sm', textContent: c.summary }) : null),
         el('div', { className: 'side-meta' },
-          el('div', { className: 'badges' }, urgent ? el('span', { className: 'badge b-urgent', textContent: 'Urgent' }) : null, badge(c.follow_up_status)),
+          el('div', { className: 'badges' }, urgent ? el('span', { className: 'badge b-urgent', textContent: 'Urgent' }) : null, c.direction === 'outbound' ? el('span', { className: 'badge b-outreach', textContent: 'Outreach' }) : null, badge(c.follow_up_status)),
           el('span', { className: 'when', textContent: [fmtTime(c.started_at), fmtDur(c.duration_seconds)].filter(Boolean).join(' · ') })));
       item.onclick = () => { state.cursor = i; openCall(c.id); };
       card.append(item);
@@ -516,6 +527,7 @@ function dashboardPage(cfg) {
   async function loadStats() {
     const base = state.office ? '&office_id=' + state.office : '';
     const [open, all] = await Promise.all([api('/api/calls?status=open&limit=200' + base), api('/api/calls?limit=200' + base)]);
+    all.calls = all.calls.filter((c) => c.direction !== 'outbound'); // tiles count calls the AI answered; outreach has its own tab
     const dayKey = (t) => new Date(t).toDateString();
     const today = dayKey(Date.now()), yesterday = dayKey(Date.now() - 864e5);
     const week = [];
@@ -854,6 +866,7 @@ function dashboardPage(cfg) {
     $('f-default_language').value = s.dental.default_language || 'en';
     $('f-recording_enabled').checked = s.dental.recording_enabled !== false;
     $('f-oncall').checked = !!s.dental.on_call.enabled; $('f-oncall_number').value = s.dental.on_call.transfer_number || '';
+    const ob = s.dental.outreach || {}; $('f-o_from').value = ob.from_number || ''; $('f-o_callback').value = ob.callback_number || ''; $('f-o_holidays').value = (ob.holidays || []).join('\\n');
     const h = $('f-hours'); h.replaceChildren();
     for (const [k, label] of DAYS) {
       const d = s.business_hours[k] || { closed: true }; const closed = !!d.closed || !d.start;
@@ -873,6 +886,7 @@ function dashboardPage(cfg) {
     dental.default_language = $('f-default_language').value;
     dental.recording_enabled = $('f-recording_enabled').checked;
     dental.on_call = { enabled: $('f-oncall').checked, transfer_number: $('f-oncall_number').value.trim() };
+    dental.outreach = { from_number: $('f-o_from').value.trim(), callback_number: $('f-o_callback').value.trim(), holidays: $('f-o_holidays').value.split('\\n').map((x) => x.trim()).filter(Boolean) };
     const business_hours = {};
     for (const [k] of DAYS) business_hours[k] = $('h-open-' + k).checked ? { start: $('h-start-' + k).value, end: $('h-end-' + k).value } : { closed: true };
     return { timezone: $('f-timezone').value, business_hours, dental };
@@ -895,8 +909,9 @@ function dashboardPage(cfg) {
     if (state.view === 'settings' && v !== 'settings' && dirty && !confirmLeave()) return;
     state.view = v;
     for (const b of $('tabs').children) b.setAttribute('aria-pressed', String(b.dataset.view === v));
-    $('app').hidden = v !== 'calls'; $('admin').hidden = v !== 'admin'; $('settings').hidden = v !== 'settings';
-    $('office').parentNode.style.visibility = v === 'calls' ? '' : 'hidden';
+    $('app').hidden = v !== 'calls'; $('admin').hidden = v !== 'admin'; $('settings').hidden = v !== 'settings'; $('outreach').hidden = v !== 'outreach';
+    $('office').parentNode.style.visibility = v === 'calls' || v === 'outreach' ? '' : 'hidden';
+    if (v === 'outreach') loadOutreach().catch((e) => { const b = $('o-banner'); b.hidden = false; b.textContent = 'Could not load outreach (' + e.message + ')'; });
     if (v === 'admin') loadAdmin().catch(() => {});
     if (v === 'settings') loadSettings().catch((e) => { $('s-status').className = 'err'; $('s-status').textContent = 'Could not load settings (' + e.message + ')'; });
   }
@@ -906,6 +921,7 @@ function dashboardPage(cfg) {
     dirty = false; return false;
   }
 
+${OUTREACH_JS}
   // ---------- Boot ----------
   async function boot() {
     const me = await api('/api/me');
@@ -917,7 +933,7 @@ function dashboardPage(cfg) {
     for (const o of me.offices) sel.append(el('option', { value: o.id, textContent: o.name }));
     sel.parentNode.hidden = me.offices.length === 0;
     state.office = me.offices.length === 1 ? me.offices[0].id : '';
-    sel.onchange = () => { state.office = sel.value; refresh(); };
+    sel.onchange = () => { state.office = sel.value; if (state.view === 'outreach') { $('o-back').click(); } else refresh(); };
     for (const chip of $('filters').children) chip.onclick = () => {
       for (const c of $('filters').children) c.setAttribute('aria-pressed', String(c === chip));
       state.status = chip.dataset.status; state.cursor = -1; loadCalls();
@@ -939,7 +955,8 @@ function dashboardPage(cfg) {
     });
     $('signout').onclick = signOut;
     $('notice').hidden = true;
-    const views = { calls: me.offices.length > 0, settings: state.editable.length > 0, admin: state.isAdmin };
+    const views = { calls: me.offices.length > 0, outreach: me.offices.length > 0, settings: state.editable.length > 0, admin: state.isAdmin };
+    wireOutreach();
     for (const b of $('tabs').children) { b.hidden = !views[b.dataset.view]; b.onclick = () => setView(b.dataset.view); }
     if (state.isAdmin) for (const chip of $('range').children) chip.onclick = () => {
       for (const c of $('range').children) c.setAttribute('aria-pressed', String(c === chip));
@@ -961,7 +978,8 @@ function dashboardPage(cfg) {
     pollOpenCalls().catch(() => {}); // seeds the seen set
     const m = /call=([0-9a-f-]{36})/.exec(location.hash);
     if (m) openCall(m[1]).catch(() => {});
-    setInterval(() => { if (!document.hidden) (state.view === 'admin' ? loadAdmin() : refresh()).catch(() => {}); }, 60000);
+    setInterval(() => { if (document.hidden) return;
+      (state.view === 'admin' ? loadAdmin() : state.view === 'outreach' ? (oDetail ? openCampaign(oDetail.campaign.id) : loadOutreach()) : refresh()).catch(() => {}); }, 60000);
   }
   const refresh = () => Promise.all([loadCalls(), loadStats()]);
   boot().catch((e) => { $('notice').hidden = false; $('notice').textContent = 'Could not load your calls. Refresh to try again. (' + e.message + ')'; });
