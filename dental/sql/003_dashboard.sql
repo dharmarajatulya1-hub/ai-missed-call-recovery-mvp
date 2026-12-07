@@ -33,3 +33,8 @@ create table if not exists phi.staff_members (
   created_at  timestamptz not null default now(),
   unique (cognito_sub, office_id)
 );
+
+-- Call notes and "who handled it" history (PHI: note text). Each capped at 200 entries by the app.
+alter table phi.call_logs
+  add column if not exists notes   jsonb not null default '[]'::jsonb,   -- [{id, at, by, text}]
+  add column if not exists history jsonb not null default '[]'::jsonb;   -- [{at, by, action}]

@@ -7,6 +7,8 @@
  *   GET  /api/calls?status=&office_id=&before=&limit=
  *   GET  /api/calls/:id                one call: summary, transcript, requests, messages
  *   POST /api/calls/:id/follow-up      { "status": "booked" | "called_back" | "closed" | "open" }
+ *   POST /api/calls/:id/notes          { "text": "1-1000 chars" }  -> the new note; detail also returns notes + history
+ *   GET  /api/calls/:id/recording      { url } presigned S3 GET, valid 5 minutes (404 when there is no recording)
  *   GET  /api/offices/:id/settings     what the AI knows about an office (owners of that office, or Svaraa admins)
  *   PUT  /api/offices/:id/settings     save it; the next inbound call uses it (no redeploy)
  *   GET  /api/admin/usage?days=30      Svaraa admins only (Cognito group "svaraa-admins"): calls, minutes,
@@ -21,12 +23,15 @@ const { dashboardPage } = require('./page');
 const { usageFrom } = require('../retell/events');
 const { localDate } = require('../lib/time');
 const { validateSettings, settingsView } = require('./settings');
+const { presignS3Get } = require('../lib/s3-presign');
 
 const ADMIN_GROUP = 'svaraa-admins';
 const BACKFILL_PER_REQUEST = 10;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SET_STATUS = ['open', 'booked', 'called_back', 'closed'];
+const NOTE_MAX = 1000;
+const RECORDING_URL_SECONDS = 300;
 const LIST_STATUS = ['none', 'open', 'booked', 'called_back', 'closed'];
 
 const json = (status, obj) => ({
@@ -162,12 +167,14 @@ function createDashboard(deps) {
     const path = req.path.split('?')[0];
 
     if (req.method === 'GET' && (path === '/app' || path === '/app/')) {
+      // Audio plays straight from the recordings bucket (presigned URL), so allow exactly that host.
+      const mediaSrc = env.RECORDINGS_BUCKET ? ` https://${env.RECORDINGS_BUCKET}.s3.${env.AWS_REGION || 'us-east-1'}.amazonaws.com` : '';
       return {
         status: 200,
         headers: {
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store',
-          'content-security-policy': `default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'${env.COGNITO_DOMAIN ? ' ' + env.COGNITO_DOMAIN : ''}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+          'content-security-policy': `default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'${env.COGNITO_DOMAIN ? ' ' + env.COGNITO_DOMAIN : ''}; media-src 'self'${mediaSrc}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
           'x-content-type-options': 'nosniff',
           'referrer-policy': 'no-referrer'
         },
@@ -238,19 +245,22 @@ function createDashboard(deps) {
       return json(200, { calls });
     }
 
-    const one = /^\/api\/calls\/([^/]+)(\/follow-up)?$/.exec(path);
+    const one = /^\/api\/calls\/([^/]+)(\/follow-up|\/notes|\/recording)?$/.exec(path);
     if (one) {
-      const [, id, followUp] = one;
+      const [, id, sub] = one;
+      const followUp = sub === '/follow-up';
       if (!UUID.test(id)) return json(404, { error: 'not_found' });
       const call = await phi.getCallById(id);
       if (!call || !officeIds.includes(call.office_id)) return json(404, { error: 'not_found' }); // don't reveal other offices' ids
 
-      if (req.method === 'GET' && !followUp) {
+      if (req.method === 'GET' && !sub) {
         const detail = await phi.callDetail(call.retell_call_id);
         await audit(user, 'view_call', 'call', id, req);
-        const { recording_s3_key: rec, purge_after: _p, metrics_counted: _m, alert_sent_at: _a, ...rest } = call;
+        const { recording_s3_key: rec, purge_after: _p, metrics_counted: _m, alert_sent_at: _a, notes, history, ...rest } = call;
         return json(200, {
           call: { ...rest, has_recording: !!rec },
+          notes: notes || [],
+          history: history || [],
           requests: detail.requests.map((b) => ({
             id: b.id, status: b.status, appointment_kind: b.appointment_kind, patient_name: b.patient_name,
             callback_number: b.callback_number, is_new_patient: b.is_new_patient, insurance_carrier: b.insurance_carrier,
@@ -268,9 +278,32 @@ function createDashboard(deps) {
         let body;
         try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
         if (!SET_STATUS.includes(body.status)) return json(400, { error: 'bad_status' });
-        const updated = await phi.setFollowUp(id, body.status, user.staffId);
+        const updated = await phi.setFollowUp(id, body.status, user.staffId, user.email);
         await audit(user, `follow_up_${body.status}`, 'call', id, req);
         return json(200, { id, follow_up_status: updated.follow_up_status, follow_up_at: updated.follow_up_at });
+      }
+
+      if (req.method === 'POST' && sub === '/notes') {
+        let body;
+        try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
+        const text = typeof body.text === 'string' ? body.text.trim() : '';
+        if (!text || text.length > NOTE_MAX) return json(400, { error: 'bad_text' });
+        const note = await phi.addNote(id, { by: user.email, text });
+        if (!note) return json(404, { error: 'not_found' });
+        await audit(user, 'add_note', 'call', id, req);
+        return json(200, { note });
+      }
+
+      if (req.method === 'GET' && sub === '/recording') {
+        if (!env.RECORDINGS_BUCKET || !call.recording_s3_key) return json(404, { error: 'no recording' });
+        if (!env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY) return json(503, { error: 'recording_unavailable' });
+        const url = presignS3Get({
+          bucket: env.RECORDINGS_BUCKET, key: call.recording_s3_key, region: env.AWS_REGION || 'us-east-1',
+          accessKeyId: env.AWS_ACCESS_KEY_ID, secretAccessKey: env.AWS_SECRET_ACCESS_KEY, sessionToken: env.AWS_SESSION_TOKEN,
+          expiresIn: RECORDING_URL_SECONDS, now: deps.now ? deps.now() : new Date()
+        });
+        await audit(user, 'play_recording', 'call', id, req);
+        return json(200, { url });
       }
     }
     return json(404, { error: 'not_found' });

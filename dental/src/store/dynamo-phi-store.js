@@ -18,7 +18,7 @@ const crypto = require('node:crypto');
 const CALL_COLUMNS = new Set(['office_id', 'direction', 'from_number', 'to_number', 'started_at', 'ended_at', 'duration_seconds',
   'disconnection_reason', 'language', 'intent', 'outcome', 'emergency_tier', 'nexhealth_patient_id', 'summary', 'transcript',
   'recording_s3_key', 'sentiment', 'metrics_counted', 'purge_after', 'caller_name', 'reason', 'follow_up_status',
-  'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms', 'latency_p90_ms']);
+  'notes', 'history', 'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms', 'latency_p90_ms']);
 // PHI-free columns for Svaraa admin analytics (no numbers, names, summaries or transcripts).
 const USAGE_COLUMNS = ['id', 'office_id', 'started_at', 'duration_seconds', 'direction', 'intent', 'outcome', 'disconnection_reason',
   'language', 'emergency_tier', 'follow_up_status', 'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms',
@@ -29,6 +29,8 @@ const FOLLOW_UP = ['none', 'open', 'booked', 'called_back', 'closed'];
 const SCOPE_RANK = { appointments: 1, appointments_and_recall: 2, marketing: 3 };
 const SIX_YEARS_S = 6 * 365 * 86400;
 
+const LIST_CAP = 200; // notes and history are each capped; oldest drop first
+const capped = (list, entry) => [...(list || []), entry].slice(-LIST_CAP);
 const nowIso = () => new Date().toISOString();
 const n = () => crypto.randomBytes(4).toString('hex');
 const pick = (o, cols) => Object.fromEntries(cols.map((c) => [c, o[c] ?? null]));
@@ -175,15 +177,24 @@ function createDynamoPhiStore({ kv, prefix = 'svaraa-dental' }) {
     async callDetail(rid) {
       return { requests: await callItems(rid, 'BOOK#'), messages: await callItems(rid, 'MSG#') };
     },
-    async setFollowUp(id, status, staffId) {
+    async setFollowUp(id, status, staffId, byEmail) {
       if (!FOLLOW_UP.includes(status)) throw new Error('bad status');
       const c = await store.getCallById(id);
       if (!c) return null;
       const ts = nowIso();
-      const updated = await kv.update(CALLS, { retell_call_id: c.retell_call_id }, { set: { follow_up_status: status, follow_up_by: staffId, follow_up_at: ts, updated_at: ts } });
+      const history = capped(c.history, { at: ts, by: byEmail || '', action: `status:${status}` });
+      const updated = await kv.update(CALLS, { retell_call_id: c.retell_call_id }, { set: { follow_up_status: status, follow_up_by: staffId, follow_up_at: ts, updated_at: ts, history } });
       const msgs = await queryAll(ITEMS, { pk: ['pk', callPk(c.retell_call_id)], sk: ['sk', 'begins_with', 'MSG#'] });
       for (const m of msgs) await kv.update(ITEMS, { pk: m.pk, sk: m.sk }, { set: { status: status === 'open' ? 'new' : 'done', handled_by: staffId, updated_at: ts } });
       return updated;
+    },
+    async addNote(id, { by, text }) {
+      const c = await store.getCallById(id);
+      if (!c) return null;
+      const at = nowIso();
+      const note = { id: crypto.randomUUID(), at, by: by || '', text };
+      await kv.update(CALLS, { retell_call_id: c.retell_call_id }, { set: { notes: capped(c.notes, note), history: capped(c.history, { at, by: by || '', action: 'note' }), updated_at: at } });
+      return note;
     },
     async staffBySub(sub) {
       return (await queryAll(ITEMS, { pk: ['pk', `STAFF#${sub}`], sk: ['sk', 'begins_with', 'OFFICE#'] })).map(strip).filter((s) => s.active !== false);

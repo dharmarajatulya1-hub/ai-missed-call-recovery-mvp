@@ -12,7 +12,7 @@
  *   addOptOut(officeId, phone, channel, source) / isOptedOut(officeId, phone, channel)
  *   addOutreach(a) / outreachCount(officeId, phone, sinceIso)
  *   Dashboard: listCalls(officeIds, {status, limit, before}) / getCallById(id) / callDetail(retellCallId)
- *              setFollowUp(id, status, staffId) / staffBySub(sub) / logAccess(entry) / claimAlert(retellCallId)
+ *              setFollowUp(id, status, staffId, byEmail) / addNote(id, {by, text}) / staffBySub(sub) / logAccess(entry) / claimAlert(retellCallId)
  *              digestSentOn(officeId) / markDigestSent(officeId, 'YYYY-MM-DD')  daily digest idempotency
  *   Admin:     usageSince(sinceIso)  PHI-free per-call usage rows (cost, tokens, latency) across all offices
  */
@@ -23,6 +23,8 @@ const SCOPE_RANK = { appointments: 1, appointments_and_recall: 2, marketing: 3 }
 const FOLLOW_UP = ['none', 'open', 'booked', 'called_back', 'closed'];
 const LIST_COLUMNS = ['id', 'office_id', 'retell_call_id', 'direction', 'from_number', 'started_at', 'duration_seconds', 'caller_name',
   'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language'];
+const LIST_CAP = 200; // notes and history are each capped; oldest drop first
+const capped = (list, entry) => [...(list || []), entry].slice(-LIST_CAP);
 const pick = (o, cols) => Object.fromEntries(cols.map((c) => [c, o[c] ?? null]));
 const USAGE_COLUMNS = ['id', 'office_id', 'started_at', 'duration_seconds', 'direction', 'intent', 'outcome', 'disconnection_reason',
   'language', 'emergency_tier', 'follow_up_status', 'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms',
@@ -85,13 +87,23 @@ function createMemoryPhiStore({ staff = [] } = {}) {
         messages: messages.filter((m) => m.retell_call_id === retellCallId)
       };
     },
-    async setFollowUp(id, status, staffId) {
+    async setFollowUp(id, status, staffId, byEmail) {
       if (!FOLLOW_UP.includes(status)) throw new Error('bad status');
       const c = [...calls.values()].find((x) => x.id === id);
       if (!c) return null;
-      Object.assign(c, { follow_up_status: status, follow_up_by: staffId, follow_up_at: new Date().toISOString() });
+      const at = new Date().toISOString();
+      Object.assign(c, { follow_up_status: status, follow_up_by: staffId, follow_up_at: at, history: capped(c.history, { at, by: byEmail || '', action: `status:${status}` }) });
       messages.filter((m) => m.retell_call_id === c.retell_call_id).forEach((m) => { m.status = status === 'open' ? 'new' : 'done'; });
       return c;
+    },
+    async addNote(id, { by, text }) {
+      const c = [...calls.values()].find((x) => x.id === id);
+      if (!c) return null;
+      const at = new Date().toISOString();
+      const note = { id: crypto.randomUUID(), at, by: by || '', text };
+      c.notes = capped(c.notes, note);
+      c.history = capped(c.history, { at, by: by || '', action: 'note' });
+      return note;
     },
     async staffBySub(sub) { return staff.filter((x) => x.cognito_sub === sub && x.active !== false); },
     async logAccess(e) { access.push({ created_at: new Date().toISOString(), ...e }); },
@@ -111,7 +123,11 @@ function createMemoryPhiStore({ staff = [] } = {}) {
  */
 const CALL_COLUMNS = new Set(['office_id', 'direction', 'from_number', 'to_number', 'started_at', 'ended_at', 'duration_seconds',
   'disconnection_reason', 'language', 'intent', 'outcome', 'emergency_tier', 'nexhealth_patient_id', 'summary', 'transcript',
-  'recording_s3_key', 'sentiment', 'metrics_counted', 'purge_after', 'caller_name', 'reason', 'follow_up_status']);
+  'recording_s3_key', 'sentiment', 'metrics_counted', 'purge_after', 'caller_name', 'reason', 'follow_up_status', 'notes', 'history']);
+
+// Append one JSON entry (param $n) to a jsonb array column, keeping the newest LIST_CAP.
+const PG_APPEND = (col, n) => `(select coalesce(jsonb_agg(e order by i), '[]'::jsonb) from (select e, i from jsonb_array_elements(
+  coalesce(${col}, '[]'::jsonb) || $${n}::jsonb) with ordinality t(e, i) order by i desc limit ${LIST_CAP}) s)`;
 
 function createPostgresPhiStore({ query }) {
   const one = async (sql, p) => (await query(sql, p)).rows[0] || null;
@@ -164,13 +180,21 @@ function createPostgresPhiStore({ query }) {
       requests: (await query('select * from phi.booking_attempts where retell_call_id = $1 order by created_at', [rid])).rows,
       messages: (await query('select * from phi.messages where retell_call_id = $1 order by created_at', [rid])).rows
     }),
-    setFollowUp: async (id, status, staffId) => {
+    setFollowUp: async (id, status, staffId, byEmail) => {
       if (!FOLLOW_UP.includes(status)) throw new Error('bad status');
-      const c = await one(`update phi.call_logs set follow_up_status=$2, follow_up_by=$3, follow_up_at=now(), updated_at=now()
-        where id=$1 returning *`, [id, status, staffId]);
+      const entry = JSON.stringify({ at: new Date().toISOString(), by: byEmail || '', action: `status:${status}` });
+      const c = await one(`update phi.call_logs set follow_up_status=$2, follow_up_by=$3, follow_up_at=now(), updated_at=now(),
+        history = ${PG_APPEND('history', 4)} where id=$1 returning *`, [id, status, staffId, entry]);
       if (c) await query(`update phi.messages set status=$2, handled_by=$3, updated_at=now() where retell_call_id=$1`,
         [c.retell_call_id, status === 'open' ? 'new' : 'done', staffId]);
       return c;
+    },
+    addNote: async (id, { by, text }) => {
+      const at = new Date().toISOString();
+      const note = { id: crypto.randomUUID(), at, by: by || '', text };
+      const c = await one(`update phi.call_logs set notes = ${PG_APPEND('notes', 2)}, history = ${PG_APPEND('history', 3)}, updated_at=now()
+        where id=$1 returning id`, [id, JSON.stringify(note), JSON.stringify({ at, by: by || '', action: 'note' })]);
+      return c ? note : null;
     },
     staffBySub: async (sub) => (await query('select * from phi.staff_members where cognito_sub=$1 and active', [sub])).rows,
     logAccess: (e) => query('insert into phi.access_log (actor, action, target_type, target_id, ip) values ($1,$2,$3,$4,$5)',

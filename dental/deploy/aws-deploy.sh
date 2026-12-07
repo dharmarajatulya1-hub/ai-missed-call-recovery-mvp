@@ -81,7 +81,7 @@ aws iam put-role-policy --role-name "$ROLE" --policy-name "$PREFIX-data" --polic
   \"Version\":\"2012-10-17\",\"Statement\":[
    {\"Effect\":\"Allow\",\"Action\":[\"dynamodb:GetItem\",\"dynamodb:PutItem\",\"dynamodb:UpdateItem\",\"dynamodb:Query\",\"dynamodb:Scan\"],
     \"Resource\":[\"$T/$CALLS\",\"$T/$CALLS/index/*\",\"$T/$ITEMS\",\"$T/$ITEMS/index/*\"]},
-   {\"Effect\":\"Allow\",\"Action\":[\"s3:PutObject\"],\"Resource\":\"arn:aws:s3:::$BUCKET/recordings/*\"},
+   {\"Effect\":\"Allow\",\"Action\":[\"s3:PutObject\",\"s3:GetObject\"],\"Resource\":\"arn:aws:s3:::$BUCKET/recordings/*\"},
    {\"Effect\":\"Allow\",\"Action\":[\"ses:SendEmail\"],\"Resource\":\"*\"}]}"
 
 # ---------- Lambda ----------
