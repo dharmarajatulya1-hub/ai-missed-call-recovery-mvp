@@ -118,6 +118,9 @@ function dashboardPage(cfg) {
 
   /* ---------- Calls inbox ---------- */
   .toolbar { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:8px; }
+  .alerts { display:flex; flex-wrap:wrap; gap:4px; padding:0 0 4px; }
+  .alerts button { height:28px; gap:6px; display:inline-flex; align-items:center; }
+  .alerts button[aria-pressed="true"] { color:var(--ink); }
   .list { display:flex; flex-direction:column; }
   .group-h { position:sticky; top:0; z-index:1; background:var(--surface); display:flex; justify-content:space-between; font-size:var(--t-meta); font-weight:600;
              color:var(--ink-2); padding:16px 12px 8px; }
@@ -240,6 +243,10 @@ function dashboardPage(cfg) {
     <button data-view="settings" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 4.5h6M12 4.5h1M3 11.5h1M7 11.5h6"/><circle cx="10.5" cy="4.5" r="1.5"/><circle cx="5.5" cy="11.5" r="1.5"/></svg>Office settings</button>
     <button data-view="admin" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 13V8M8 13V3M13 13v-4"/></svg>Usage &amp; cost</button>
   </div>
+  <div class="alerts">
+    <button class="ghost" id="alerts-btn" type="button" title="Desktop alerts for urgent calls"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3z"/><path d="M6.5 14.5h3"/></svg><span id="alerts-txt">Enable alerts</span></button>
+    <button class="ghost" id="mute-btn" type="button" aria-pressed="true" title="Chime for urgent calls"><span id="mute-txt">Sound on</span></button>
+  </div>
   <div class="foot"><span class="av" id="me-av" style="width:28px;height:28px"></span><span class="who" id="who"></span><button class="ghost" id="signout" title="Sign out">Sign out</button></div>
 </nav>
 <div class="main"><div class="panel"><div class="inner" id="main">
@@ -260,7 +267,8 @@ function dashboardPage(cfg) {
         <button data-status="called_back" aria-pressed="false">Called back <span class="c" data-count="called_back"></span></button>
         <button data-status="closed" aria-pressed="false">Closed <span class="c" data-count="closed"></span></button>
       </div>
-      <span class="meta hide-sm" style="margin-left:auto">j / k to move · Enter to open</span>
+      <button id="export-csv" type="button" style="margin-left:auto" title="Download the calls in this list as a CSV file">Export CSV</button>
+      <span class="meta hide-sm">j / k to move · Enter to open</span>
     </div>
     <div class="list" id="rows"></div>
     <div class="empty" id="empty" hidden></div>
@@ -501,7 +509,124 @@ function dashboardPage(cfg) {
     for (const c of all.calls) counts[c.follow_up_status] = (counts[c.follow_up_status] || 0) + (c.follow_up_status === 'open' ? 0 : 1);
     for (const s of document.querySelectorAll('[data-count]')) { const n = counts[s.dataset.count] || 0; s.textContent = n ? (n >= 200 ? '200+' : String(n)) : ''; }
     const nav = $('nav-open'); nav.textContent = String(open.calls.length); nav.hidden = !open.calls.length;
-    document.title = (open.calls.length ? '(' + open.calls.length + ') ' : '') + 'Svaraa · Calls';
+    state.baseTitle = (open.calls.length ? '(' + open.calls.length + ') ' : '') + 'Svaraa · Calls';
+    if (!flashTimer) document.title = state.baseTitle;
+  }
+
+  // ---------- Export to CSV ----------
+  function csvCell(v) {
+    let t = v == null ? '' : String(v);
+    if (/^[=+\\-@\\t\\r]/.test(t)) t = "'" + t; // stop spreadsheets treating text as a formula
+    return /[",\\n\\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+  }
+  async function exportCsv() {
+    const btn = $('export-csv'); if (btn.disabled) return;
+    const label = btn.textContent; btn.disabled = true; btn.textContent = 'Exporting…';
+    try {
+      let rows = [];
+      while (rows.length < 2000) {
+        const q = new URLSearchParams({ limit: '200' });
+        if (state.office) q.set('office_id', state.office);
+        if (state.status) q.set('status', state.status);
+        if (rows.length) q.set('before', rows[rows.length - 1].started_at);
+        const { calls } = await api('/api/calls?' + q);
+        rows = rows.concat(calls);
+        if (calls.length < 200) break;
+      }
+      rows = rows.slice(0, 2000).filter((c) => matches(c, state.q));
+      const head = ['Date', 'Time', 'Caller name', 'Phone', 'Reason', 'Status', 'Urgent', 'Duration (sec)', 'Location', 'Summary'];
+      const lines = [head].concat(rows.map((c) => {
+        const d = c.started_at ? new Date(c.started_at) : null;
+        return [d ? d.toLocaleDateString('en-CA') : '', d ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '', c.caller_name || '', c.from_number ? fmtPhone(c.from_number) : '',
+          reasonText(c), STATUS_LABEL[c.follow_up_status || 'none'], c.emergency_tier ? 'Yes' : 'No', c.duration_seconds == null ? '' : Math.round(c.duration_seconds), officeName(c.office_id), c.summary || ''];
+      }));
+      const csv = '\\uFEFF' + lines.map((r) => r.map(csvCell).join(',')).join('\\r\\n') + '\\r\\n';
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      const a = el('a', { href: url, download: 'svaraa-calls-' + new Date().toLocaleDateString('en-CA') + '.csv' });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      btn.textContent = rows.length + (rows.length === 1 ? ' call' : ' calls') + ' exported';
+    } catch (e) { btn.textContent = 'Export failed'; }
+    setTimeout(() => { btn.textContent = label; btn.disabled = false; }, 2000);
+  }
+
+  // ---------- Urgent-call alerts ----------
+  let flashTimer = 0, audioCtx = null, seen = null;
+  const muted = () => { try { return localStorage.getItem('svaraa.mute') === '1'; } catch (e) { return false; } };
+  function paintAlertControls() {
+    const supported = 'Notification' in window, perm = supported ? Notification.permission : 'denied';
+    $('alerts-btn').hidden = !supported;
+    $('alerts-txt').textContent = perm === 'granted' ? 'Alerts on' : perm === 'denied' ? 'Alerts blocked' : 'Enable alerts';
+    $('alerts-btn').disabled = perm !== 'default';
+    $('mute-btn').setAttribute('aria-pressed', String(!muted()));
+    $('mute-txt').textContent = muted() ? 'Sound off' : 'Sound on';
+  }
+  function unlockAudio() {
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    } catch (e) { audioCtx = null; }
+  }
+  function chime() {
+    if (muted() || !audioCtx) return;
+    try {
+      const t0 = audioCtx.currentTime;
+      [[988, 0], [1319, 0.18]].forEach(([f, off]) => {
+        const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+        o.type = 'sine'; o.frequency.value = f; o.connect(g); g.connect(audioCtx.destination);
+        g.gain.setValueAtTime(0.0001, t0 + off); g.gain.exponentialRampToValueAtTime(0.25, t0 + off + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + off + 0.4);
+        o.start(t0 + off); o.stop(t0 + off + 0.45);
+      });
+    } catch (e) { /* no sound is fine */ }
+  }
+  function flashTitle() {
+    if (flashTimer || (document.hasFocus() && !document.hidden)) return;
+    let on = false;
+    flashTimer = setInterval(() => { on = !on; document.title = on ? '● Urgent call' : (state.baseTitle || 'Svaraa · Calls'); }, 1000);
+  }
+  function stopFlash() {
+    if (!flashTimer) return;
+    clearInterval(flashTimer); flashTimer = 0; document.title = state.baseTitle || 'Svaraa · Calls';
+  }
+  function alertUrgent(c) {
+    chime(); flashTitle();
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    try {
+      const n = new Notification('Urgent call: ' + reasonText(c), { body: fmtTime(c.started_at), tag: 'urgent-' + c.id });
+      n.onclick = () => { window.focus(); n.close(); location.hash = 'call=' + c.id; };
+    } catch (e) { /* some browsers only allow notifications from a service worker */ }
+  }
+  async function pollOpenCalls() {
+    if (state.view !== 'calls') return;
+    const office = state.office;
+    const q = new URLSearchParams({ status: 'open', limit: '20' });
+    if (office) q.set('office_id', office);
+    const { calls } = await api('/api/calls?' + q);
+    if (office !== state.office) return; // office filter changed while fetching
+    if (!seen || seen.office !== office) { seen = { office, ids: new Set(calls.map((c) => c.id)) }; return; } // first look: seed, never alert
+    const fresh = calls.filter((c) => !seen.ids.has(c.id));
+    if (!fresh.length) return;
+    for (const c of fresh) seen.ids.add(c.id);
+    const urgent = fresh.filter((c) => c.emergency_tier);
+    if (urgent.length) alertUrgent(urgent[0]);
+    refresh().catch(() => {});
+  }
+  function wireAlerts() {
+    paintAlertControls();
+    $('alerts-btn').onclick = () => { unlockAudio(); Notification.requestPermission().then(paintAlertControls, paintAlertControls); };
+    $('mute-btn').onclick = () => {
+      unlockAudio();
+      try { localStorage.setItem('svaraa.mute', muted() ? '0' : '1'); } catch (e) { /* not remembered */ }
+      paintAlertControls(); chime();
+    };
+    for (const ev of ['pointerdown', 'keydown']) document.addEventListener(ev, unlockAudio, { once: true });
+    window.addEventListener('focus', stopFlash);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && document.hasFocus()) stopFlash(); });
+    window.addEventListener('hashchange', () => {
+      const m = /call=([0-9a-f-]{36})/.exec(location.hash);
+      if (m && m[1] !== state.openId) openCall(m[1]).catch(() => {});
+    });
+    setInterval(() => pollOpenCalls().catch(() => {}), 20000);
   }
 
   // ---------- Detail drawer ----------
@@ -725,6 +850,8 @@ function dashboardPage(cfg) {
     };
     $('q').oninput = () => { state.q = $('q').value.trim(); state.cursor = -1; renderRows(); };
     $('loadmore').onclick = () => loadCalls(true);
+    $('export-csv').onclick = exportCsv;
+    wireAlerts();
     $('p-close').onclick = closePanel;
     $('scrim').onclick = closePanel; // click outside the drawer closes it
     document.addEventListener('keydown', (e) => {
@@ -757,6 +884,7 @@ function dashboardPage(cfg) {
     $('app').hidden = false;
     $('c-stats').replaceChildren(...['Needs follow-up', 'Calls today', 'Booked', 'Urgent'].map((l) => tile(l, '–')));
     await refresh();
+    pollOpenCalls().catch(() => {}); // seeds the seen set
     const m = /call=([0-9a-f-]{36})/.exec(location.hash);
     if (m) openCall(m[1]).catch(() => {});
     setInterval(() => { if (!document.hidden) (state.view === 'admin' ? loadAdmin() : refresh()).catch(() => {}); }, 60000);
