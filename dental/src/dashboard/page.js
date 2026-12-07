@@ -187,12 +187,14 @@ function dashboardPage(cfg) {
   .note-form textarea { width:100%; min-height:64px; resize:vertical; }
   .act-list { display:flex; flex-direction:column; gap:4px; }
   audio.rec { width:100%; display:block; }
-  .tx { display:flex; flex-direction:column; gap:8px; }
-  .msg { max-width:85%; padding:8px 12px; border-radius:16px; }
-  .msg.agent { align-self:flex-start; background:var(--tile); border-bottom-left-radius:4px; }
-  .msg.user { align-self:flex-end; background:var(--ink); color:var(--surface); border-bottom-right-radius:4px; }
-  .msg .who { display:block; font-size:var(--t-meta); font-weight:600; opacity:.7; margin-bottom:2px; }
-  pre.transcript { white-space:pre-wrap; font:inherit; background:var(--tile); border-radius:var(--r-md); padding:16px; margin:0; }
+  /* Plain transcript: one bordered, scrollable box; one line per speaker turn. */
+  .tx { border:1px solid var(--line-2); border-radius:var(--r); background:var(--tile); overflow:hidden; }
+  .tx-h { display:flex; justify-content:flex-end; padding:6px 8px; border-bottom:1px solid var(--line); }
+  .tx-h button { height:26px; font-size:var(--t-meta); }
+  .tx-body { max-height:360px; overflow-y:auto; padding:12px 14px; font-size:13.5px; line-height:1.6; overflow-wrap:anywhere; }
+  .tx-body p { margin:0 0 8px; } .tx-body p:last-child { margin-bottom:0; }
+  .tx-body b { font-weight:600; color:var(--ink-2); margin-right:4px; }
+  .tx-body pre { margin:0; white-space:pre-wrap; font:inherit; }
   .notice { margin:96px auto; max-width:420px; text-align:center; color:var(--ink-2); }
 
   /* ---------- Usage ---------- */
@@ -661,16 +663,22 @@ function dashboardPage(cfg) {
     const turns = []; let cur = null;
     for (const ln of String(text).split('\\n')) {
       const m = /^(Agent|User):\\s*(.*)$/.exec(ln);
-      if (m) { cur = { who: m[1], text: m[2] }; turns.push(cur); }
-      else if (ln.trim()) { if (cur) cur.text += ' ' + ln.trim(); else { cur = { who: 'Agent', text: ln.trim() }; turns.push(cur); } }
+      if (m) {
+        if (cur && cur.who === m[1]) { if (m[2].trim()) cur.text += ' ' + m[2].trim(); }  // merge split turns
+        else { cur = { who: m[1], text: m[2].trim() }; turns.push(cur); }
+      } else if (ln.trim()) { if (cur) cur.text += ' ' + ln.trim(); else { cur = { who: 'Agent', text: ln.trim() }; turns.push(cur); } }
     }
-    if (!turns.some((t) => t.who === 'User')) return el('pre', { className: 'transcript', textContent: text });
-    let prev = '';
-    return el('div', { className: 'tx' }, ...turns.map((t) => {
-      const who = t.who === 'User' ? 'user' : 'agent';
-      const n = el('div', { className: 'msg ' + who }, who !== prev ? el('span', { className: 'who', textContent: who === 'user' ? 'Caller' : 'AI receptionist' }) : null, t.text);
-      prev = who; return n;
-    }));
+    const plain = turns.map((t) => (t.who === 'User' ? 'Caller: ' : 'AI: ') + t.text).join('\\n');
+    const body = turns.some((t) => t.who === 'User')
+      ? el('div', { className: 'tx-body' }, ...turns.map((t) => el('p', {}, el('b', { textContent: t.who === 'User' ? 'Caller:' : 'AI:' }), t.text)))
+      : el('div', { className: 'tx-body' }, el('pre', { textContent: text }));
+    const head = el('div', { className: 'tx-h' });
+    if (navigator.clipboard) {
+      const cp = el('button', { className: 'ghost', type: 'button', textContent: 'Copy transcript' });
+      cp.onclick = () => navigator.clipboard.writeText(turns.length ? plain : String(text)).then(() => { cp.textContent = 'Copied'; });
+      head.append(cp);
+    }
+    return el('div', { className: 'tx' }, head.childNodes.length ? head : null, body);
   }
   async function openCall(id) {
     state.openId = id; renderRows();
