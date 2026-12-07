@@ -43,7 +43,7 @@ const agentBody = (llmId) => ({
   agent_name: 'Svaraa Dental Inbound (test)',
   response_engine: { type: 'retell-llm', llm_id: llmId },
   voice_id: process.env.RETELL_VOICE_ID || 'retell-Cimo',
-  language: ['en-US', 'es-419'],
+  language: 'en-US', // English only: STT stays English so names (e.g. Rooprai, Cheema) aren't heard as Spanish
   // Phone audio often echoes the agent's own words back ("Thanks… for…"). At the
   // default (1) a single echoed word cuts the greeting off. 0.6 needs a few real
   // words to interrupt, so callers can still barge in.
