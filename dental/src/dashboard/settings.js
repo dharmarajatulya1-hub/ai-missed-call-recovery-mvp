@@ -77,6 +77,8 @@ function validateSettings(body) {
     if (days.some((x) => !/^\d{4}-\d{2}-\d{2}$/.test(x))) errors.push('outreach holidays must be YYYY-MM-DD');
     if (days.length > 40) errors.push('outreach holidays: 40 at most');
     out.holidays = days;
+    // Per-office channel switches. Off by default; only Svaraa admins may change them (enforced in dashboard/api.js).
+    if (o.channels != null) out.channels = { voice: o.channels.voice === true, sms: o.channels.sms === true };
     dental.outreach = out;
   }
 
@@ -109,9 +111,16 @@ function settingsView(office) {
     business_hours: office.business_hours || {},
     dental: { ...pickText, ...pickLists, recording_enabled: d.recording_enabled !== false, default_language: d.default_language || 'en',
       on_call: { enabled: !!d.on_call?.enabled, transfer_number: d.on_call?.transfer_number || '' },
-      outreach: { from_number: d.outreach?.from_number || '', callback_number: d.outreach?.callback_number || '', holidays: d.outreach?.holidays || [] } },
+      outreach: { from_number: d.outreach?.from_number || '', callback_number: d.outreach?.callback_number || '', holidays: d.outreach?.holidays || [],
+        channels: outreachChannels(office) } },
     estimated_tokens: estimateTokens(d, office.business_hours), token_budget: TOKEN_BUDGET
   };
 }
 
-module.exports = { validateSettings, settingsView, estimateTokens, TOKEN_BUDGET };
+/** Which outreach channels an office may use. Both off unless set on the office (DynamoDB ai_config.dental.outreach.channels). */
+function outreachChannels(office) {
+  const c = office?.dental?.outreach?.channels || {};
+  return { voice: c.voice === true, sms: c.sms === true };
+}
+
+module.exports = { validateSettings, settingsView, estimateTokens, outreachChannels, TOKEN_BUDGET };

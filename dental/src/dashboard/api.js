@@ -24,7 +24,7 @@
 const { dashboardPage } = require('./page');
 const { usageFrom } = require('../retell/events');
 const { localDate } = require('../lib/time');
-const { validateSettings, settingsView } = require('./settings');
+const { validateSettings, settingsView, outreachChannels } = require('./settings');
 const { presignS3Get } = require('../lib/s3-presign');
 const { createOutreachApi } = require('./outreach-api');
 
@@ -222,6 +222,11 @@ function createDashboard(deps) {
         try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
         const v = validateSettings(body);
         if (!v.ok) return json(400, { error: 'invalid', errors: v.errors });
+        if (v.value.dental.outreach) {
+          // Outreach channel switches: Svaraa admins only. Everyone else keeps what's stored.
+          const cur = await officeStore.getById(officeId);
+          if (!user.isAdmin || !v.value.dental.outreach.channels) v.value.dental.outreach.channels = outreachChannels(cur);
+        }
         const office = await officeStore.updateSettings(officeId, v.value);
         if (!office) return json(404, { error: 'not_found' });
         await audit(user, 'update_office_settings', 'office', officeId, req);

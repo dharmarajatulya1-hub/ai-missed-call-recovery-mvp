@@ -26,7 +26,8 @@ function app(opts = {}) {
   const placed = [];
   const retell = { async createPhoneCall(body) { placed.push(body); return { call_id: `call_out_${placed.length}`, call_status: 'registered' }; } };
   const a = makeApp({ now: opts.now || TUE_NOON_ET, retell, env: { OUTREACH_ENABLED: '1', OUTREACH_TEST_NUMBERS: TEST_PHONES, RETELL_OUTBOUND_AGENT_ID: 'agent_out', OUTREACH_FROM_NUMBER: '+15555550100', ...(opts.env || {}) } });
-  return { ...a, placed };
+  const ready = opts.voiceOff ? Promise.resolve() : a.deps.officeStore.updateSettings(OFFICE, { dental: { outreach: { channels: { voice: true, sms: false } } } });
+  return { ...a, placed, ready };
 }
 
 function apiCall(route, method, path, body) {
@@ -34,9 +35,9 @@ function apiCall(route, method, path, body) {
     .then((r) => ({ status: r.status, json: r.body ? JSON.parse(r.body) : null }));
 }
 
-async function newCampaign(route, { attest = true, files } = {}) {
+async function newCampaign(route, { attest = true, files, channel = 'voice' } = {}) {
   const res = await apiCall(route, 'POST', '/api/campaigns', {
-    office_id: OFFICE, name: 'January recall', attest,
+    office_id: OFFICE, name: 'January recall', attest, channel,
     files: files || [{ name: 'opendental_recall.csv', text: OD_RECALL }, { name: 'dentrix_unscheduled.csv', text: DENTRIX_TX }]
   });
   assert.equal(res.status, 200, JSON.stringify(res.json));
@@ -72,7 +73,7 @@ test('call request sends Retell only the first name, never last name, birthdate 
 });
 
 test('dashboard: import, list with counts, start; front-desk transitions are checked', async () => {
-  const { route } = app();
+  const { route, ready } = app(); await ready;
   const c = await newCampaign(route);
   assert.equal(c.status, 'draft');
   assert.equal(c.target_count, 3);
@@ -92,7 +93,7 @@ test('dashboard: import, list with counts, start; front-desk transitions are che
 });
 
 test('dialer: test mode dials only allowlisted numbers, inside calling hours, with the gate', async () => {
-  const { route, deps, placed } = app();
+  const { route, deps, placed, ready } = app(); await ready;
   const c = await newCampaign(route);
   await apiCall(route, 'POST', `/api/campaigns/${c.id}/status`, { status: 'running' });
 
@@ -120,13 +121,13 @@ test('dialer: test mode dials only allowlisted numbers, inside calling hours, wi
 });
 
 test('dialer is inert unless switched on, and without consent confirmation patients are blocked', async () => {
-  const off = app({ env: { OUTREACH_ENABLED: '' } });
+  const off = app({ env: { OUTREACH_ENABLED: '' } }); await off.ready;
   const c0 = await newCampaign(off.route);
   await apiCall(off.route, 'POST', `/api/campaigns/${c0.id}/status`, { status: 'running' });
   assert.equal((await runOutreach({ deps: off.deps, now: new Date(TUE_NOON_ET) })).skipped, 'disabled');
   assert.equal(off.placed.length, 0);
 
-  const { route, deps, placed } = app();
+  const { route, deps, placed, ready } = app(); await ready;
   const c = await newCampaign(route, { attest: false });
   await apiCall(route, 'POST', `/api/campaigns/${c.id}/status`, { status: 'running' });
   const r = await runOutreach({ deps, now: new Date(TUE_NOON_ET) });
@@ -137,7 +138,7 @@ test('dialer is inert unless switched on, and without consent confirmation patie
 });
 
 async function dialOne() {
-  const ctx = app({ env: { OUTREACH_TEST_NUMBERS: '+16125550174' } });
+  const ctx = app({ env: { OUTREACH_TEST_NUMBERS: '+16125550174' } }); await ctx.ready;
   const c = await newCampaign(ctx.route);
   await apiCall(ctx.route, 'POST', `/api/campaigns/${c.id}/status`, { status: 'running' });
   await runOutreach({ deps: ctx.deps, now: new Date(TUE_NOON_ET) });
@@ -183,7 +184,7 @@ test('answered call: identity check by birthdate, booking request lands in Calls
 });
 
 test('no birthdate in the export: last name check; "stop calling" opts the number out everywhere', async () => {
-  const ctx = app({ env: { OUTREACH_TEST_NUMBERS: '+19525550164' } });
+  const ctx = app({ env: { OUTREACH_TEST_NUMBERS: '+19525550164' } }); await ctx.ready;
   const c = await newCampaign(ctx.route, { files: [{ name: 'opendental_recall.csv', text: OD_RECALL }] });
   await apiCall(ctx.route, 'POST', `/api/campaigns/${c.id}/status`, { status: 'running' });
   await runOutreach({ deps: ctx.deps, now: new Date(TUE_NOON_ET) });
@@ -209,4 +210,25 @@ test('lambda routes the EventBridge outreach job to the dialer', async () => {
   assert.equal(out.skipped, 'disabled');
   delete process.env.DENTAL_MOCKS; if (prev !== undefined) process.env.PHI_BACKEND = prev;
   delete globalThis.__svaraaOverrides;
+});
+
+test('AI calls are off per office by default: no voice campaigns, SMS campaigns queue but are never dialed, owners cannot flip the switch', async () => {
+  const { route, deps, placed } = app({ voiceOff: true });
+  const v = await apiCall(route, 'POST', '/api/campaigns', { office_id: OFFICE, attest: true, channel: 'voice', files: [{ name: 'r.csv', text: OD_RECALL }] });
+  assert.equal(v.status, 403);
+  assert.equal(v.json.error, 'voice_disabled');
+  const c = await newCampaign(route, { channel: 'sms' });
+  assert.equal(c.channel, 'sms');
+  await apiCall(route, 'POST', `/api/campaigns/${c.id}/status`, { status: 'running' });
+  const r = await runOutreach({ deps, now: new Date(TUE_NOON_ET) });
+  assert.equal(r.dialed, 0);
+  assert.equal(placed.length, 0);
+  const list = await apiCall(route, 'GET', '/api/outreach');
+  assert.deepEqual(list.json.channels[OFFICE], { voice: false, sms: false, sms_sender_ready: false });
+  // An owner (not a Svaraa admin) saving settings with voice on doesn't change the switch.
+  const cur = (await apiCall(route, 'GET', `/api/offices/${OFFICE}/settings`)).json;
+  const saved = await route({ method: 'PUT', path: `/api/offices/${OFFICE}/settings`, headers: { authorization: 'Bearer dev' },
+    rawBody: JSON.stringify({ dental: { ...cur.dental, outreach: { ...cur.dental.outreach, channels: { voice: true } } } }) });
+  assert.equal(saved.status, 200, saved.body);
+  assert.equal(JSON.parse(saved.body).dental.outreach.channels.voice, false);
 });

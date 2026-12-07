@@ -16,6 +16,7 @@ const crypto = require('node:crypto');
 
 const CAMPAIGN_STATUS = ['draft', 'running', 'paused', 'completed', 'cancelled'];
 const TARGET_TYPES = ['hygiene_recall', 'unscheduled_treatment', 'lapsed_patient'];
+const CHANNELS = ['sms', 'voice']; // sms: texting-first outreach (sender not built until A2P / toll-free approval)
 const nowIso = () => new Date().toISOString();
 const strip = (o) => { if (!o) return o; const out = { ...o }; delete out.pk; delete out.sk; delete out.gsi1pk; delete out.gsi1sk; return out; };
 
@@ -39,10 +40,10 @@ function createCampaignStore({ kv, prefix = 'svaraa-dental' }) {
   }
 
   const store = {
-    async createCampaign({ office_id, name, created_by, sources = [], attestation = null, max_attempts = 2 }) {
+    async createCampaign({ office_id, name, created_by, sources = [], attestation = null, max_attempts = 2, channel = 'sms' }) {
       const id = crypto.randomUUID(); const ts = nowIso();
       const row = { id, office_id, name: String(name || 'Reactivation').slice(0, 80), status: 'draft', created_by: created_by || '', created_at: ts, updated_at: ts,
-        sources, attestation, max_attempts, target_count: 0 };
+        sources, attestation, max_attempts, target_count: 0, channel: CHANNELS.includes(channel) ? channel : 'sms' };
       await kv.put(ITEMS, { ...row, pk: pk(id), sk: 'META', gsi1pk: `OFFICE#${office_id}#CAMPAIGN`, gsi1sk: ts });
       return row;
     },
@@ -118,4 +119,4 @@ function summarize(targets) {
   };
 }
 
-module.exports = { createCampaignStore, summarize, eachLimit, CAMPAIGN_STATUS, TARGET_TYPES };
+module.exports = { createCampaignStore, summarize, eachLimit, CAMPAIGN_STATUS, TARGET_TYPES, CHANNELS };

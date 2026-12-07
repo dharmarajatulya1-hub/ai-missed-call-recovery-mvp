@@ -55,7 +55,8 @@ async function seedOutreach() {
   const { targets } = importCsv(fs.readFileSync(file, 'utf8'), { fileName: 'opendental_recall_demo.csv' });
   const c = await deps.campaigns.createCampaign({ office_id: MAPLE, name: 'Overdue cleanings · Dec', created_by: 'frontdesk@example.com',
     sources: [{ file: 'opendental_recall_demo.csv', vendor: 'Open Dental', report: 'Recall List', rows: targets.length, added: targets.length }],
-    attestation: { text: 'demo', by: 'frontdesk@example.com', at: new Date().toISOString() } });
+    attestation: { text: 'demo', by: 'frontdesk@example.com', at: new Date().toISOString() }, channel: 'voice' });
+  await deps.officeStore.updateSettings(MAPLE, { dental: { outreach: { channels: { voice: true, sms: false } } } });
   await deps.campaigns.addTargets(c.id, targets.map((t) => ({ ...t, source_file: 'opendental_recall_demo.csv' })));
   await deps.campaigns.setStatus(c.id, 'running', 'frontdesk@example.com');
   let n = 0;

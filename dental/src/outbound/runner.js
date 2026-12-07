@@ -2,7 +2,9 @@
  * Reactivation dialer. EventBridge invokes the Lambda every 5 minutes with {"job":"outreach"}
  * (deploy/aws-deploy.sh, ENABLE_OUTREACH=1); src/lambda.js calls runOutreach().
  *
- * Safety switches (all env, all default to "nothing gets dialed"):
+ * Safety switches (all default to "nothing gets dialed"):
+ *   office.dental.outreach.channels.voice   per-office switch in DynamoDB (Svaraa admins, Office settings). Default off.
+ *   campaign.channel === 'voice'            SMS campaigns are stored and queued but not sent yet.
  *   OUTREACH_ENABLED=1        master switch. Anything else: the tick does nothing.
  *   OUTREACH_TEST_NUMBERS     comma-separated E.164 allowlist. Until OUTREACH_LIVE=1, ONLY these
  *                             numbers are dialed; every other target stays queued ("held").
@@ -19,6 +21,7 @@ const { checkOutreach } = require('./eligibility');
 const { buildOutboundCallRequest } = require('../prompts/reactivation');
 const { toE164 } = require('../lib/phone');
 const { summarize } = require('../store/campaign-store');
+const { outreachChannels } = require('../dashboard/settings');
 const log = require('../lib/log');
 
 // Gate results that won't change by waiting: the target is closed out as blocked.
@@ -106,9 +109,11 @@ async function runOutreach({ deps, now = new Date() }) {
 
   for (const { id: officeId } of await officeStore.listDental()) {
     const office = await officeStore.getById(officeId);
-    if (!office || !office.active || !fromNumberFor(office, s)) continue;
+    // Per-office switch (Office settings, Svaraa admins only): AI calls are off unless channels.voice is true.
+    if (!office || !office.active || !outreachChannels(office).voice || !fromNumberFor(office, s)) continue;
     let budget = s.perTick;
-    for (const campaign of (await campaigns.listCampaigns(officeId)).filter((c) => c.status === 'running')) {
+    // Only voice campaigns are dialed here. SMS campaigns wait for the text sender (A2P / toll-free approval).
+    for (const campaign of (await campaigns.listCampaigns(officeId)).filter((c) => c.status === 'running' && (c.channel || 'voice') === 'voice')) {
       const targets = await campaigns.listTargets(campaign.id);
       // Calls whose end webhook never arrived: count the attempt, put back in the queue.
       for (const t of targets.filter((x) => x.status === 'dialing' && now - new Date(x.last_attempt_at) > STUCK_MS)) {

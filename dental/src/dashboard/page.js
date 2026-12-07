@@ -357,6 +357,7 @@ ${OUTREACH_HTML}
     <div class="card"><h4>Outreach calls</h4>
       <div class="field"><label for="f-o_from">Call from</label><div><input type="tel" id="f-o_from" placeholder="Number outreach calls come from"><div class="hint">Must be a number set up in Svaraa. Usually the office's AI line, so patients who call back reach the receptionist.</div></div></div>
       <div class="field"><label for="f-o_callback">Number to call back</label><div><input type="tel" id="f-o_callback" placeholder="Leave empty to use the number above"><div class="hint">Said on the call and in voicemails.</div></div></div>
+      <div class="field" id="f-o_channels_row" hidden><label>Channels</label><div><label><input type="checkbox" id="f-o_voice"> AI phone calls</label> <label style="margin-left:16px"><input type="checkbox" id="f-o_sms"> Text messages</label><div class="hint">Svaraa admins only. Both are off for every office until switched on here.</div></div></div>
       <div class="field"><label for="f-o_holidays">No-call days</label><div><textarea id="f-o_holidays" placeholder="2026-12-25"></textarea><div class="hint">One date per line (YYYY-MM-DD). Outreach never calls on these days or on Sundays.</div></div></div>
     </div>
     <div class="card"><h4>FAQ</h4>
@@ -867,6 +868,7 @@ ${OUTREACH_HTML}
     $('f-recording_enabled').checked = s.dental.recording_enabled !== false;
     $('f-oncall').checked = !!s.dental.on_call.enabled; $('f-oncall_number').value = s.dental.on_call.transfer_number || '';
     const ob = s.dental.outreach || {}; $('f-o_from').value = ob.from_number || ''; $('f-o_callback').value = ob.callback_number || ''; $('f-o_holidays').value = (ob.holidays || []).join('\\n');
+    $('f-o_channels_row').hidden = !state.isAdmin; $('f-o_voice').checked = !!(ob.channels || {}).voice; $('f-o_sms').checked = !!(ob.channels || {}).sms;
     const h = $('f-hours'); h.replaceChildren();
     for (const [k, label] of DAYS) {
       const d = s.business_hours[k] || { closed: true }; const closed = !!d.closed || !d.start;
@@ -886,7 +888,8 @@ ${OUTREACH_HTML}
     dental.default_language = $('f-default_language').value;
     dental.recording_enabled = $('f-recording_enabled').checked;
     dental.on_call = { enabled: $('f-oncall').checked, transfer_number: $('f-oncall_number').value.trim() };
-    dental.outreach = { from_number: $('f-o_from').value.trim(), callback_number: $('f-o_callback').value.trim(), holidays: $('f-o_holidays').value.split('\\n').map((x) => x.trim()).filter(Boolean) };
+    dental.outreach = { from_number: $('f-o_from').value.trim(), callback_number: $('f-o_callback').value.trim(), holidays: $('f-o_holidays').value.split('\\n').map((x) => x.trim()).filter(Boolean),
+      ...(state.isAdmin ? { channels: { voice: $('f-o_voice').checked, sms: $('f-o_sms').checked } } : {}) };
     const business_hours = {};
     for (const [k] of DAYS) business_hours[k] = $('h-open-' + k).checked ? { start: $('h-start-' + k).value, end: $('h-end-' + k).value } : { closed: true };
     return { timezone: $('f-timezone').value, business_hours, dental };

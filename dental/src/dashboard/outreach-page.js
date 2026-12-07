@@ -33,7 +33,7 @@ const OUTREACH_HTML = String.raw`
   <section id="outreach" hidden>
     <div id="o-main">
       <div class="page-head">
-        <div class="t"><h1>Outreach</h1><p class="lede">The AI calls patients who are overdue for a cleaning or have treatment that was never scheduled. Booking requests land in Calls.</p></div>
+        <div class="t"><h1>Outreach</h1><p class="lede">Reach patients who are overdue for a cleaning or have treatment that was never scheduled. Replies and booking requests land in Calls.</p></div>
         <button class="primary" id="o-new-btn" type="button" hidden>New campaign</button>
       </div>
       <div class="o-banner" id="o-banner" hidden></div>
@@ -44,7 +44,7 @@ const OUTREACH_HTML = String.raw`
           <select id="o-office" aria-label="Office"></select>
           <input type="text" id="o-name" placeholder="Campaign name (optional)" maxlength="80" style="flex:1;min-width:220px">
         </div>
-        <div class="row"><input type="file" id="o-files" accept=".csv,.txt,.tsv,text/csv" multiple></div>
+        <div class="row"><select id="o-channel" aria-label="How to reach patients"></select><input type="file" id="o-files" accept=".csv,.txt,.tsv,text/csv" multiple></div>
         <label class="att"><input type="checkbox" id="o-attest"><span id="o-attest-text"></span></label>
         <div class="row"><button class="primary" id="o-import" type="button">Import patients</button><button class="ghost" id="o-cancel" type="button">Cancel</button></div>
         <div class="o-result" id="o-result"></div>
@@ -78,9 +78,11 @@ const OUTREACH_JS = String.raw`
   const O_FILTERS = [['', 'All'], ['requested', 'Booking requests'], ['callback', 'Call back'], ['queued', 'Queued'], ['voicemail', 'Voicemail'], ['no_answer', 'No answer'], ['opted_out', 'Opted out'], ['blocked', 'Not called']];
   let oData = null; let oDetail = null; let oFilter = '';
 
+  function oVoiceOffices() { return Object.entries(oData.channels || {}).filter(([, c]) => c.voice).map(([id]) => id); }
   function oBanner(st) {
     const b = $('o-banner'); b.hidden = false; b.className = 'o-banner';
-    if (!st.enabled) b.textContent = 'Calling is switched off. You can import and prepare campaigns, but nobody is called until Svaraa switches calling on.';
+    if (!oVoiceOffices().length) b.textContent = 'Text-message outreach starts once text approval (A2P / toll-free) comes through. You can import and review campaigns now. AI calls are off for this office.';
+    else if (!st.enabled) b.textContent = 'Calling is switched off. You can import and prepare campaigns, but nobody is called until Svaraa switches calling on.';
     else if (!st.live) b.textContent = 'Test mode: only ' + st.test_numbers + ' approved test number' + (st.test_numbers === 1 ? '' : 's') + ' will be called. Real patients stay queued.';
     else if (!st.agent_configured) b.textContent = 'The outreach voice agent is not set up yet.';
     else { b.className = 'o-banner live'; b.textContent = 'Calling is on: up to ' + st.per_tick + ' calls every 5 minutes per office, 9am to 8pm Monday to Saturday in the office time zone.'; }
@@ -96,6 +98,11 @@ const OUTREACH_JS = String.raw`
         catch (err) { b.disabled = false; b.textContent = 'Failed, retry'; } };
       return b;
     };
+    if ((c.channel || 'voice') === 'sms' && ['draft', 'paused'].includes(c.status)) {
+      box.append(el('span', { className: 'meta', textContent: 'Texts start after text approval' }));
+      if (c.status === 'draft') box.append(act('Cancel', 'cancelled'));
+      return box;
+    }
     if (c.status === 'draft') box.append(act('Start calling', 'running', true));
     if (c.status === 'paused') box.append(act('Resume', 'running', true));
     if (c.status === 'running') box.append(act('Pause', 'paused'));
@@ -111,6 +118,10 @@ const OUTREACH_JS = String.raw`
     const q = state.office ? '?office_id=' + state.office : '';
     oData = await api('/api/outreach' + q);
     oBanner(oData.status);
+    const voiceOk = oVoiceOffices();
+    $('o-channel').replaceChildren(el('option', { value: 'sms', textContent: 'Text messages' }),
+      ...(voiceOk.length ? [el('option', { value: 'voice', textContent: 'AI phone calls' })] : []));
+    $('o-channel').hidden = !voiceOk.length;
     $('o-attest-text').textContent = oData.attestation_text;
     $('o-new-btn').hidden = !oData.can_manage.length;
     const so = $('o-office');
@@ -121,7 +132,7 @@ const OUTREACH_JS = String.raw`
     for (const c of oData.campaigns) {
       const multi = !state.office && state.offices.length > 1;
       const card = el('div', { className: 'card o-camp' },
-        el('div', {}, el('div', { className: 't' }, c.name, ' ', oBadge(c.status)),
+        el('div', {}, el('div', { className: 't' }, c.name, ' ', oBadge(c.status), ' ', el('span', { className: 'pill', textContent: c.channel === 'sms' ? 'Texts' : 'AI calls' })),
           el('div', { className: 'meta', textContent: [multi ? officeName(c.office_id) : '', 'Imported ' + fmtWhen(c.created_at) + (c.created_by ? ' by ' + c.created_by : ''),
             (c.sources || []).map((x) => x.vendor + ' ' + x.report).join(', '), c.consent_attested ? '' : 'no consent confirmation'].filter(Boolean).join(' · ') })),
         oActions(c, oData.can_manage.includes(c.office_id), loadOutreach), oNums(c.summary));
@@ -134,7 +145,7 @@ const OUTREACH_JS = String.raw`
     const r = $('o-result'); r.className = 'o-result'; r.textContent = 'Importing…';
     const files = [...$('o-files').files];
     if (!files.length) { r.className = 'o-result err'; r.textContent = 'Choose at least one CSV file.'; return; }
-    const body = { office_id: $('o-office').value, name: $('o-name').value, attest: $('o-attest').checked, files: await Promise.all(files.map(readFile)) };
+    const body = { office_id: $('o-office').value, name: $('o-name').value, attest: $('o-attest').checked, channel: $('o-channel').value || 'sms', files: await Promise.all(files.map(readFile)) };
     const res = await fetch('/api/campaigns', { method: 'POST', body: JSON.stringify(body), headers: { authorization: 'Bearer ' + await accessToken(), 'content-type': 'application/json' } });
     const out = await res.json().catch(() => ({}));
     const lines = (out.files || []).map((f) => f.error ? f.file + ': could not read (' + f.error.replace(/_/g, ' ') + ')'
@@ -142,7 +153,7 @@ const OUTREACH_JS = String.raw`
         (f.skipped.already_scheduled ? ', ' + f.skipped.already_scheduled + ' already scheduled' : '') +
         (f.skipped.no_phone ? ', ' + f.skipped.no_phone + ' without a phone' : '') + (f.skipped.duplicate ? ', ' + f.skipped.duplicate + ' duplicates' : ''));
     if (!res.ok) { r.className = 'o-result err'; r.textContent = (out.error === 'no_patients' ? 'No callable patients found.' : out.error === 'too_large' ? out.message : 'Import failed (' + (out.error || res.status) + ').') + (lines.length ? '\n' + lines.join('\n') : ''); return; }
-    r.textContent = 'Imported ' + out.added + ' patients. Review the campaign, then press Start calling.\n' + lines.join('\n') + (out.warning ? '\n' + out.warning : '');
+    r.textContent = 'Imported ' + out.added + ' patients.' + (body.channel === 'voice' ? ' Review the campaign, then press Start calling.' : ' Texts go out once text approval comes through.') + '\n' + lines.join('\n') + (out.warning ? '\n' + out.warning : '');
     $('o-files').value = ''; $('o-name').value = ''; $('o-attest').checked = false;
     await loadOutreach();
   }
