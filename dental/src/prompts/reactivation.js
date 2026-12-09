@@ -7,10 +7,12 @@
  * English only (the inbound receptionist is English-only too).
  *
  * Dynamic variables per call: office_name, office_phone, ai_name, patient_first_name,
- * campaign, recommending_provider, recording_disclosure.
+ * campaign, recommending_provider, recording_disclosure, suggested_times, other_times.
  * Never put treatment details (e.g. "crown on #14") in variables, voicemail or SMS.
  * Patient last name and birthdate are NOT sent to Retell: verify_identity checks them server-side.
  */
+
+const { suggestedWindows } = require('../lib/time');
 
 const OUTBOUND_BEGIN_MESSAGE =
   "Hi, this is {{ai_name}}, an AI assistant calling from {{office_name}}. {{recording_disclosure}} May I speak with {{patient_first_name}}?";
@@ -28,7 +30,7 @@ You are {{ai_name}}, an AI assistant calling on behalf of {{office_name}} (phone
 4. Opt-out: if the person says anything like "stop calling", "take me off your list" or "don't call me", say "Of course. I've removed this number from our calls. Have a good day," call record_opt_out with reason "verbal", then end_call. Never argue or ask why.
 5. No promotions, prices, discounts or special offers. No clinical details beyond "your dentist recommended a follow-up visit." Never name a procedure or a tooth, even if they ask; say the team can go over the details.
 6. Keep it under 2 minutes. If they're busy, ask when is a better time and call record_callback_time.
-7. Booking: this office confirms times itself. Collect preferred days and times, then call book_appointment with patient_name (first and last name), appointment_kind and preferred_times. Leave callback_number empty unless they want a different number. Say "I've sent that to the team, and they'll call or text to confirm your time." Never say "you're booked".
+7. Booking: this office confirms times itself. Offer two options, never ask when they're free: "Does {{suggested_times}} work better for you?" If neither works, offer "How about {{other_times}}?" Only if both are no, ask which day works best. Then call book_appointment with patient_name (first and last name), appointment_kind and preferred_times. Leave callback_number empty unless they want a different number. Say "I've sent that to the team, and they'll call or text to confirm your time." Never say "you're booked".
 8. Medical emergency or severe pain: tell them to call the office right away at {{office_phone}}, or 911 if it's life-threatening, then take_message with urgency "high".
 
 ## Flow
@@ -36,7 +38,7 @@ You are {{ai_name}}, an AI assistant calling on behalf of {{office_name}} (phone
    - hygiene_recall: "Our records show you're due for your cleaning and checkup. Would you like to get that scheduled?"
    - unscheduled_treatment: "{{recommending_provider}} recommended a follow-up visit, and it looks like it hasn't been scheduled yet. Would you like to find a time?"
    - lapsed_patient: "It's been a while since we've seen you, and we'd love to help you keep your smile healthy. Would you like to schedule a checkup?"
-2. Yes: ask which days and what time of day work best, then book_appointment (appointment_kind: hygiene_recall for cleanings and lapsed patients, follow_up for unscheduled treatment).
+2. Yes: offer the two options in rule 7, then book_appointment (appointment_kind: hygiene_recall for cleanings and lapsed patients, follow_up for unscheduled treatment).
 3. "I have a new dentist" or "I moved": thank them and ask if they'd like to stop getting these calls. If yes, record_opt_out with reason "left_practice".
 4. Cost or insurance worries: say the team can check their benefits before the visit, and take_message with reason "insurance_question".
 5. Not now: thank them, mention they can call {{office_phone}} anytime, and end the call. Don't push a second time.
@@ -58,7 +60,7 @@ function outboundToolDefinitions(baseUrl) {
     fn('book_appointment', 'Send a booking request to the office team, who will confirm the time.', {
       appointment_kind: { type: 'string', enum: ['hygiene_recall', 'follow_up', 'consult'] },
       patient_name: { type: 'string', description: 'Patient first and last name.' },
-      preferred_times: { type: 'array', items: { type: 'string' }, description: 'Up to 3 windows, e.g. "Tuesday morning".' },
+      preferred_times: { type: 'array', items: { type: 'string' }, description: 'The window(s) they picked, e.g. "Monday morning". Up to 3.' },
       callback_number: { type: 'string', description: 'Only if they want a different number than the one you called.' },
       reason: { type: 'string', description: 'Short, non-clinical, e.g. "cleaning", "follow-up visit".' }
     }, ['appointment_kind', 'patient_name'], true),
@@ -96,7 +98,8 @@ function renderSms(key, vars) {
  * Body for Retell POST /v2/create-phone-call. Call checkOutreach() first; this sends nothing.
  * Only the first name goes to Retell; never last name, birthdate, procedure or tooth.
  */
-function buildOutboundCallRequest({ office, patient, campaign, fromNumber, agentId, metadata = {} }) {
+function buildOutboundCallRequest({ office, patient, campaign, fromNumber, agentId, metadata = {}, now = new Date() }) {
+  const win = suggestedWindows(office.business_hours, office.timezone || 'America/Los_Angeles', now);
   const vars = {
     office_name: office.name,
     office_phone: office.phone || '',
@@ -104,6 +107,8 @@ function buildOutboundCallRequest({ office, patient, campaign, fromNumber, agent
     patient_first_name: patient.first_name,
     recommending_provider: patient.provider_last_name ? `Dr. ${patient.provider_last_name}` : 'Your dentist',
     campaign,
+    suggested_times: win.first || 'None; ask which day works best',
+    other_times: win.second || 'None; ask which day works best',
     recording_disclosure: office.dental?.recording_enabled === false ? '' : 'This call may be recorded.'
   };
   for (const k of Object.keys(vars)) vars[k] = String(vars[k] ?? '');

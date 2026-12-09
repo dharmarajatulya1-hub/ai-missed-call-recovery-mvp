@@ -69,4 +69,36 @@ function zonedTimeToUtc(dateStr, hhmm, timeZone) {
   return new Date(guess - (asIfUtc - guess));
 }
 
-module.exports = { zonedTimeToUtc, DAY_KEYS, zonedParts, isOpen, formatWeeklyHours, formatLocalDateTime, localDate, toMinutes, to12h };
+/**
+ * Two pairs of concrete half-day windows to offer a caller, e.g.
+ * { first: 'Monday morning or Wednesday morning', second: 'Tuesday afternoon or Thursday afternoon' }.
+ * Dentists want the AI to offer two options ("Does Monday morning or Wednesday morning work?")
+ * rather than ask callers when they're free. Built from the office hours only (no schedule
+ * access), from tomorrow through the next 6 days (so each day name is unambiguous), with a day's gap between the two
+ * options where possible. Morning = the office opens before noon; afternoon = it's open past 1 PM.
+ */
+function suggestedWindows(businessHours, timeZone, now = new Date()) {
+  const days = [];
+  for (let i = 1; i <= 6 && businessHours; i++) {
+    const dow = zonedParts(new Date(now.getTime() + i * 86400000), timeZone).dow;
+    const h = businessHours[dow];
+    if (!h || h.closed || !h.start || !h.end) continue;
+    days.push({ i, name: DAY_NAMES[dow], am: toMinutes(h.start) < 12 * 60, pm: toMinutes(h.end) > 13 * 60 });
+  }
+  const pair = (part, skip = new Set()) => {
+    const ok = days.filter((d) => d[part] && !skip.has(d.i));
+    if (!ok.length) return null;
+    const a = ok[0];
+    const b = ok.find((d) => d.i >= a.i + 2 && d.name !== a.name) || ok.find((d) => d.i > a.i && d.name !== a.name);
+    if (!b) return null;
+    const label = part === 'am' ? 'morning' : 'afternoon';
+    return { text: `${a.name} ${label} or ${b.name} ${label}`, used: [a.i, b.i] };
+  };
+  const first = pair('am') || pair('pm');
+  if (!first) return { first: '', second: '' };
+  const pmFirst = first.text.endsWith('afternoon');
+  const second = pmFirst ? pair('am', new Set(first.used)) || pair('pm', new Set(first.used)) : pair('pm', new Set(first.used)) || pair('am', new Set(first.used));
+  return { first: first.text, second: second ? second.text : '' };
+}
+
+module.exports = { suggestedWindows, zonedTimeToUtc, DAY_KEYS, zonedParts, isOpen, formatWeeklyHours, formatLocalDateTime, localDate, toMinutes, to12h };

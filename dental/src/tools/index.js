@@ -35,7 +35,7 @@ function isLive(office) {
 
 const REQUEST_ONLY = {
   ok: true, mode: 'request',
-  say: 'This office takes appointment requests. Collect the patient name, best callback number, whether they are new or existing, what the visit is for and preferred days or times, then call book_appointment.'
+  say: 'This office takes appointment requests. Collect the patient name, best callback number, whether they are new or existing and what the visit is for. Offer two day-and-time options (from the office facts) and let them pick one, then call book_appointment.'
 };
 
 const KIND_LABEL = {
@@ -70,7 +70,7 @@ const handlers = {
     if (!isLive(office)) return REQUEST_ONLY;
     const kind = KINDS.includes(args.appointment_kind) ? args.appointment_kind : 'hygiene_recall';
     const type = office.dental.nexhealth.appointment_types?.[kind];
-    if (!type) return { ok: true, mode: 'request', say: 'This visit type is booked by the team. Take preferred times and call book_appointment.' };
+    if (!type) return { ok: true, mode: 'request', say: 'This visit type is booked by the team. Offer two day-and-time options from the office facts, let them pick, then call book_appointment.' };
     const today = localDate(now(), office.timezone);
     const startDate = args.preferred_date && args.preferred_date > today ? args.preferred_date : today;
     const groups = await nex.availableSlots(nexLoc(office), {
