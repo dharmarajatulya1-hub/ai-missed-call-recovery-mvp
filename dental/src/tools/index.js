@@ -33,6 +33,13 @@ function isLive(office) {
   return office.booking_mode === 'live';
 }
 
+// The NexHealth demo practice never sends appointment_insertion. Honoured only when the
+// deployment runs on a sandbox key (NEXHEALTH_KEY_MODE=sandbox), so a stray flag on a real
+// office can't make the AI claim a booking that never reached Dentrix.
+function isSandbox(office, env = {}) {
+  return office.dental?.nexhealth?.sandbox === true && env.NEXHEALTH_KEY_MODE === 'sandbox';
+}
+
 const REQUEST_ONLY = {
   ok: true, mode: 'request',
   say: 'This office takes appointment requests. Collect the patient name, best callback number, whether they are new or existing, what the visit is for and preferred days or times, then call book_appointment.'
@@ -50,10 +57,10 @@ const handlers = {
     if (!args.first_name || !args.last_name || !/^\d{4}-\d{2}-\d{2}$/.test(args.date_of_birth || '')) {
       return { ok: false, say: 'I need the full name and date of birth to look that up.' };
     }
+    // Name + DOB only: NexHealth ORs a phone number into the search (household members would all match).
     const found = await nex.searchPatients(nexLoc(office), {
       name: `${args.first_name} ${args.last_name}`.trim(),
-      dateOfBirth: args.date_of_birth,
-      phone: toE164(args.phone) || undefined
+      dateOfBirth: args.date_of_birth
     });
     const match = found.length === 1 ? 'single' : found.length === 0 ? 'none' : 'multiple';
     await phi.addEvent(callId, 'tool.lookup_patient', match, {});
@@ -77,7 +84,7 @@ const handlers = {
       startDate, days: 7, appointmentTypeId: type.id, providerIds: office.dental.nexhealth.provider_ids
     });
     const nowMs = now().getTime();
-    const all = groups.flatMap((g) => g.slots || [])
+    const all = groups.flatMap((g) => (g.slots || []).map((s) => ({ ...s, provider_id: s.provider_id ?? g.pid })))
       .filter((s) => new Date(s.time).getTime() > nowMs + 30 * 60000)
       .filter((s) => {
         if (!args.time_of_day || args.time_of_day === 'any') return true;
@@ -173,9 +180,16 @@ const handlers = {
     });
 
     // Wait briefly for NexHealth's appointment_insertion.complete webhook.
+    // Sandbox demo practice: no PMS behind it, so that webhook never fires. A 201 there is
+    // as far as a booking can go, so treat it as confirmed (only with a sandbox key, see isSandbox).
     const deadline = Date.now() + waitForInsertionMs;
     let status = 'pending';
-    while (Date.now() < deadline) {
+    if (isSandbox(office, ctx.env)) {
+      status = 'confirmed';
+      await phi.updateBookingByAppointment(appt.id, { status: 'confirmed' });
+      await phi.addEvent(callId, 'tool.book_appointment', 'sandbox_accepted', { kind });
+    }
+    while (status === 'pending' && Date.now() < deadline) {
       const b = await phi.getBookingByAppointment(appt.id);
       if (b && b.status !== 'pending') { status = b.status; break; }
       await new Promise((r) => setTimeout(r, 100));
@@ -286,9 +300,11 @@ const handlers = {
 
   // ---- Outbound reactivation tools ----
   async verify_identity(args, ctx) {
-    const { office, callId, phi, nex, call } = ctx;
+    const { office, callId, phi, nex, call, campaigns } = ctx;
+    const cid = call?.metadata?.campaign_id; const tid = call?.metadata?.target_id;
+    if (cid && tid && campaigns) return verifyCampaignTarget(args, { office, callId, phi, campaigns, cid, tid });
     const pid = call?.metadata?.nexhealth_patient_id;
-    if (!pid) return { ok: false, verified: false };
+    if (!pid || !nex) return { ok: false, verified: false };
     const p = await nex.getPatient(nexLoc(office), pid);
     const verified = !!p && p.bio?.date_of_birth === args.date_of_birth;
     await phi.addEvent(callId, 'tool.verify_identity', verified ? 'verified' : 'failed', {});
@@ -301,20 +317,31 @@ const handlers = {
 
   async record_opt_out(args, ctx) {
     const { office, callId, phi, call } = ctx;
-    const phone = toE164(call?.to_number || call?.from_number);
+    // Outbound: the patient is to_number. Inbound: from_number.
+    const phone = toE164(call?.direction === 'outbound' ? call?.to_number : call?.from_number);
+    const source = args.reason === 'left_practice' ? 'left_practice' : args.reason === 'wrong_number' ? 'wrong_number' : 'verbal_on_call';
     if (phone) {
-      await phi.addOptOut(office.id, phone, 'all', args.reason === 'left_practice' ? 'left_practice' : 'verbal_on_call');
-      await phi.revokeConsent(office.id, phone, 'verbal_on_call');
+      await phi.addOptOut(office.id, phone, 'all', source);
+      await phi.revokeConsent(office.id, phone, source);
     }
     await phi.addEvent(callId, 'tool.record_opt_out', args.reason || 'verbal', {});
+    await phi.upsertCall(callId, args.reason === 'wrong_number'
+      ? { outcome: 'wrong_person', follow_up_status: 'none', reason: 'Outreach: wrong number', caller_name: null }
+      : { outcome: 'opted_out', follow_up_status: 'none', reason: args.reason === 'left_practice' ? 'Outreach: left the practice' : 'Outreach: asked not to be called' });
     return { ok: true };
   },
 
   async record_callback_time(args, ctx) {
     const { office, callId, phi, call } = ctx;
+    const when = String(args.when || '').slice(0, 60);
     await phi.addMessage({ office_id: office.id, retell_call_id: callId, reason: 'callback', urgency: 'normal',
-      callback_number: toE164(call?.to_number), note: `Reactivation: call back ${String(args.when || '').slice(0, 60)}` });
-    return { ok: true };
+      callback_number: toE164(call?.to_number), note: `Reactivation: call back ${when}` });
+    await phi.addEvent(callId, 'tool.record_callback_time', 'ok', {});
+    const row = await phi.getCall(callId);
+    if (!row?.outcome || row.outcome === 'message_taken') {
+      await phi.upsertCall(callId, { outcome: 'callback_requested', follow_up_status: 'open', reason: `Outreach: call back ${when}`.slice(0, 80) });
+    }
+    return { ok: true, say: 'Thank them and say the team will call at that time.' };
   },
 
   async record_sms_consent(args, ctx) {
@@ -333,6 +360,35 @@ const handlers = {
     return { ok: true };
   }
 };
+
+const normName = (x) => String(x || '').toLowerCase().normalize('NFKD').replace(/[^a-z]/g, '');
+function normDob(x) {
+  const s = String(x || '').trim();
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(s);
+  return m ? `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}` : '';
+}
+
+/**
+ * Outreach identity check against the campaign target (from the office's PMS export).
+ * Birthdate when the export had one; last name only when it didn't. Nothing about the
+ * patient is returned to the agent. Two failed tries and the agent stops.
+ */
+async function verifyCampaignTarget(args, { office, callId, phi, campaigns, cid, tid }) {
+  const t = await campaigns.getTarget(cid, tid);
+  if (!t || t.office_id !== office.id) return { ok: false, verified: false };
+  const tries = Number(await phi.getRef(callId, 'verify_tries') || 0);
+  if (tries >= 2) return { ok: true, verified: false, say: 'Do not try again. Use the someone-else line and end the call.' };
+  if (!t.dob && !args.last_name) return { ok: true, verified: false, try_last_name: true, say: 'Ask for their last name, then call verify_identity with last_name.' };
+  let verified = false; let method = 'dob';
+  if (t.dob) verified = !!args.date_of_birth && normDob(args.date_of_birth) === t.dob;
+  else { method = 'last_name'; verified = !!t.last_name && normName(args.last_name) === normName(t.last_name); }
+  await phi.putRef(callId, 'verify_tries', tries + 1);
+  await phi.addEvent(callId, 'tool.verify_identity', verified ? 'verified' : 'failed', { method });
+  if (verified) await phi.upsertCall(callId, { identity_verified: method });
+  return { ok: true, verified };
+}
 
 async function runTool(name, args, ctx) {
   const h = handlers[name];

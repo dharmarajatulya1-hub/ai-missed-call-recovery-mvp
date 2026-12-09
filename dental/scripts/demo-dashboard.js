@@ -43,9 +43,47 @@ async function seed() {
   const c5 = await deps.phi.getCall('demo_5');
   await deps.phi.setFollowUp(c5.id, 'booked', '00000000-0000-4000-8000-00000000d000');
   for (const id of ['demo_3']) await deps.phi.upsertCall(id, { reason: 'Hours and insurance question', follow_up_status: 'none', outcome: 'info_only' });
+  // Insurance tab: run the nightly check against the fictional schedule and 271s.
+  await require('../src/eligibility/job').runVerification({ deps, now: new Date() });
 }
 
-seed().then(() => {
+// Outreach demo: one campaign from the audit's made-up Open Dental recall export, a tick of the dialer
+// (fake Retell), and a few call results. No network.
+async function seedOutreach() {
+  const fs = require('node:fs'); const path = require('node:path');
+  const { runOutreach } = require('../src/outbound/runner');
+  const { importCsv } = require('../src/outbound/csv-import');
+  const file = path.join(__dirname, '..', 'test', 'fixtures', 'opendental_recall_demo.csv');
+  const { targets } = importCsv(fs.readFileSync(file, 'utf8'), { fileName: 'opendental_recall_demo.csv' });
+  const c = await deps.campaigns.createCampaign({ office_id: MAPLE, name: 'Overdue cleanings · Dec', created_by: 'frontdesk@example.com',
+    sources: [{ file: 'opendental_recall_demo.csv', vendor: 'Open Dental', report: 'Recall List', rows: targets.length, added: targets.length }],
+    attestation: { text: 'demo', by: 'frontdesk@example.com', at: new Date().toISOString() }, channel: 'voice' });
+  await deps.officeStore.updateSettings(MAPLE, { dental: { outreach: { channels: { voice: true, sms: false } } } });
+  await deps.campaigns.addTargets(c.id, targets.map((t) => ({ ...t, source_file: 'opendental_recall_demo.csv' })));
+  await deps.campaigns.setStatus(c.id, 'running', 'frontdesk@example.com');
+  let n = 0;
+  const env = { ...process.env, OUTREACH_ENABLED: '1', OUTREACH_LIVE: '1', RETELL_OUTBOUND_AGENT_ID: 'agent_demo', OUTREACH_MAX_PER_TICK: '6', OUTREACH_FROM_NUMBER: '+15555550100' };
+  const placed = [];
+  const d = { ...deps, env, retell: { async createPhoneCall(b) { placed.push(b); return { call_id: `demo_out_${++n}` }; } } };
+  const noon = new Date(); noon.setUTCHours(17, 0, 0, 0); if (noon.getUTCDay() === 0) noon.setUTCDate(noon.getUTCDate() + 1);
+  await runOutreach({ deps: d, now: noon });
+  const results = [
+    ['voicemail_reached', null], ['agent_hangup', ['book_appointment', { appointment_kind: 'hygiene_recall', patient_name: 'NAME', preferred_times: ['Saturday morning'] }]],
+    ['dial_no_answer', null], ['agent_hangup', ['record_opt_out', { reason: 'left_practice' }]], ['agent_hangup', ['record_callback_time', { when: 'Thursday after 5pm' }]], ['voicemail_reached', null]
+  ];
+  for (let i = 0; i < placed.length; i++) {
+    const b = placed[i]; const [reason, tool] = results[i % results.length];
+    const call = { call_id: `demo_out_${i + 1}`, direction: 'outbound', from_number: b.from_number, to_number: b.to_number, metadata: b.metadata };
+    if (tool) {
+      const args = JSON.parse(JSON.stringify(tool[1]).replace('NAME', b.retell_llm_dynamic_variables.patient_first_name + ' Demo'));
+      await post(`/retell/tools/${tool[0]}`, { name: tool[0], args, call });
+    }
+    await post('/retell/events', { event: 'call_ended', call: { ...call, disconnection_reason: reason, start_timestamp: minutesAgo(30 + i * 5), end_timestamp: minutesAgo(29 + i * 5), transcript: tool ? 'Agent: Hi, this is Ava, an AI assistant… User: Sure.' : '' } });
+    if (tool) await post('/retell/events', { event: 'call_analyzed', call: { ...call, call_analysis: { call_summary: `Outreach call: ${tool[0].replace(/_/g, ' ')}.`, custom_analysis_data: {} } } });
+  }
+}
+
+seed().then(seedOutreach).then(() => {
   const port = Number(process.env.PORT || 8787);
   http.createServer((req, res) => {
     const chunks = [];

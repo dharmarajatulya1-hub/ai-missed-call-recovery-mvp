@@ -18,13 +18,14 @@ const crypto = require('node:crypto');
 const CALL_COLUMNS = new Set(['office_id', 'direction', 'from_number', 'to_number', 'started_at', 'ended_at', 'duration_seconds',
   'disconnection_reason', 'language', 'intent', 'outcome', 'emergency_tier', 'nexhealth_patient_id', 'summary', 'transcript',
   'recording_s3_key', 'sentiment', 'metrics_counted', 'purge_after', 'caller_name', 'reason', 'follow_up_status',
-  'notes', 'history', 'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms', 'latency_p90_ms']);
+  'notes', 'history', 'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms', 'latency_p90_ms',
+  'campaign_id', 'campaign_name', 'campaign_type', 'campaign_target_id', 'identity_verified']);
 // PHI-free columns for Svaraa admin analytics (no numbers, names, summaries or transcripts).
 const USAGE_COLUMNS = ['id', 'office_id', 'started_at', 'duration_seconds', 'direction', 'intent', 'outcome', 'disconnection_reason',
   'language', 'emergency_tier', 'follow_up_status', 'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms',
   'latency_p90_ms', 'retell_call_id'];
 const LIST_COLUMNS = ['id', 'office_id', 'retell_call_id', 'direction', 'from_number', 'started_at', 'duration_seconds', 'caller_name',
-  'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language'];
+  'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language', 'campaign_name', 'campaign_type'];
 const FOLLOW_UP = ['none', 'open', 'booked', 'called_back', 'closed'];
 const SCOPE_RANK = { appointments: 1, appointments_and_recall: 2, marketing: 3 };
 const SIX_YEARS_S = 6 * 365 * 86400;
@@ -140,7 +141,7 @@ function createDynamoPhiStore({ kv, prefix = 'svaraa-dental' }) {
       return rows.some((o) => o.channel === 'all' || o.channel === channel);
     },
     async addOutreach(a) {
-      const ts = nowIso();
+      const ts = a.created_at || nowIso();
       await kv.put(ITEMS, { ...a, created_at: ts, pk: contactPk(a.office_id, a.phone_e164), sk: `OUTREACH#${ts}#${n()}` });
     },
     async outreachCount(officeId, phone, sinceIso) {

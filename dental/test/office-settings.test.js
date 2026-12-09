@@ -61,3 +61,27 @@ test('Supabase updateSettings merges ai_config.dental and keeps other ai_config 
   assert.equal(patch.body.timezone, 'America/Los_Angeles');
   assert.ok(!('business_hours' in patch.body), 'untouched columns are not sent');
 });
+
+test('DynamoDB office store: number lookup, inactive numbers, list, merge-update keeps other ai_config keys', async () => {
+  const { createMemoryKv } = require('../src/store/kv');
+  const { DYNAMO_SCHEMA } = require('../src/store/dynamo-phi-store');
+  const { createDynamoOfficeStore } = require('../src/store/office-store');
+  const kv = createMemoryKv(DYNAMO_SCHEMA('svaraa-dental'));
+  const store = createDynamoOfficeStore({ kv });
+  const id = '33333333-3333-4333-8333-333333333333';
+  await store.putOffice({ id, name: 'Club Center Dental', email: 'o@x.test', timezone: 'America/Los_Angeles', active: true,
+    appointment_handling_enabled: true, booking_mode: 'capture', ai_config: { vertical: 'dental', test_office: true, dental: { faq: 'old', ai_name: 'Ava' } } }, ['+17077020520']);
+  await kv.put('svaraa-dental-items', { pk: 'PHONE#+15550000000', sk: 'OFFICE', office_id: id, active: false });
+
+  const o = await store.getByNumber('+17077020520');
+  assert.equal(o.id, id); assert.equal(o.booking_mode, 'request'); assert.equal(o.alert_email, 'o@x.test'); assert.equal(o.dental.ai_name, 'Ava');
+  assert.equal(await store.getByNumber('+15550000000'), null, 'inactive number');
+  assert.equal(await store.getByNumber('+19999999999'), null);
+  assert.deepEqual(await store.listDental(), [{ id, name: 'Club Center Dental' }]);
+
+  const up = await store.updateSettings(id, { timezone: 'America/Chicago', dental: { faq: 'new' } });
+  assert.equal(up.timezone, 'America/Chicago'); assert.equal(up.dental.faq, 'new'); assert.equal(up.dental.ai_name, 'Ava');
+  const raw = await kv.get('svaraa-dental-items', { pk: `OFFICE#${id}`, sk: 'PROFILE' });
+  assert.equal(raw.ai_config.test_office, true, 'other ai_config keys kept');
+  assert.equal(await store.updateSettings('44444444-4444-4444-8444-444444444444', { dental: {} }), null);
+});

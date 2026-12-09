@@ -1,24 +1,28 @@
 /**
  * Wire dependencies. DENTAL_MOCKS=1 runs everything in memory against
  * fixtures (no network, no PHI). Production wiring needs:
- *   RETELL_API_KEY, NEXHEALTH_API_KEY, NEXHEALTH_WEBHOOK_TOKEN,
- *   SUPABASE_URL, SUPABASE_SERVICE_KEY (office settings only),
+ *   RETELL_API_KEY, NEXHEALTH_API_KEY, NEXHEALTH_WEBHOOK_SECRET (NEXHEALTH_KEY_MODE=sandbox for the sandbox key),
+ *   office settings: DynamoDB (PHI_BACKEND=dynamodb); SUPABASE_* only for the legacy RDS path,
  *   a pg-compatible `query` for the RDS PHI store (pass via overrides.phiQuery).
  */
 const path = require('node:path');
 const fs = require('node:fs');
 const { createRouter } = require('./router');
-const { createMemoryOfficeStore, createSupabaseOfficeStore } = require('./store/office-store');
+const { createMemoryOfficeStore, createSupabaseOfficeStore, createDynamoOfficeStore, officeItem, phoneItem, fixtureToBusiness } = require('./store/office-store');
 const { createMemoryPhiStore, createPostgresPhiStore } = require('./store/phi-store');
 const { createDynamoPhiStore, DYNAMO_SCHEMA } = require('./store/dynamo-phi-store');
 const { createDynamoKv, createMemoryKv } = require('./store/kv');
 const { createAwsSinks } = require('./store/aws-sinks');
+const { createCampaignStore } = require('./store/campaign-store');
+const { createRetellClient } = require('./outbound/runner');
 const { createMemorySinks } = require('./store/sinks');
 const { MockNexHealth } = require('./nexhealth/mock');
 const { NexHealthClient } = require('./nexhealth/client');
 const { handleNexHealthEvent } = require('./router');
 const { createCognitoVerifier } = require('./dashboard/auth');
 const { createResendAlerter } = require('./notify/email');
+const { createVerificationStore } = require('./store/verification-store');
+const { StediClient, MockStedi } = require('./eligibility/stedi');
 
 /** Local/demo only: every fixture office visible to a "dev" token. Never active in production. */
 function devStaff(offices) {
@@ -46,42 +50,72 @@ function createApp(env = process.env, overrides = {}) {
     const offices = loadFixture('offices.json');
     const staff = overrides.staff || devStaff(offices);
     let phi = overrides.phi;
+    let officeStore = overrides.officeStore;
+    const kv = createMemoryKv(DYNAMO_SCHEMA('svaraa-dental'));
     if (!phi && env.DENTAL_PHI === 'dynamo-memory') {
-      // Same DynamoDB store code as production, over an in-memory table emulation.
-      phi = createDynamoPhiStore({ kv: createMemoryKv(DYNAMO_SCHEMA('svaraa-dental')) });
+      // Same DynamoDB store code as production (PHI and office settings), over an in-memory table emulation.
+      phi = createDynamoPhiStore({ kv });
       for (const s of staff) phi.addStaff(s);
+      if (!officeStore) {
+        for (const o of offices) { kv.put('svaraa-dental-items', officeItem(fixtureToBusiness(o))); kv.put('svaraa-dental-items', phoneItem(o.phone, o.id)); }
+        officeStore = createDynamoOfficeStore({ kv });
+      }
     }
     phi = phi || createMemoryPhiStore({ staff });
     const sinks = createMemorySinks();
+    // Booking seed + the fictional insurance-verification schedule (fixtures/verification-seed.json).
+    const vseed = loadFixture('verification-seed.json');
+    const bseed = loadFixture('nexhealth-seed.json');
     const nex = overrides.nex || new MockNexHealth({
-      seed: loadFixture('nexhealth-seed.json'),
+      seed: { ...bseed, patients: [...bseed.patients, ...vseed.patients], relative_appointments: vseed.relative_appointments,
+        insurance_coverages: vseed.insurance_coverages, timezone: 'America/New_York', now: overrides.now ? overrides.now().toISOString() : undefined },
       insertionDelayMs: Number(env.MOCK_INSERTION_DELAY_MS || 50),
       failInsertion: env.MOCK_FAIL_INSERTION === '1',
       onWebhook: (evt) => handleNexHealthEvent(evt, { phi })
     });
     deps = {
       env, phi, nex, ...sinks,
-      officeStore: overrides.officeStore || createMemoryOfficeStore(offices),
+      officeStore: officeStore || createMemoryOfficeStore(offices),
       verifyToken: overrides.verifyToken || (env.NODE_ENV !== 'production' ? async (t) => (t === 'dev' ? { sub: 'dev-user' } : null) : null),
       waitForInsertionMs: overrides.waitForInsertionMs ?? 2000,
+      campaigns: overrides.campaigns || createCampaignStore({ kv }),
+      retell: overrides.retell || null,
       now: overrides.now,
-      fetchRetellCall: overrides.fetchRetellCall
+      fetchRetellCall: overrides.fetchRetellCall,
+      // Insurance verification: fictional 271s offline; set STEDI_API_KEY (a TEST key) to hit Stedi's sandbox instead.
+      stedi: overrides.stedi || (env.STEDI_API_KEY ? new StediClient({ apiKey: env.STEDI_API_KEY, baseUrl: env.STEDI_BASE_URL }) : new MockStedi()),
+      // 'mock' = offline fixtures; 'test' = a Stedi TEST key (mock members only). Gates the dashboard's sandbox check.
+      stediMode: overrides.stediMode || (env.STEDI_API_KEY ? (env.STEDI_KEY_MODE === 'test' ? 'test' : 'unknown') : 'mock'),
+      verifications: overrides.verifications || createVerificationStore({ kv: createMemoryKv(DYNAMO_SCHEMA('svaraa-dental')) })
     };
   } else if (env.PHI_BACKEND === 'dynamodb') {
     // AWS pilot: DynamoDB + S3 + SES, all via the SDK bundled in the Lambda runtime.
     const region = env.AWS_REGION || 'us-east-1';
-    const phi = createDynamoPhiStore({ kv: overrides.kv || createDynamoKv({ region }), prefix: env.DDB_PREFIX || 'svaraa-dental' });
+    const kv = overrides.kv || createDynamoKv({ region });
+    const prefix = env.DDB_PREFIX || 'svaraa-dental';
+    const phi = createDynamoPhiStore({ kv, prefix });
     deps = {
       env, phi,
       // Request-mode offices never touch NexHealth; only build the client when a key exists.
-      nex: env.NEXHEALTH_API_KEY ? new NexHealthClient({ apiKey: env.NEXHEALTH_API_KEY }) : null,
-      officeStore: overrides.officeStore || createSupabaseOfficeStore({ url: env.SUPABASE_URL, serviceKey: env.SUPABASE_SERVICE_KEY }),
+      nex: overrides.nex || (env.NEXHEALTH_API_KEY ? new NexHealthClient({ apiKey: env.NEXHEALTH_API_KEY }) : null),
+      // Office settings live in DynamoDB too (no Supabase in the dental product). OFFICE_BACKEND=supabase is the
+      // escape hatch for the pre-migration setup only.
+      officeStore: overrides.officeStore || (env.OFFICE_BACKEND === 'supabase'
+        ? createSupabaseOfficeStore({ url: env.SUPABASE_URL, serviceKey: env.SUPABASE_SERVICE_KEY })
+        : createDynamoOfficeStore({ kv, prefix })),
       ...createMemorySinks(), // pager + metrics stay in memory for the pilot (logged only)
       alerter: null,
       ...createAwsSinks(env),
       verifyToken: overrides.verifyToken || productionVerifier(env),
+      campaigns: createCampaignStore({ kv, prefix }),
+      retell: overrides.retell || (env.RETELL_API_KEY ? createRetellClient({ apiKey: env.RETELL_API_KEY }) : null),
       ...overrides.sinks,
-      waitForInsertionMs: 6000
+      waitForInsertionMs: 6000,
+      // Insurance verification (src/eligibility). Off until STEDI_API_KEY is set; sheets live in the items table.
+      stedi: overrides.stedi || (env.STEDI_API_KEY ? new StediClient({ apiKey: env.STEDI_API_KEY, baseUrl: env.STEDI_BASE_URL }) : null),
+      // STEDI_KEY_MODE=test (set by the deploy for a test key) lets admins run Stedi's mock members for a test office.
+      stediMode: overrides.stediMode || (env.STEDI_API_KEY && env.STEDI_KEY_MODE === 'test' ? 'test' : (env.STEDI_API_KEY ? 'production' : null)),
+      verifications: createVerificationStore({ kv, prefix })
     };
   } else {
     if (!overrides.phiQuery) throw new Error('Set PHI_BACKEND=dynamodb, or pass overrides.phiQuery (pg pool.query against RDS)');

@@ -1,9 +1,12 @@
 /**
  * The dashboard page: one static HTML file, vanilla JS, no build step, no PHI.
  * Data arrives from /api/* only after Cognito sign-in (authorization code + PKCE).
- * Tokens live in sessionStorage (cleared when the tab closes).
+ * Tokens live in sessionStorage (cleared when the tab closes). The short-lived PKCE
+ * state/verifier live in localStorage (10 min) so sign-in survives iOS tab/app switches.
  * Visual rules live in DESIGN.md (F6 dense metric grid; hue = what the call needs).
  */
+const { OUTREACH_CSS, OUTREACH_HTML, OUTREACH_JS } = require('./outreach-page');
+
 function dashboardPage(cfg) {
   const config = JSON.stringify(cfg).replace(/</g, '\\u003c');
   return `<!doctype html>
@@ -86,7 +89,7 @@ function dashboardPage(cfg) {
   button.primary:hover, .btn.primary:hover { background:color-mix(in srgb, var(--ink) 86%, var(--surface)); }
   button.ghost { box-shadow:none; background:none; color:var(--ink-2); padding:0 8px; }
   button.ghost:hover { background:var(--hover); color:var(--ink); }
-  select, input[type=text], input[type=tel], input[type=search], input[type=time], textarea {
+  select, input[type=text], input[type=tel], input[type=search], input[type=time], input[type=date], textarea {
     font:inherit; color:var(--ink); background:var(--field); border:0; border-radius:var(--r); box-shadow:0 0 0 1px var(--line-2);
     height:32px; padding:0 10px; transition:box-shadow .12s; }
   textarea { height:auto; padding:8px 10px; line-height:1.5; }
@@ -121,13 +124,22 @@ function dashboardPage(cfg) {
   .alerts { display:flex; flex-wrap:wrap; gap:4px; padding:0 0 4px; }
   .alerts button { height:28px; gap:6px; display:inline-flex; align-items:center; }
   .alerts button[aria-pressed="true"] { color:var(--ink); }
-  .list { display:flex; flex-direction:column; }
-  .group-h { position:sticky; top:0; z-index:1; background:var(--surface); display:flex; justify-content:space-between; font-size:var(--t-meta); font-weight:600;
-             color:var(--ink-2); padding:16px 12px 8px; }
-  .item { display:grid; grid-template-columns:36px minmax(0,1fr) auto; gap:12px; padding:12px; border-radius:var(--r-md); cursor:pointer; align-items:start; position:relative; }
+  .list { display:flex; flex-direction:column; gap:8px; }
+  /* Each day is a bordered card; rows inside are split by hairline dividers. */
+  .group-h { position:sticky; top:0; z-index:2; background:var(--surface); display:flex; justify-content:space-between; font-size:var(--t-meta); font-weight:600;
+             color:var(--ink-2); padding:16px 4px 2px; }
+  .group { border:1px solid var(--line-2); border-radius:var(--r-md); background:var(--surface); overflow:hidden;
+           box-shadow:0 1px 2px rgba(29,29,29,.05); }
+  .item { display:grid; grid-template-columns:36px minmax(0,1fr) auto; gap:12px; padding:14px 16px; cursor:pointer; align-items:start; position:relative;
+          transition:background-color .12s ease; }
+  .item + .item { border-top:1px solid var(--line); }
+  .item::before { content:""; position:absolute; left:0; top:0; bottom:0; width:3px; background:transparent; }
+  .item.is-urgent { background:color-mix(in srgb, var(--red-soft) 45%, transparent); }
+  .item.is-urgent::before { background:var(--red); }
   .item:hover { background:var(--hover); }
-  .item.cursor { background:var(--hover); box-shadow:inset 0 0 0 1px var(--line-2); }
-  .item.active { background:var(--sel); }
+  .item.is-urgent:hover { background:color-mix(in srgb, var(--red-soft) 70%, transparent); }
+  .item.cursor, .item.active { background:var(--sel); }
+  .item.is-urgent.cursor, .item.is-urgent.active { background:color-mix(in srgb, var(--red-soft) 80%, transparent); }
   .av { width:36px; height:36px; border-radius:50%; background:var(--tile); color:var(--ink-2); display:grid; place-items:center; font-size:var(--t-meta); font-weight:600; flex:none; }
   .av.urgent { background:var(--red-soft); color:var(--red); }
   .av.big { width:44px; height:44px; }
@@ -151,6 +163,13 @@ function dashboardPage(cfg) {
   .b-closed, .b-none { background:var(--tile); color:var(--ink-2); }
   .b-urgent { background:var(--red-soft); color:var(--red); }
   .badges { display:flex; gap:4px; }
+  .b-green { background:var(--green-soft); color:var(--green); } .b-yellow { background:var(--amber-soft); color:var(--amber); }
+  .b-red { background:var(--red-soft); color:var(--red); } .b-gray { background:var(--tile); color:var(--ink-2); }
+  .v-day { font-size:var(--t-meta); font-weight:600; color:var(--ink-2); margin:16px 0 8px; }
+  .v-row { display:grid; grid-template-columns:72px minmax(0,1fr) auto; gap:12px; align-items:center; padding:12px 16px; cursor:pointer; border-top:1px solid var(--line); }
+  .v-row:first-child { border-top:0; } .v-row:hover { background:var(--tile); }
+  .v-row .why { font-size:var(--t-meta); color:var(--ink-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .src { font-size:11px; color:var(--ink-3); margin-left:6px; }
 
   /* ---------- Drawer ---------- */
   .scrim { position:fixed; inset:0; background:rgba(29,29,29,.28); opacity:0; pointer-events:none; transition:opacity .18s ease; z-index:9; }
@@ -176,12 +195,14 @@ function dashboardPage(cfg) {
   .note-form textarea { width:100%; min-height:64px; resize:vertical; }
   .act-list { display:flex; flex-direction:column; gap:4px; }
   audio.rec { width:100%; display:block; }
-  .tx { display:flex; flex-direction:column; gap:8px; }
-  .msg { max-width:85%; padding:8px 12px; border-radius:16px; }
-  .msg.agent { align-self:flex-start; background:var(--tile); border-bottom-left-radius:4px; }
-  .msg.user { align-self:flex-end; background:var(--ink); color:var(--surface); border-bottom-right-radius:4px; }
-  .msg .who { display:block; font-size:var(--t-meta); font-weight:600; opacity:.7; margin-bottom:2px; }
-  pre.transcript { white-space:pre-wrap; font:inherit; background:var(--tile); border-radius:var(--r-md); padding:16px; margin:0; }
+  /* Plain transcript: one bordered, scrollable box; one line per speaker turn. */
+  .tx { border:1px solid var(--line-2); border-radius:var(--r); background:var(--tile); overflow:hidden; }
+  .tx-h { display:flex; justify-content:flex-end; padding:6px 8px; border-bottom:1px solid var(--line); }
+  .tx-h button { height:26px; font-size:var(--t-meta); }
+  .tx-body { max-height:360px; overflow-y:auto; padding:12px 14px; font-size:13.5px; line-height:1.6; overflow-wrap:anywhere; }
+  .tx-body p { margin:0 0 8px; } .tx-body p:last-child { margin-bottom:0; }
+  .tx-body b { font-weight:600; color:var(--ink-2); margin-right:4px; }
+  .tx-body pre { margin:0; white-space:pre-wrap; font:inherit; }
   .notice { margin:96px auto; max-width:420px; text-align:center; color:var(--ink-2); }
 
   /* ---------- Usage ---------- */
@@ -218,6 +239,17 @@ function dashboardPage(cfg) {
   .savebar { position:sticky; bottom:8px; display:flex; gap:12px; align-items:center; padding:12px 16px; margin-top:16px; background:var(--surface);
              border-radius:var(--r-md); box-shadow:0 0 0 1px var(--line), 0 8px 24px -12px rgba(29,29,29,.25); }
   .ok { color:var(--green); } .err { color:var(--red); white-space:pre-line; }
+  .try { padding:16px; margin-bottom:16px; }
+  .try h4 { padding:0 0 4px; } .try .lede { margin:0 0 12px; }
+  .try-grid { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:12px; }
+  .try-grid label { display:grid; gap:4px; font-size:var(--t-meta); font-weight:500; color:var(--ink-2); }
+  .try-grid input, .try-grid select { width:100%; }
+  .try-grid .ferr { color:var(--red); font-weight:400; min-height:0; }
+  .try-bar { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:12px; }
+  .try-people { display:flex; flex-wrap:wrap; gap:6px; margin-top:16px; padding-top:12px; border-top:1px solid var(--line); }
+  .try-people .t { width:100%; font-size:var(--t-meta); font-weight:600; color:var(--ink-2); }
+  .try-people button { height:auto; min-height:28px; padding:4px 10px; font-size:var(--t-meta); text-align:left; white-space:normal; }
+  .try-people button.bad { color:var(--red); }
   .meter { font-size:var(--t-meta); color:var(--ink-2); font-variant-numeric:tabular-nums; }
   .meter.over { color:var(--amber); font-weight:600; }
 
@@ -233,12 +265,13 @@ function dashboardPage(cfg) {
   }
   @media (max-width: 760px) {
     .stats { grid-template-columns:repeat(2, minmax(0,1fr)); } .grid2 { grid-template-columns:1fr; }
-    .field { grid-template-columns:1fr; } .hours { grid-template-columns:80px 70px 1fr 1fr; }
+    .field { grid-template-columns:1fr; } .try-grid { grid-template-columns:1fr 1fr; } .hours { grid-template-columns:80px 70px 1fr 1fr; }
     .hide-sm { display:none; } .search { width:100%; }
     .item { grid-template-columns:32px minmax(0,1fr); } .item .av { width:32px; height:32px; }
     .item .side-meta { grid-column:2; flex-direction:row; align-items:center; justify-content:space-between; }
     dl { grid-template-columns:96px 1fr; }
   }
+${OUTREACH_CSS}
 </style>
 </head>
 <body>
@@ -247,6 +280,8 @@ function dashboardPage(cfg) {
   <div class="office"><select id="office" aria-label="Office"></select></div>
   <div class="nav" id="tabs">
     <button data-view="calls" aria-pressed="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2.5 9.5h3l1 2h3l1-2h3"/><path d="M2.5 9.5 4 3.5h8l1.5 6v3h-11z"/></svg>Calls<span class="count" id="nav-open" hidden></span></button>
+    <button data-view="verify" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5 13.5 4v4c0 3-2.4 5.4-5.5 6.5C4.9 13.4 2.5 11 2.5 8V4z"/><path d="m5.5 8 1.8 1.8L10.8 6.3"/></svg>Insurance verification</button>
+    <button data-view="outreach" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 2.5h-2a1 1 0 0 0-1 1C2.5 9 7 13.5 12.5 13.5a1 1 0 0 0 1-1v-2l-2.5-1-1.25 1.25a7 7 0 0 1-3.5-3.5L7.5 6 6.5 3.5z"/><path d="M10 2.5h3.5V6M13.5 2.5 9.5 6.5"/></svg>Outreach</button>
     <button data-view="settings" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 4.5h6M12 4.5h1M3 11.5h1M7 11.5h6"/><circle cx="10.5" cy="4.5" r="1.5"/><circle cx="5.5" cy="11.5" r="1.5"/></svg>Office settings</button>
     <button data-view="admin" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 13V8M8 13V3M13 13v-4"/></svg>Usage &amp; cost</button>
   </div>
@@ -282,6 +317,39 @@ function dashboardPage(cfg) {
     <div class="more" id="more" hidden><button id="loadmore">Load older calls</button></div>
   </section>
 
+  <section id="verify" hidden>
+    <div class="page-head">
+      <div class="t"><h1>Insurance verification</h1><p class="lede" id="v-lede">Insurance checks for the next few days of visits. Checked automatically each night.</p></div>
+      <select id="v-office" aria-label="Office"></select>
+      <button id="v-run" type="button" title="Check visits that have no sheet yet">Check now</button>
+      <button id="v-sandbox" type="button" hidden title="Svaraa admins, test office only: run the 5 Stedi test members (fictional people) with the Stedi test key">Run sandbox check</button>
+      <button id="v-try-open" type="button" class="primary" hidden title="Test office only: type in one patient and check their insurance with the Stedi test key">Check a patient</button>
+    </div>
+    <form class="card try" id="v-try" hidden novalidate>
+      <h4>Check a patient</h4>
+      <p class="lede">Stedi test mode: only Stedi's fictional test patients return benefits. Anyone else comes back as a payer error. Pick one below to fill the form.</p>
+      <div class="try-grid">
+        <label>First name<input type="text" name="first_name" autocomplete="off" maxlength="35" required><span class="ferr" data-err="first_name"></span></label>
+        <label>Last name<input type="text" name="last_name" autocomplete="off" maxlength="35" required><span class="ferr" data-err="last_name"></span></label>
+        <label>Date of birth<input type="date" name="dob" required><span class="ferr" data-err="dob"></span></label>
+        <label>Insurer<select name="payer_id" id="v-try-payer" required></select><span class="ferr" data-err="payer_id"></span></label>
+        <label>Member ID<input type="text" name="member_id" autocomplete="off" maxlength="30" required><span class="ferr" data-err="member_id"></span></label>
+        <label>Procedure (optional)<input type="text" name="procedure" list="v-try-procs" autocomplete="off" maxlength="20" placeholder="D2740 or a category"><span class="ferr" data-err="procedure"></span></label>
+      </div>
+      <datalist id="v-try-procs"></datalist>
+      <div class="try-bar">
+        <button type="submit" class="primary" id="v-try-go">Check insurance</button>
+        <button type="button" class="ghost" id="v-try-close">Close</button>
+        <span id="v-try-status" role="status"></span>
+      </div>
+      <div class="try-people" id="v-try-people"><span class="t">Try these test patients (fictional, from Stedi)</span></div>
+    </form>
+    <div class="stats" id="v-stats"></div>
+    <div id="v-list"></div>
+    <div class="empty" id="v-empty" hidden></div>
+  </section>
+
+${OUTREACH_HTML}
   <section id="admin" hidden>
     <div class="page-head">
       <div class="t"><h1>Usage &amp; cost</h1><p class="lede">What Retell bills per call (voice, LLM, transcription). Twilio and AWS aren't included. No patient details here.</p></div>
@@ -338,6 +406,12 @@ function dashboardPage(cfg) {
       <div class="field"><label for="f-oncall">On-call dentist</label><div><label><input type="checkbox" id="f-oncall"> Transfer urgent callers to an on-call number</label><input type="tel" id="f-oncall_number" placeholder="On-call phone number" style="margin-top:8px"></div></div>
       <div class="field"><label for="f-approved_first_aid">Approved first-aid lines</label><div><textarea id="f-approved_first_aid"></textarea><div class="hint">One per line. Read to callers word for word, so the dentist must approve each line. Leave empty for none.</div></div></div>
     </div>
+    <div class="card"><h4>Outreach calls</h4>
+      <div class="field"><label for="f-o_from">Call from</label><div><input type="tel" id="f-o_from" placeholder="Number outreach calls come from"><div class="hint">Must be a number set up in Svaraa. Usually the office's AI line, so patients who call back reach the receptionist.</div></div></div>
+      <div class="field"><label for="f-o_callback">Number to call back</label><div><input type="tel" id="f-o_callback" placeholder="Leave empty to use the number above"><div class="hint">Said on the call and in voicemails.</div></div></div>
+      <div class="field" id="f-o_channels_row" hidden><label>Channels</label><div><label><input type="checkbox" id="f-o_voice"> AI phone calls</label> <label style="margin-left:16px"><input type="checkbox" id="f-o_sms"> Text messages</label><div class="hint">Svaraa admins only. Both are off for every office until switched on here.</div></div></div>
+      <div class="field"><label for="f-o_holidays">No-call days</label><div><textarea id="f-o_holidays" placeholder="2026-12-25"></textarea><div class="hint">One date per line (YYYY-MM-DD). Outreach never calls on these days or on Sundays.</div></div></div>
+    </div>
     <div class="card"><h4>FAQ</h4>
       <div class="field"><label for="f-faq">Anything else callers ask</label><div><textarea id="f-faq" class="tall" maxlength="3000"></textarea><div class="hint">Specials, languages spoken, sedation, kids' age, etc. Short sentences work best.</div></div></div>
     </div>
@@ -359,15 +433,14 @@ function dashboardPage(cfg) {
   const ss = sessionStorage;
   const $ = (id) => document.getElementById(id);
   const el = (tag, props = {}, ...kids) => { const n = document.createElement(tag); Object.assign(n, props); for (const k of kids) if (k != null) n.append(k); return n; };
-  let state = { offices: [], office: '', status: 'open', calls: [], openId: null, view: 'calls', days: 30, isAdmin: false, editable: [], settingsId: '', q: '', visible: [], cursor: -1 };
+  let state = { offices: [], office: '', status: 'open', calls: [], openId: null, view: 'calls', days: 30, isAdmin: false, editable: [], settingsId: '', q: '', visible: [], cursor: -1, vOffices: [] };
 
   // ---------- Auth (Cognito hosted sign-in, code + PKCE) ----------
   const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
   const rand = () => b64url(crypto.getRandomValues(new Uint8Array(32)));
   async function login() {
     const verifier = rand(); const st = rand();
-    ss.setItem('pkce', verifier); ss.setItem('oauth_state', st);
-    if (location.hash) ss.setItem('after_login', location.hash);
+    pk.set({ verifier, state: st, after: location.hash || '', at: Date.now() });
     const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
     const q = new URLSearchParams({ response_type: 'code', client_id: CFG.clientId, redirect_uri: CFG.redirectUri,
       scope: 'openid email', code_challenge_method: 'S256', code_challenge: challenge, state: st });
@@ -381,28 +454,63 @@ function dashboardPage(cfg) {
     ss.setItem('at', t.access_token); ss.setItem('exp', String(Date.now() + (t.expires_in - 60) * 1000));
     if (t.refresh_token) ss.setItem('rt', t.refresh_token);
   }
+  // PKCE handoff in localStorage with a 10-minute expiry: on iPhone the hosted sign-in can come
+  // back in another tab (Gmail/WhatsApp in-app browser -> Safari, or after switching to the
+  // authenticator app for MFA setup), where sessionStorage is empty.
+  const ls = (() => { try { localStorage.setItem('_t', '1'); localStorage.removeItem('_t'); return localStorage; } catch { return ss; } })();
+  const pk = {
+    get: () => { try { const v = JSON.parse(ls.getItem('svaraa_pkce') || 'null'); return v && Date.now() - v.at < 600000 ? v : null; } catch { return null; } },
+    set: (v) => ls.setItem('svaraa_pkce', JSON.stringify(v)),
+    clear: () => ls.removeItem('svaraa_pkce')
+  };
+  function signInAgain(msg) {
+    const n = $('notice'); n.hidden = false;
+    const b = el('button', { className: 'primary', type: 'button', textContent: 'Sign in again' });
+    b.onclick = () => { ss.removeItem('auth_retry'); login(); };
+    n.replaceChildren(el('p', { textContent: msg }), b);
+    return new Promise(() => {});
+  }
+  let exchanging = null;  // boot fires several API calls at once; exchange the one-time code only once
   async function accessToken() {
     if (DEV) return 'dev';
     const u = new URL(location.href);
-    if (u.searchParams.get('code')) {
-      if (u.searchParams.get('state') !== ss.getItem('oauth_state')) throw new Error('state mismatch');
-      await tokenRequest({ grant_type: 'authorization_code', code: u.searchParams.get('code'), redirect_uri: CFG.redirectUri, code_verifier: ss.getItem('pkce') });
-      history.replaceState(null, '', u.pathname + (ss.getItem('after_login') || ''));
-      ss.removeItem('pkce'); ss.removeItem('oauth_state'); ss.removeItem('after_login');
+    if (u.searchParams.get('code') || u.searchParams.get('error')) {
+      if (!exchanging) exchanging = (async () => {
+        const saved = pk.get(); const code = u.searchParams.get('code');
+        history.replaceState(null, '', u.pathname + (saved?.after || ''));  // never leave a used code in the URL
+        pk.clear();
+        try {
+          if (!code || !saved || u.searchParams.get('state') !== saved.state) throw new Error('state mismatch');
+          await tokenRequest({ grant_type: 'authorization_code', code, redirect_uri: CFG.redirectUri, code_verifier: saved.verifier });
+          ss.removeItem('auth_retry');
+        } catch (e) {
+          ss.removeItem('at'); ss.removeItem('exp'); ss.removeItem('rt');
+          // Recover once by itself (the hosted sign-in usually still has a session, so this is instant).
+          if (!ss.getItem('auth_retry')) { ss.setItem('auth_retry', '1'); await login(); return new Promise(() => {}); }
+          ss.removeItem('auth_retry');
+          return signInAgain('Sign-in did not finish. Tap below to sign in again. If you opened this from an email or chat app, open the link in Safari or Chrome instead.');
+        }
+      })();
+      await exchanging;
     }
     if (ss.getItem('at') && Number(ss.getItem('exp')) > Date.now()) return ss.getItem('at');
     if (ss.getItem('rt')) { try { await tokenRequest({ grant_type: 'refresh_token', refresh_token: ss.getItem('rt') }); return ss.getItem('at'); } catch {} }
     await login(); return new Promise(() => {});
   }
   function signOut() {
-    ss.clear();
+    ss.clear(); pk.clear();
     if (DEV) return location.reload();
     location.assign(CFG.cognitoDomain + '/logout?' + new URLSearchParams({ client_id: CFG.clientId, logout_uri: CFG.redirectUri }));
   }
+  // HIPAA automatic logoff: 15 minutes with no mouse, key, touch or scroll signs the user out.
+  const IDLE_MS = 15 * 60 * 1000;
+  let lastActive = Date.now();
+  for (const ev of ['pointerdown', 'keydown', 'scroll', 'touchstart', 'mousemove']) addEventListener(ev, () => { lastActive = Date.now(); }, { passive: true, capture: true });
+  if (!DEV) setInterval(() => { if (Date.now() - lastActive > IDLE_MS && ss.getItem('at')) signOut(); }, 30000);
   async function api(path, opts = {}) {
     const res = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), authorization: 'Bearer ' + await accessToken(), 'content-type': 'application/json' } });
     if (res.status === 401) { ss.removeItem('at'); ss.removeItem('exp'); await login(); }
-    if (!res.ok) throw new Error(path + ' ' + res.status);
+    if (!res.ok) { const err = new Error(path + ' ' + res.status); err.status = res.status; err.body = await res.json().catch(() => null); throw err; }
     return res.json();
   }
 
@@ -464,7 +572,8 @@ function dashboardPage(cfg) {
   }
   function renderRows() {
     const list = $('rows'); list.replaceChildren();
-    const shown = state.calls.filter((c) => matches(c, state.q));
+    // Outreach attempts that never reached a person (voicemail, no answer) live on the Outreach tab, not here.
+    const shown = state.calls.filter((c) => matches(c, state.q) && !(c.direction === 'outbound' && ['voicemail', 'no_answer'].includes(c.outcome)));
     state.visible = shown.map((c) => c.id);
     if (state.cursor >= shown.length) state.cursor = shown.length - 1;
     const e = $('empty'); e.hidden = shown.length > 0;
@@ -472,30 +581,35 @@ function dashboardPage(cfg) {
       const [t, s] = state.q ? ['No matches', 'Nothing in this list matches "' + state.q + '". Try All calls.'] : EMPTY[state.status] || EMPTY[''];
       e.replaceChildren(el('b', { textContent: t }), s);
     }
-    let lastDay = '';
+    let lastDay = '', card = null;
     const groups = {};
     for (const c of shown) { const d = dayLabel(c.started_at); groups[d] = (groups[d] || 0) + 1; }
     shown.forEach((c, i) => {
       const d = dayLabel(c.started_at);
-      if (d !== lastDay) { lastDay = d; list.append(el('div', { className: 'group-h' }, el('span', { textContent: d }), el('span', { textContent: groups[d] + (groups[d] === 1 ? ' call' : ' calls') }))); }
+      if (d !== lastDay) {
+        lastDay = d; card = el('div', { className: 'group' });
+        list.append(el('div', { className: 'group-h' }, el('span', { textContent: d }), el('span', { textContent: groups[d] + (groups[d] === 1 ? ' call' : ' calls') })), card);
+      }
       const urgent = c.emergency_tier && c.follow_up_status === 'open';
       const multi = !state.office && state.offices.length > 1;
-      const item = el('div', { className: 'item' + (state.openId === c.id ? ' active' : '') + (state.cursor === i ? ' cursor' : ''), tabIndex: -1 },
+      const tone = urgent ? ' is-urgent' : '';
+      const item = el('div', { className: 'item' + tone + (state.openId === c.id ? ' active' : '') + (state.cursor === i ? ' cursor' : ''), tabIndex: -1 },
         avatar(c),
         el('div', { style: 'min-width:0' },
           el('div', { className: 'l1' }, el('span', { className: 'name', textContent: callerName(c) }), c.caller_name ? el('span', { className: 'phone', textContent: fmtPhone(c.from_number) }) : null),
           el('div', { className: 'reason' }, reasonText(c), multi ? el('span', { className: 'loc', textContent: ' · ' + officeName(c.office_id) }) : null),
           c.summary ? el('div', { className: 'snip hide-sm', textContent: c.summary }) : null),
         el('div', { className: 'side-meta' },
-          el('div', { className: 'badges' }, urgent ? el('span', { className: 'badge b-urgent', textContent: 'Urgent' }) : null, badge(c.follow_up_status)),
+          el('div', { className: 'badges' }, urgent ? el('span', { className: 'badge b-urgent', textContent: 'Urgent' }) : null, c.direction === 'outbound' ? el('span', { className: 'badge b-outreach', textContent: 'Outreach' }) : null, badge(c.follow_up_status)),
           el('span', { className: 'when', textContent: [fmtTime(c.started_at), fmtDur(c.duration_seconds)].filter(Boolean).join(' · ') })));
       item.onclick = () => { state.cursor = i; openCall(c.id); };
-      list.append(item);
+      card.append(item);
     });
   }
   async function loadStats() {
     const base = state.office ? '&office_id=' + state.office : '';
     const [open, all] = await Promise.all([api('/api/calls?status=open&limit=200' + base), api('/api/calls?limit=200' + base)]);
+    all.calls = all.calls.filter((c) => c.direction !== 'outbound'); // tiles count calls the AI answered; outreach has its own tab
     const dayKey = (t) => new Date(t).toDateString();
     const today = dayKey(Date.now()), yesterday = dayKey(Date.now() - 864e5);
     const week = [];
@@ -532,7 +646,7 @@ function dashboardPage(cfg) {
     try {
       let rows = [];
       while (rows.length < 2000) {
-        const q = new URLSearchParams({ limit: '200' });
+        const q = new URLSearchParams({ limit: '200', purpose: 'export' });
         if (state.office) q.set('office_id', state.office);
         if (state.status) q.set('status', state.status);
         if (rows.length) q.set('before', rows[rows.length - 1].started_at);
@@ -641,16 +755,22 @@ function dashboardPage(cfg) {
     const turns = []; let cur = null;
     for (const ln of String(text).split('\\n')) {
       const m = /^(Agent|User):\\s*(.*)$/.exec(ln);
-      if (m) { cur = { who: m[1], text: m[2] }; turns.push(cur); }
-      else if (ln.trim()) { if (cur) cur.text += ' ' + ln.trim(); else { cur = { who: 'Agent', text: ln.trim() }; turns.push(cur); } }
+      if (m) {
+        if (cur && cur.who === m[1]) { if (m[2].trim()) cur.text += ' ' + m[2].trim(); }  // merge split turns
+        else { cur = { who: m[1], text: m[2].trim() }; turns.push(cur); }
+      } else if (ln.trim()) { if (cur) cur.text += ' ' + ln.trim(); else { cur = { who: 'Agent', text: ln.trim() }; turns.push(cur); } }
     }
-    if (!turns.some((t) => t.who === 'User')) return el('pre', { className: 'transcript', textContent: text });
-    let prev = '';
-    return el('div', { className: 'tx' }, ...turns.map((t) => {
-      const who = t.who === 'User' ? 'user' : 'agent';
-      const n = el('div', { className: 'msg ' + who }, who !== prev ? el('span', { className: 'who', textContent: who === 'user' ? 'Caller' : 'AI receptionist' }) : null, t.text);
-      prev = who; return n;
-    }));
+    const plain = turns.map((t) => (t.who === 'User' ? 'Caller: ' : 'AI: ') + t.text).join('\\n');
+    const body = turns.some((t) => t.who === 'User')
+      ? el('div', { className: 'tx-body' }, ...turns.map((t) => el('p', {}, el('b', { textContent: t.who === 'User' ? 'Caller:' : 'AI:' }), t.text)))
+      : el('div', { className: 'tx-body' }, el('pre', { textContent: text }));
+    const head = el('div', { className: 'tx-h' });
+    if (navigator.clipboard) {
+      const cp = el('button', { className: 'ghost', type: 'button', textContent: 'Copy transcript' });
+      cp.onclick = () => navigator.clipboard.writeText(turns.length ? plain : String(text)).then(() => { cp.textContent = 'Copied'; });
+      head.append(cp);
+    }
+    return el('div', { className: 'tx' }, head.childNodes.length ? head : null, body);
   }
   async function openCall(id) {
     state.openId = id; renderRows();
@@ -828,6 +948,8 @@ function dashboardPage(cfg) {
     $('f-default_language').value = s.dental.default_language || 'en';
     $('f-recording_enabled').checked = s.dental.recording_enabled !== false;
     $('f-oncall').checked = !!s.dental.on_call.enabled; $('f-oncall_number').value = s.dental.on_call.transfer_number || '';
+    const ob = s.dental.outreach || {}; $('f-o_from').value = ob.from_number || ''; $('f-o_callback').value = ob.callback_number || ''; $('f-o_holidays').value = (ob.holidays || []).join('\\n');
+    $('f-o_channels_row').hidden = !state.isAdmin; $('f-o_voice').checked = !!(ob.channels || {}).voice; $('f-o_sms').checked = !!(ob.channels || {}).sms;
     const h = $('f-hours'); h.replaceChildren();
     for (const [k, label] of DAYS) {
       const d = s.business_hours[k] || { closed: true }; const closed = !!d.closed || !d.start;
@@ -847,6 +969,8 @@ function dashboardPage(cfg) {
     dental.default_language = $('f-default_language').value;
     dental.recording_enabled = $('f-recording_enabled').checked;
     dental.on_call = { enabled: $('f-oncall').checked, transfer_number: $('f-oncall_number').value.trim() };
+    dental.outreach = { from_number: $('f-o_from').value.trim(), callback_number: $('f-o_callback').value.trim(), holidays: $('f-o_holidays').value.split('\\n').map((x) => x.trim()).filter(Boolean),
+      ...(state.isAdmin ? { channels: { voice: $('f-o_voice').checked, sms: $('f-o_sms').checked } } : {}) };
     const business_hours = {};
     for (const [k] of DAYS) business_hours[k] = $('h-open-' + k).checked ? { start: $('h-start-' + k).value, end: $('h-end-' + k).value } : { closed: true };
     return { timezone: $('f-timezone').value, business_hours, dental };
@@ -865,12 +989,156 @@ function dashboardPage(cfg) {
     else { st.className = 'err'; st.textContent = res.status === 400 && body.errors ? 'Please fix:\\n• ' + body.errors.join('\\n• ') : 'Could not save (' + res.status + '). Try again.'; }
   }
 
+  // ---------- Insurance verification ----------
+  const V_STATUS = { green: ['Ready', 'b-green'], yellow: ['Check before visit', 'b-yellow'], red: ['Problem', 'b-red'], none: ['No insurance', 'b-gray'] };
+  const REVIEW = { verified: 'Verified by staff', needs_attention: 'Needs attention', called_payer: 'Called the payer' };
+  const vBadge = (st) => { const [t, c] = V_STATUS[st] || [st, 'b-gray']; return el('span', { className: 'badge ' + c, textContent: t }); };
+  const fmtDay = (ymd) => new Date(ymd + 'T12:00:00Z').toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const SRC = { '271': 'payer response', pms: 'from PMS', staff: 'staff', call: 'payer call' };
+  const val = (f, fmt = (x) => x) => f && f.value != null ? el('span', {}, String(fmt(f.value)), el('span', { className: 'src', textContent: SRC[f.source] || f.source })) : el('span', { className: 'meta', textContent: 'Not in the response' });
+  const usd = (n) => '$' + Number(n).toLocaleString();
+  async function loadVerify() {
+    const id = $('v-office').value || state.vOffice;
+    if (!id) return;
+    const r = await api('/api/verifications?office_id=' + encodeURIComponent(id));
+    const counts = { green: 0, yellow: 0, red: 0, none: 0 };
+    for (const x of r.sheets) counts[x.status] = (counts[x.status] || 0) + 1;
+    $('v-stats').replaceChildren(tile('Visits checked', r.sheets.length), tile('Ready', counts.green), tile('Check before visit', counts.yellow), tile('Problems', counts.red));
+    const sandbox = !!(state.vOffices.find((o) => o.id === id) || {}).verify_sandbox;
+    $('v-lede').textContent = r.enabled ? 'Insurance checks for upcoming visits. Checked automatically each night; open a visit for the full breakdown.'
+      : sandbox ? 'Test office: no practice system is connected, so nightly checks are off. "Run sandbox check" sends the 5 Stedi test members (fictional people) and shows what comes back.'
+      : 'Insurance verification is not turned on for this office yet.';
+    $('v-run').hidden = !r.enabled;
+    $('v-sandbox').hidden = !sandbox;
+    const canTry = !!(state.vOffices.find((o) => o.id === id) || {}).verify_try;
+    $('v-try-open').hidden = !canTry; if (!canTry) $('v-try').hidden = true;
+    const list = $('v-list'); list.replaceChildren();
+    const byDay = new Map();
+    for (const x of r.sheets) { if (!byDay.has(x.visit_date)) byDay.set(x.visit_date, []); byDay.get(x.visit_date).push(x); }
+    for (const [day, rows] of byDay) {
+      const card = el('div', { className: 'card' });
+      for (const x of rows) {
+        const why = x.review_status ? REVIEW[x.review_status] : (x.reasons || [])[0] || (x.reused ? 'Re-used a recent check' : 'Complete from the payer response');
+        const row = el('div', { className: 'v-row', tabIndex: 0 },
+          el('div', { className: 'when', textContent: fmtTime(x.visit_start) }),
+          el('div', {}, el('div', { className: 'name', textContent: (x.patient_name || 'Patient') + (x.appointment_type ? ' · ' + x.appointment_type : '') }),
+            el('div', { className: 'why', textContent: [x.payer_name, why].filter(Boolean).join(' · ') })),
+          x.review_status === 'verified' ? el('span', { className: 'badge b-green', textContent: 'Verified' }) : vBadge(x.status));
+        row.onclick = () => openSheet(id, x.id).catch(() => {});
+        row.onkeydown = (e) => { if (e.key === 'Enter') row.onclick(); };
+        card.append(row);
+      }
+      list.append(el('div', { className: 'v-day', textContent: fmtDay(day) }), card);
+    }
+    $('v-empty').hidden = r.sheets.length > 0;
+    $('v-empty').replaceChildren(el('b', { textContent: 'No sheets yet' }), r.enabled ? 'Visits in the next few days are checked overnight. Use "Check now" to run it.'
+      : sandbox || canTry ? 'Use "Check a patient" to try one of the Stedi test patients' + (sandbox ? ', or "Run sandbox check" for all five.' : '.') : 'Ask Svaraa to turn it on.');
+  }
+  async function openSheet(officeId, sheetId) {
+    const { sheet: s } = await api('/api/verifications/' + officeId + '/' + encodeURIComponent(sheetId));
+    state.openId = 'v:' + sheetId; // lets Escape and the scrim close the drawer
+    $('p-title').textContent = s.patient?.name || 'Patient';
+    $('p-av').replaceWith(Object.assign(el('span', { className: 'av big', textContent: String(s.patient?.name || '?')[0] }), { id: 'p-av' }));
+    $('p-sub').textContent = [fmtDay(s.visit_date), fmtTime(s.visit_start), s.appointment_type].filter(Boolean).join(' · ');
+    $('p-quick').replaceChildren(); $('p-quick').hidden = true;
+    const body = $('p-body'); body.replaceChildren();
+    const sec = (title, rows) => {
+      const dl = el('dl');
+      for (const [k, v] of rows) if (v != null) dl.append(el('dt', { textContent: k }), el('dd', {}, v));
+      if (dl.children.length) body.append(el('h3', { textContent: title }), dl);
+    };
+    sec('Status', [['Result', vBadge(s.status)], ['Review', s.review ? REVIEW[s.review.status] + ' (' + s.review.by + ', ' + ago(s.review.at) + ')' : null],
+      ['Checked', ago(s.checked_at) + (s.reused_from ? ' (re-used a recent check)' : '')]]);
+    if ((s.reasons || []).length) body.append(el('div', { className: 'box' }, ...s.reasons.map((t) => el('div', { textContent: t }))));
+    if ((s.call_for || []).length) body.append(el('h3', { textContent: 'Ask the payer' }), el('div', { className: 'box' }, ...s.call_for.map((t) => el('div', { textContent: '• ' + t }))));
+    sec('Plan', [['Payer', s.payer?.name || '–'], ['Coverage', val(s.plan?.status, (x) => ({ active: 'Active', inactive: 'Not active', error: 'Payer error', unknown: 'Unknown', no_insurance: 'No insurance on file' }[x] || x))], ['Member ID', val(s.subscriber?.member_id)], ['Group', val(s.plan?.group_number)],
+      ['Subscriber', s.subscriber?.name ? val(s.subscriber.name) : null], ['Relationship', s.subscriber?.relationship], ['Plan dates', s.plan?.begin?.value ? s.plan.begin.value + (s.plan.end?.value ? ' to ' + s.plan.end.value : '') : null]]);
+    const m = s.money || {};
+    sec('Maximums and deductible', [['Annual max', val(m.annual_max, usd)], ['Remaining', val(m.annual_max_remaining, usd)], ['Deductible', val(m.deductible, usd)],
+      ['Deductible left', val(m.deductible_remaining, usd)], ['Ortho lifetime', m.ortho_lifetime_max ? val(m.ortho_lifetime_max, usd) : null]]);
+    const LABELS = { preventive: 'Preventive', diagnostic: 'Diagnostic', basic: 'Basic (fillings)', endo: 'Endodontics', perio: 'Periodontics', oral_surgery: 'Oral surgery', major: 'Major (crowns)', ortho: 'Orthodontics' };
+    const cov = Object.entries(s.coverage || {}).filter(([, f]) => f);
+    const pays = (f) => (n) => (f.not_covered ? 'Not covered' : n + '%' + (f.range ? ' (' + f.range[0] + '–' + f.range[1] + '% by procedure)' : ''));
+    sec('Plan pays', cov.length ? cov.map(([k, f]) => [LABELS[k] || k, val(f, pays(f))]) : [['All dental', val(s.general_coinsurance, (n) => n + '%')]]);
+    if ((s.frequencies || []).length) sec('Frequencies', s.frequencies.map((f) => [f.code || f.service, f.rule]));
+    const done = (s.history || []).filter((h) => h.last_date), next = (s.history || []).filter((h) => h.next_eligible);
+    if (done.length) sec('Last done', done.map((h) => [h.code || h.service, h.last_date]));
+    if (next.length) sec('Next eligible', next.map((h) => [h.code || h.service, h.next_eligible]));
+    const L = s.limits || {};
+    sec('Limits', [['Waiting periods', L.waiting_periods ? L.waiting_periods.value.join('; ') : null], ['Missing tooth', L.missing_tooth_clause ? L.missing_tooth_clause.value : null],
+      ['Downgrades', L.downgrades ? L.downgrades.value.join('; ') : null], ['Not covered', L.not_covered ? L.not_covered.value.join(', ') : null],
+      ['Age limits', L.age_limits ? L.age_limits.value.join('; ') : null],
+      ['Other insurance', s.cob ? 'Payer says there may be other coverage' + (s.cob.other_payer ? ' (' + s.cob.other_payer + ')' : '') : null]]);
+    if ((s.notes || []).length) body.append(el('h3', { textContent: 'Payer notes' }), el('div', { className: 'box' }, ...s.notes.map((t) => el('div', { textContent: t }))));
+    const note = el('textarea', { placeholder: 'Note (e.g. who you spoke to and the reference number)', maxLength: 1000, ariaLabel: 'Review note' });
+    body.append(el('h3', { textContent: 'Staff review' }), el('div', { className: 'note-form' }, note));
+    const acts = $('p-actions'); acts.replaceChildren();
+    const act = (status, label, primary) => { const b = el('button', { textContent: label, className: primary ? 'primary' : '' });
+      b.onclick = async () => { b.disabled = true; await api('/api/verifications/' + officeId + '/' + encodeURIComponent(sheetId) + '/review', { method: 'POST', body: JSON.stringify({ status, note: note.value.trim() || undefined }) });
+        await loadVerify(); await openSheet(officeId, sheetId); };
+      acts.append(b); };
+    act('verified', 'Mark verified', true); act('called_payer', 'I called the payer'); act('needs_attention', 'Needs attention');
+    $('panel').classList.add('open'); $('panel').setAttribute('aria-hidden', 'false'); $('scrim').classList.add('open');
+  }
+
+  // ---------- Check a patient (test office, Stedi test key) ----------
+  // Stedi's published dental test members (fictional). The last one has a wrong member ID on purpose.
+  const TRY_PEOPLE = [
+    { first_name: 'Falcon', last_name: 'Dent', dob: '1985-06-07', payer_id: 'AMTAS00425', member_id: '007007007' },
+    { first_name: 'Aardvark', last_name: 'Dent', dob: '1970-12-12', payer_id: '84103', member_id: 'AFK987654321' },
+    { first_name: 'Jaguar', last_name: 'Dent', dob: '1996-05-05', payer_id: '62308', member_id: 'U3141592653', procedure: 'D2740' },
+    { first_name: 'James', last_name: 'Doe', dob: '1901-01-01', payer_id: '62308', member_id: 'U9876543210', procedure: 'D4341' },
+    { first_name: 'Elephant', last_name: 'Dent', dob: '1984-02-29', payer_id: '10134', member_id: '88877788' },
+    { first_name: 'Beaver', last_name: 'Dent', dob: '1969-06-28', payer_id: '52133', member_id: '404404404', procedure: 'preventive' },
+    { first_name: 'Falcon', last_name: 'Dent', dob: '1985-06-07', payer_id: 'AMTAS00425', member_id: '123456789', bad: 'wrong member ID: shows the error' }
+  ];
+  const TRY_ERR = { stedi_key_not_test: 'Stedi is not in test mode, so manual checks are off.', not_a_test_office: 'Manual checks only run for the test office.', forbidden: 'Only Svaraa admins or the office owner can run this.' };
+  function wireTry(opts, officeId) {
+    if (!opts) return;
+    const f = $('v-try'), payers = opts.payers || [];
+    $('v-try-payer').replaceChildren(el('option', { value: '', textContent: 'Choose…' }), ...payers.map((p) => el('option', { value: p.id, textContent: p.label })));
+    $('v-try-procs').replaceChildren(...(opts.categories || []).map((c) => el('option', { value: c.key, label: c.label })));
+    const payerLabel = (id) => (payers.find((p) => p.id === id) || {}).label || id;
+    const people = $('v-try-people');
+    for (const p of TRY_PEOPLE) {
+      const b = el('button', { type: 'button', className: p.bad ? 'bad' : '', textContent: p.first_name + ' ' + p.last_name + ' · ' + payerLabel(p.payer_id) + ' · ' + p.member_id + (p.procedure ? ' · ' + p.procedure : '') + (p.bad ? ' (' + p.bad + ')' : '') });
+      b.onclick = () => { for (const k of ['first_name', 'last_name', 'dob', 'payer_id', 'member_id', 'procedure']) f.elements[k].value = p[k] || ''; clearErr(); f.elements.first_name.focus(); };
+      people.append(b);
+    }
+    const st = $('v-try-status');
+    const clearErr = () => { for (const s of f.querySelectorAll('[data-err]')) s.textContent = ''; st.className = ''; st.textContent = ''; };
+    $('v-try-open').onclick = () => { f.hidden = !f.hidden; if (!f.hidden) f.elements.first_name.focus(); };
+    $('v-try-close').onclick = () => { f.hidden = true; };
+    f.onsubmit = async (e) => {
+      e.preventDefault(); clearErr();
+      const body = { office_id: officeId() };
+      for (const k of ['first_name', 'last_name', 'dob', 'payer_id', 'member_id', 'procedure']) body[k] = f.elements[k].value.trim();
+      const go = $('v-try-go'); go.disabled = true; go.textContent = 'Checking…'; st.textContent = 'Asking ' + payerLabel(body.payer_id) + '. Some payers take up to 20 seconds.';
+      try {
+        const r = await api('/api/verifications/try', { method: 'POST', body: JSON.stringify(body) });
+        await loadVerify();
+        if (r.errors && r.errors.length) { st.className = 'err'; st.textContent = 'Payer could not match this patient: ' + ((r.reasons || [])[0] || 'error ' + r.errors.join(', ')) + '. Sheet saved.'; }
+        else { st.className = 'ok'; st.textContent = 'Done. Opening the sheet.'; }
+        await openSheet(body.office_id, r.sheet_id);
+      } catch (err) {
+        const b = err.body || {};
+        st.className = 'err';
+        if (b.error === 'invalid') { for (const [k, m] of Object.entries(b.errors || {})) { const s = f.querySelector('[data-err="' + k + '"]'); if (s) s.textContent = m; } st.textContent = 'Fix the fields marked in red.'; }
+        else if (b.error === 'stedi_error') st.textContent = 'Stedi refused the request (' + b.code + '). In test mode only the listed test patients work.';
+        else st.textContent = TRY_ERR[b.error] || 'Could not run the check (' + err.message + ')';
+      }
+      go.disabled = false; go.textContent = 'Check insurance';
+    };
+  }
+
   function setView(v) {
     if (state.view === 'settings' && v !== 'settings' && dirty && !confirmLeave()) return;
     state.view = v;
     for (const b of $('tabs').children) b.setAttribute('aria-pressed', String(b.dataset.view === v));
-    $('app').hidden = v !== 'calls'; $('admin').hidden = v !== 'admin'; $('settings').hidden = v !== 'settings';
-    $('office').parentNode.style.visibility = v === 'calls' ? '' : 'hidden';
+    $('app').hidden = v !== 'calls'; $('admin').hidden = v !== 'admin'; $('settings').hidden = v !== 'settings'; $('verify').hidden = v !== 'verify'; $('outreach').hidden = v !== 'outreach';
+    if (v === 'verify') loadVerify().catch((e) => { $('v-empty').hidden = false; $('v-empty').textContent = 'Could not load insurance checks (' + e.message + ')'; });
+    $('office').parentNode.style.visibility = v === 'calls' || v === 'outreach' ? '' : 'hidden';
+    if (v === 'outreach') loadOutreach().catch((e) => { const b = $('o-banner'); b.hidden = false; b.textContent = 'Could not load outreach (' + e.message + ')'; });
     if (v === 'admin') loadAdmin().catch(() => {});
     if (v === 'settings') loadSettings().catch((e) => { $('s-status').className = 'err'; $('s-status').textContent = 'Could not load settings (' + e.message + ')'; });
   }
@@ -880,6 +1148,7 @@ function dashboardPage(cfg) {
     dirty = false; return false;
   }
 
+${OUTREACH_JS}
   // ---------- Boot ----------
   async function boot() {
     const me = await api('/api/me');
@@ -891,7 +1160,7 @@ function dashboardPage(cfg) {
     for (const o of me.offices) sel.append(el('option', { value: o.id, textContent: o.name }));
     sel.parentNode.hidden = me.offices.length === 0;
     state.office = me.offices.length === 1 ? me.offices[0].id : '';
-    sel.onchange = () => { state.office = sel.value; refresh(); };
+    sel.onchange = () => { state.office = sel.value; if (state.view === 'outreach') { $('o-back').click(); } else refresh(); };
     for (const chip of $('filters').children) chip.onclick = () => {
       for (const c of $('filters').children) c.setAttribute('aria-pressed', String(c === chip));
       state.status = chip.dataset.status; state.cursor = -1; loadCalls();
@@ -913,7 +1182,32 @@ function dashboardPage(cfg) {
     });
     $('signout').onclick = signOut;
     $('notice').hidden = true;
-    const views = { calls: me.offices.length > 0, settings: state.editable.length > 0, admin: state.isAdmin };
+    const vOffices = me.offices.filter((o) => o.verification || o.verify_sandbox);
+    state.vOffices = vOffices;
+    const views = { calls: me.offices.length > 0, outreach: me.offices.length > 0, verify: vOffices.length > 0, settings: state.editable.length > 0, admin: state.isAdmin };
+    if (vOffices.length) {
+      const vo = $('v-office');
+      vo.replaceChildren(...vOffices.map((o) => el('option', { value: o.id, textContent: o.name })));
+      vo.hidden = vOffices.length < 2; state.vOffice = vOffices[0].id;
+      vo.onchange = () => loadVerify().catch(() => {});
+      $('v-run').onclick = async () => {
+        const b = $('v-run'); b.disabled = true; b.textContent = 'Checking…';
+        try { await api('/api/verifications/run', { method: 'POST', body: JSON.stringify({ office_id: vo.value || state.vOffice }) }); await loadVerify(); }
+        catch (e) { $('v-lede').textContent = 'Could not run the check (' + e.message + ')'; }
+        b.disabled = false; b.textContent = 'Check now';
+      };
+      $('v-sandbox').onclick = async () => {
+        const b = $('v-sandbox'); b.disabled = true; b.textContent = 'Checking…';
+        try {
+          const { summary: s } = await api('/api/verifications/sandbox', { method: 'POST', body: JSON.stringify({ office_id: vo.value || state.vOffice }) });
+          await loadVerify();
+          if (s.failed) $('v-lede').textContent = s.checked + ' of 5 sandbox checks came back; ' + s.failed + ' failed (' + (s.errors || []).join(', ') + ').';
+        } catch (e) { $('v-lede').textContent = 'Could not run the sandbox check (' + e.message + ')'; }
+        b.disabled = false; b.textContent = 'Run sandbox check';
+      };
+      wireTry(me.try_options, () => vo.value || state.vOffice);
+    }
+    wireOutreach();
     for (const b of $('tabs').children) { b.hidden = !views[b.dataset.view]; b.onclick = () => setView(b.dataset.view); }
     if (state.isAdmin) for (const chip of $('range').children) chip.onclick = () => {
       for (const c of $('range').children) c.setAttribute('aria-pressed', String(c === chip));
@@ -935,7 +1229,8 @@ function dashboardPage(cfg) {
     pollOpenCalls().catch(() => {}); // seeds the seen set
     const m = /call=([0-9a-f-]{36})/.exec(location.hash);
     if (m) openCall(m[1]).catch(() => {});
-    setInterval(() => { if (!document.hidden) (state.view === 'admin' ? loadAdmin() : refresh()).catch(() => {}); }, 60000);
+    setInterval(() => { if (document.hidden) return;
+      (state.view === 'admin' ? loadAdmin() : state.view === 'verify' ? loadVerify() : state.view === 'outreach' ? (oDetail ? openCampaign(oDetail.campaign.id) : loadOutreach()) : refresh()).catch(() => {}); }, 60000);
   }
   const refresh = () => Promise.all([loadCalls(), loadStats()]);
   boot().catch((e) => { $('notice').hidden = false; $('notice').textContent = 'Could not load your calls. Refresh to try again. (' + e.message + ')'; });

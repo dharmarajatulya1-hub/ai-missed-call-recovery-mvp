@@ -4,6 +4,12 @@
  * PHI goes to the PHI store only. Supabase gets PHI-free counters via `metrics`.
  */
 const { localDate } = require('../lib/time');
+const { handleOutreachCallEnded } = require('../outbound/runner');
+
+// Stored from_number is always the patient / other party (inbound: caller; outbound: who we dialed).
+function party(call) {
+  return call.direction === 'outbound' ? { from_number: call.to_number, to_number: call.from_number } : { from_number: call.from_number, to_number: call.to_number };
+}
 
 /**
  * PHI-free usage numbers from a Retell call object (present on call_ended /
@@ -31,7 +37,8 @@ function usageFrom(call) {
 
 const ACTIONABLE_INTENTS = new Set(['new_patient', 'existing_booking', 'reschedule_cancel', 'insurance', 'emergency', 'billing', 'records']);
 
-async function handleCallEvent(payload, { phi, officeStore, metrics, recordings, alerter }) {
+async function handleCallEvent(payload, deps) {
+  const { phi, officeStore, metrics, recordings, alerter } = deps;
   const { event, call = {} } = payload;
   const id = call.call_id;
   if (!id) return;
@@ -41,14 +48,14 @@ async function handleCallEvent(payload, { phi, officeStore, metrics, recordings,
   if (event === 'call_started') {
     await phi.upsertCall(id, {
       office_id: officeId, direction: call.direction || 'inbound',
-      from_number: call.from_number, to_number: call.to_number,
+      ...party(call),
       started_at: call.start_timestamp ? new Date(call.start_timestamp).toISOString() : new Date().toISOString()
     });
   } else if (event === 'call_ended') {
     const patch = {
       office_id: officeId || existing?.office_id,
-      from_number: call.from_number || existing?.from_number,
-      to_number: call.to_number || existing?.to_number,
+      from_number: party(call).from_number || existing?.from_number,
+      to_number: party(call).to_number || existing?.to_number,
       direction: call.direction || existing?.direction || 'inbound',
       ended_at: call.end_timestamp ? new Date(call.end_timestamp).toISOString() : new Date().toISOString(),
       duration_seconds: call.start_timestamp && call.end_timestamp ? Math.round((call.end_timestamp - call.start_timestamp) / 1000) : null,
@@ -56,8 +63,14 @@ async function handleCallEvent(payload, { phi, officeStore, metrics, recordings,
       transcript: call.transcript || null,
       ...usageFrom(call)
     };
-    if (!existing?.outcome && (call.transcript || '').length < 20) patch.outcome = 'abandoned';
-    await phi.upsertCall(id, patch);
+    if (!existing?.outcome && (call.transcript || '').length < 20) {
+      patch.outcome = call.direction === 'outbound' ? (call.disconnection_reason === 'voicemail_reached' ? 'voicemail' : 'no_answer') : 'abandoned';
+    } else if (!existing?.outcome && call.disconnection_reason === 'voicemail_reached') patch.outcome = 'voicemail';
+    const row = await phi.upsertCall(id, patch);
+    if (call.metadata?.campaign_id) {
+      try { await handleOutreachCallEnded(call, row, deps, deps.now ? deps.now() : new Date()); }
+      catch (e) { require('../lib/log').warn('outreach result failed', { call_id: id, error_code: e.code || e.name }); }
+    }
     if (call.recording_url && recordings) {
       // Copy to our encrypted bucket right away; Retell retention may delete its copy.
       const key = await recordings.save({ officeId: patch.office_id, callId: id, url: call.recording_url });
@@ -73,6 +86,14 @@ async function handleCallEvent(payload, { phi, officeStore, metrics, recordings,
     // (e.g. the agent said "sent" without calling book_appointment) must still
     // land in the team's follow-up queue, never as "no action needed".
     if (ACTIONABLE_INTENTS.has(intent) && !existing?.outcome && (!existing?.follow_up_status || existing.follow_up_status === 'none')) {
+      patch.follow_up_status = 'open';
+      patch.outcome = 'needs_review';
+    }
+    // Same safety net for outreach: the patient wanted a visit or a call back, but no tool recorded it.
+    const rr = c.reactivation_result;
+    if (existing?.direction === 'outbound' && ['wants_appointment', 'callback_later'].includes(rr) &&
+        !['requested', 'callback_requested', 'opted_out', 'wrong_person'].includes(existing.outcome) &&
+        (!existing.follow_up_status || existing.follow_up_status === 'none')) {
       patch.follow_up_status = 'open';
       patch.outcome = 'needs_review';
     }
@@ -99,7 +120,9 @@ async function handleCallEvent(payload, { phi, officeStore, metrics, recordings,
 
 /** PHI-free "New call, view in Svaraa" email, once per call, after the summary exists. */
 async function sendAlert(callRow, { phi, officeStore, alerter }) {
-  if (!alerter || !callRow?.office_id || callRow.direction === 'outbound' || callRow.outcome === 'abandoned') return;
+  if (!alerter || !callRow?.office_id || callRow.outcome === 'abandoned') return;
+  // Outreach calls alert only when the patient asked for something (a visit request, a call back, a review).
+  if (callRow.direction === 'outbound' && callRow.follow_up_status !== 'open') return;
   const office = await officeStore.getById(callRow.office_id);
   if (!office || !office.alerts_enabled || !office.alert_email) return;
   if (!(await phi.claimAlert(callRow.retell_call_id))) return; // already sent (Retell retries)

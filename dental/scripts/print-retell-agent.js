@@ -35,7 +35,7 @@ const outboundLlm = {
 };
 const agentCommon = {
   webhook_url: `${base}/retell/events`,
-  language: 'multi',             // English + Spanish; VERIFY the exact value in Retell docs
+  language: 'en-US',             // English only
   voice_id: 'CHOOSE_A_BILINGUAL_VOICE',
   enable_backchannel: true,
   // HIPAA hygiene (confirm option names in the dashboard): PII redaction on, short data retention.

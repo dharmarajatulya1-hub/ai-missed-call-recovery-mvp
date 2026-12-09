@@ -54,10 +54,14 @@ test('dashboard: auth required, per-office scoping, list + detail + follow-up, a
   assert.equal(done.json.follow_up_status, 'booked');
   const open = await get(route, '/api/calls?status=open', 'owner');
   assert.equal(open.json.calls.length, 1);
+  const exp = await get(route, '/api/calls?purpose=export', 'owner');
+  assert.equal(exp.status, 200);
+  assert.match(exp.headers['strict-transport-security'], /max-age=/);
   if (!deps.phi._dump) return; // dynamo store: access log covered in dynamo-store.test.js
   const msgs = deps.phi._dump().access;
   assert.ok(msgs.some((a) => a.action === 'view_call' && a.target_id === es.id));
   assert.ok(msgs.some((a) => a.action === 'follow_up_booked'));
+  assert.ok(msgs.some((a) => a.action === 'export_calls'), 'CSV export is logged as its own action');
 });
 
 test('dashboard page is served without PHI and with a strict CSP', async () => {
@@ -66,6 +70,8 @@ test('dashboard page is served without PHI and with a strict CSP', async () => {
   const r = await get(route, '/app');
   assert.equal(r.status, 200);
   assert.match(r.headers['content-security-policy'], /frame-ancestors 'none'/);
+  assert.match(r.headers['strict-transport-security'], /max-age=31536000/);
+  assert.ok(r.body.includes('IDLE_MS'), 'automatic logoff after inactivity');
   assert.ok(!r.body.includes('Rosa'));
   assert.ok(r.body.includes('"redirectUri":"https://api.example.com/app"'));
 });

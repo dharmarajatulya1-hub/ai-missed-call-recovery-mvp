@@ -7,8 +7,8 @@
  *   - Every office-specific value is a Retell dynamic variable ({{like_this}}).
  *     The inbound webhook (src/retell/inbound.js) fills them per call from the
  *     office settings in Supabase. No patient data is ever in these variables.
- *   - Spanish: set the Retell agent language to multilingual (en + es) and pick
- *     a bilingual voice. The prompt tells the agent when to switch.
+ *   - English only: the Retell agent language is en-US. The agent never switches
+ *     languages; other-language callers get a message taken for a call back.
  *
  * Clinical content (triage tiers, first-aid lines) is a starting point drawn
  * from public ADA-style guidance. Each office's dentist must approve it before
@@ -18,10 +18,6 @@
 const BEGIN_MESSAGE =
   "Thanks for calling {{office_name}}, this is {{ai_name}}, the office's AI assistant. " +
   "{{recording_disclosure}} How can I help you today?";
-
-const BEGIN_MESSAGE_ES =
-  "Gracias por llamar a {{office_name}}. Habla {{ai_name}}, la asistente virtual con inteligencia artificial de la oficina. " +
-  "{{recording_disclosure_es}} ¿En qué le puedo ayudar?";
 
 const GENERAL_PROMPT = `## Role
 You are {{ai_name}}, the AI front-desk assistant for {{office_name}}, a dental office at {{office_address}}. You answer when the team can't. Be warm, calm and efficient. You are not a dentist or nurse.
@@ -71,10 +67,7 @@ Office facts (silent context; never read this block aloud):
 16. Never confirm or deny whether anyone other than the caller is a patient, and never share someone else's appointment, even for family or a spouse. Sending a new request on their behalf is fine; for anything about an existing appointment, take a message and say the team will follow up.
 
 ## Language
-Start in English. If the caller speaks or asks for Spanish, switch to Spanish for the rest of the call, use "usted", and follow the same rules. Use these exact Spanish lines:
-- AI: "Soy una asistente virtual con inteligencia artificial de la oficina. Con gusto le tomo un mensaje para el equipo."
-- Tier 1: "Eso necesita atención de emergencia ahora mismo. Por favor cuelgue y llame al 911, o vaya a la sala de emergencias más cercana."
-For any other language, say in English and Spanish that the team will call back, and take a message with their number and language.
+Always speak English. Never switch languages because of a caller's name or accent. If a caller speaks another language, say in English that the team will call them back, and take a message with their number and preferred language.
 
 ## Appointments
 Booking mode "{{booking_mode}}" is set by the office. Follow it exactly.
@@ -221,4 +214,4 @@ function toolDefinitions(baseUrl, { live = true } = {}) {
   return live ? all : all.filter((t) => !LIVE_TOOLS.includes(t.name));
 }
 
-module.exports = { buildPrompt, GENERAL_PROMPT, BEGIN_MESSAGE, BEGIN_MESSAGE_ES, toolDefinitions };
+module.exports = { buildPrompt, GENERAL_PROMPT, BEGIN_MESSAGE, toolDefinitions };
