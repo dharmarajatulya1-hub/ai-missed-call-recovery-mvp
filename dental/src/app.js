@@ -1,7 +1,7 @@
 /**
  * Wire dependencies. DENTAL_MOCKS=1 runs everything in memory against
  * fixtures (no network, no PHI). Production wiring needs:
- *   RETELL_API_KEY, NEXHEALTH_API_KEY, NEXHEALTH_WEBHOOK_TOKEN,
+ *   RETELL_API_KEY, NEXHEALTH_API_KEY, NEXHEALTH_WEBHOOK_SECRET (NEXHEALTH_KEY_MODE=sandbox for the sandbox key),
  *   office settings: DynamoDB (PHI_BACKEND=dynamodb); SUPABASE_* only for the legacy RDS path,
  *   a pg-compatible `query` for the RDS PHI store (pass via overrides.phiQuery).
  */
@@ -13,6 +13,8 @@ const { createMemoryPhiStore, createPostgresPhiStore } = require('./store/phi-st
 const { createDynamoPhiStore, DYNAMO_SCHEMA } = require('./store/dynamo-phi-store');
 const { createDynamoKv, createMemoryKv } = require('./store/kv');
 const { createAwsSinks } = require('./store/aws-sinks');
+const { createCampaignStore } = require('./store/campaign-store');
+const { createRetellClient } = require('./outbound/runner');
 const { createMemorySinks } = require('./store/sinks');
 const { MockNexHealth } = require('./nexhealth/mock');
 const { NexHealthClient } = require('./nexhealth/client');
@@ -49,9 +51,9 @@ function createApp(env = process.env, overrides = {}) {
     const staff = overrides.staff || devStaff(offices);
     let phi = overrides.phi;
     let officeStore = overrides.officeStore;
+    const kv = createMemoryKv(DYNAMO_SCHEMA('svaraa-dental'));
     if (!phi && env.DENTAL_PHI === 'dynamo-memory') {
       // Same DynamoDB store code as production (PHI and office settings), over an in-memory table emulation.
-      const kv = createMemoryKv(DYNAMO_SCHEMA('svaraa-dental'));
       phi = createDynamoPhiStore({ kv });
       for (const s of staff) phi.addStaff(s);
       if (!officeStore) {
@@ -76,6 +78,8 @@ function createApp(env = process.env, overrides = {}) {
       officeStore: officeStore || createMemoryOfficeStore(offices),
       verifyToken: overrides.verifyToken || (env.NODE_ENV !== 'production' ? async (t) => (t === 'dev' ? { sub: 'dev-user' } : null) : null),
       waitForInsertionMs: overrides.waitForInsertionMs ?? 2000,
+      campaigns: overrides.campaigns || createCampaignStore({ kv }),
+      retell: overrides.retell || null,
       now: overrides.now,
       fetchRetellCall: overrides.fetchRetellCall,
       // Insurance verification: fictional 271s offline; set STEDI_API_KEY (a TEST key) to hit Stedi's sandbox instead.
@@ -103,6 +107,8 @@ function createApp(env = process.env, overrides = {}) {
       alerter: null,
       ...createAwsSinks(env),
       verifyToken: overrides.verifyToken || productionVerifier(env),
+      campaigns: createCampaignStore({ kv, prefix }),
+      retell: overrides.retell || (env.RETELL_API_KEY ? createRetellClient({ apiKey: env.RETELL_API_KEY }) : null),
       ...overrides.sinks,
       waitForInsertionMs: 6000,
       // Insurance verification (src/eligibility). Off until STEDI_API_KEY is set; sheets live in the items table.

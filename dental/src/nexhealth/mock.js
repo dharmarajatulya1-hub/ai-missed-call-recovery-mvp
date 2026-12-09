@@ -65,7 +65,9 @@ class MockNexHealth {
       const t = new Date(s.time).getTime();
       return t >= start && t < end && !taken.has(s.time) && (!s.appointment_type_ids || s.appointment_type_ids.includes(appointmentTypeId));
     });
-    return [{ lid: loc.location_id, pid: 83, slots, next_available_date: null }];
+    // Real shape: provider on the group (pid), not on each slot.
+    const pid = this.slotTemplate?.provider_id ?? 83;
+    return [{ lid: loc.location_id, pid, slots: slots.map(({ provider_id, ...rest }) => rest), next_available_date: null }];
   }
 
   _generate(startDate, days) {
@@ -93,10 +95,10 @@ class MockNexHealth {
     this.appointments.push(a);
     setTimeout(() => {
       if (this.failInsertion) {
-        this.onWebhook({ event: 'appointment_insertion.failed', data: { appointment_id: a.id } });
+        this.onWebhook({ resource_type: 'Appointment', event_name: 'appointment_insertion.failed', data: { appointment: { id: a.id, foreign_id: null } } });
       } else {
         a.foreign_id = `PMS-${a.id}`;
-        this.onWebhook({ event: 'appointment_insertion.complete', data: { appointment_id: a.id, foreign_id: a.foreign_id } });
+        this.onWebhook({ resource_type: 'Appointment', event_name: 'appointment_insertion.complete', data: { appointment: { id: a.id, foreign_id: a.foreign_id } } });
       }
     }, this.insertionDelayMs).unref?.();
     return a;

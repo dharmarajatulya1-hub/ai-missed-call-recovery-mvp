@@ -22,7 +22,7 @@ const SCOPE_RANK = { appointments: 1, appointments_and_recall: 2, marketing: 3 }
 
 const FOLLOW_UP = ['none', 'open', 'booked', 'called_back', 'closed'];
 const LIST_COLUMNS = ['id', 'office_id', 'retell_call_id', 'direction', 'from_number', 'started_at', 'duration_seconds', 'caller_name',
-  'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language'];
+  'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language', 'campaign_name', 'campaign_type'];
 const LIST_CAP = 200; // notes and history are each capped; oldest drop first
 const capped = (list, entry) => [...(list || []), entry].slice(-LIST_CAP);
 const pick = (o, cols) => Object.fromEntries(cols.map((c) => [c, o[c] ?? null]));

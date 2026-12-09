@@ -20,6 +20,8 @@
  *   POST /api/verifications/try                    { office_id, first_name, last_name, dob, payer_id, member_id, procedure? }
  *                                                  "Check a patient": one typed-in check. Svaraa admins or the office's owners,
  *                                                  test offices only, Stedi TEST key only. -> { sheet_id, status, errors }
+ *   GET  /api/outreach, POST /api/campaigns, GET /api/campaigns/:id, POST /api/campaigns/:id/status
+ *                                      reactivation campaigns (src/dashboard/outreach-api.js)
  *   GET  /api/admin/usage?days=30      Svaraa admins only (Cognito group "svaraa-admins"): calls, minutes,
  *                                      Retell cost, LLM tokens and latency across ALL offices. PHI-free:
  *                                      no caller numbers, names, summaries or transcripts.
@@ -31,11 +33,12 @@
 const { dashboardPage } = require('./page');
 const { usageFrom } = require('../retell/events');
 const { localDate } = require('../lib/time');
-const { validateSettings, settingsView } = require('./settings');
+const { validateSettings, settingsView, outreachChannels } = require('./settings');
 const { presignS3Get } = require('../lib/s3-presign');
 const { runVerification, addDays } = require('../eligibility/job');
 const { runSandbox, runOne, validateTry, PAYERS, CATEGORY_STC } = require('../eligibility/sandbox');
 const { REVIEW_STATUS } = require('../store/verification-store');
+const { createOutreachApi } = require('./outreach-api');
 
 const ADMIN_GROUP = 'svaraa-admins';
 const BACKFILL_PER_REQUEST = 10;
@@ -64,6 +67,7 @@ function parseQuery(path) {
 
 function createDashboard(deps) {
   const { env, phi, officeStore, verifyToken } = deps;
+  const outreach = createOutreachApi(deps);
 
   async function authenticate(req) {
     const m = /^Bearer (.+)$/.exec(header(req.headers, 'authorization') || '');
@@ -240,12 +244,22 @@ function createDashboard(deps) {
         try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
         const v = validateSettings(body);
         if (!v.ok) return json(400, { error: 'invalid', errors: v.errors });
+        if (v.value.dental.outreach) {
+          // Outreach channel switches: Svaraa admins only. Everyone else keeps what's stored.
+          const cur = await officeStore.getById(officeId);
+          if (!user.isAdmin || !v.value.dental.outreach.channels) v.value.dental.outreach.channels = outreachChannels(cur);
+        }
         const office = await officeStore.updateSettings(officeId, v.value);
         if (!office) return json(404, { error: 'not_found' });
         await audit(user, 'update_office_settings', 'office', officeId, req);
         return json(200, settingsView(office));
       }
       return json(405, { error: 'method_not_allowed' });
+    }
+
+    if (path === '/api/outreach' || path.startsWith('/api/campaigns')) {
+      const res = await outreach(req, path, user, { json, audit, parseQuery });
+      if (res) return res;
     }
 
     if (path.startsWith('/api/admin/')) {
