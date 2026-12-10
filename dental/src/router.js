@@ -8,6 +8,7 @@
  *   POST /retell/events         call_started | call_ended | call_analyzed (agent webhook URL)
  *   POST /retell/tools/:name    custom functions
  *   POST /nexhealth/webhook     appointment_insertion.complete | .failed | .timed_out | .incomplete (signed)
+ *   POST /twilio/sms            incoming texts: STOP / START / HELP and replies for the team (Twilio-signed; src/sms/inbound.js)
  *   GET  /healthz
  *   GET  /app, /app/*, /api/*   calls dashboard (src/dashboard/api.js, Cognito sign-in)
  */
@@ -18,6 +19,7 @@ const { runTool } = require('./tools');
 const log = require('./lib/log');
 const crypto = require('node:crypto');
 const { createDashboard } = require('./dashboard/api');
+const { handleIncomingSms, verifyTwilioSignature, parseForm } = require('./sms/inbound');
 
 const json = (status, obj) => ({ status, headers: { 'content-type': 'application/json' }, body: obj === undefined ? '' : JSON.stringify(obj) });
 
@@ -83,6 +85,21 @@ function createRouter(deps) {
           return json(200, result);
         }
         return json(404, { error: 'not_found' });
+      }
+
+      if (path === '/twilio/sms') {
+        // Twilio signs the exact URL it was given plus the form fields. TWILIO_SMS_WEBHOOK_URL pins that URL if a
+        // proxy or custom domain ever sits in front; otherwise it is this request's own https URL.
+        const params = parseForm(req.rawBody);
+        const url = env.TWILIO_SMS_WEBHOOK_URL || `https://${header(req.headers, 'host') || ''}${req.path}`;
+        if (!verifyTwilioSignature(url, params, env.TWILIO_AUTH_TOKEN, header(req.headers, 'x-twilio-signature'))) {
+          log.warn('bad twilio signature', { route: path });
+          return json(401, { error: 'unauthorized' });
+        }
+        const res = await handleIncomingSms({ params, deps, now: now() });
+        log.info('sms in', { action: res.action, reason: res.reason, ms: Date.now() - started }); // never the body or number
+        // Empty TwiML: we never auto-reply (Twilio's own STOP/START/HELP handling answers keywords).
+        return { status: 200, headers: { 'content-type': 'text/xml' }, body: '<?xml version="1.0" encoding="UTF-8"?><Response></Response>' };
       }
 
       if (path === '/nexhealth/webhook') {

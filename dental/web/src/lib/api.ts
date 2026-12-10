@@ -19,11 +19,12 @@ export type Office = { id: string; name: string; role: string; booking_mode: str
 export type TryOptions = { payers: { id: string; label: string }[]; categories: { key: string; label: string }[] };
 export type Me = { email: string; offices: Office[]; is_admin: boolean; editable_offices: { id: string; name: string }[]; try_options?: TryOptions };
 export type CallRow = {
-  id: string; office_id: string; retell_call_id: string; direction: 'inbound' | 'outbound'; from_number: string | null; started_at: string;
+  id: string; office_id: string; retell_call_id: string; direction: 'inbound' | 'outbound' | 'sms'; from_number: string | null; started_at: string;
   duration_seconds: number | null; caller_name: string | null; reason: string | null; intent: string | null; outcome: string | null;
   emergency_tier: number | null; summary: string | null; follow_up_status: FollowUp | null; follow_up_at: string | null; language: string | null;
   campaign_name: string | null; campaign_type: string | null;
   assigned_to: string | null; assigned_at: string | null; callback_count: number | null; last_callback_at: string | null; last_callback_result: string | null;
+  last_text_at?: string | null;
 };
 export type BookingRequest = {
   id: string; status: string; appointment_kind: string | null; patient_name: string | null; callback_number: string | null;
@@ -34,7 +35,7 @@ export type CallDetail = {
   notes: { id: string; at: string; by: string; text: string }[];
   history: { at: string; by: string; action: string }[];
   requests: BookingRequest[];
-  messages: { id: string; reason: string | null; urgency: string | null; caller_name: string | null; callback_number: string | null; note: string | null; status: string }[];
+  messages: { id: string; reason: string | null; urgency: string | null; caller_name: string | null; callback_number: string | null; note: string | null; status: string; created_at?: string }[];
 };
 export type Revenue = {
   days: number; totals: { calls: number; after_hours: number; won: number; won_by_ai: number; won_by_team: number; won_from_outreach: number;

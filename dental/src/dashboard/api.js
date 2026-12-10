@@ -119,7 +119,7 @@ function createDashboard(deps) {
     const tz = env.ADMIN_TIMEZONE || 'America/New_York';
     const now = deps.now ? deps.now() : new Date();
     const since = new Date(now.getTime() - days * 86400000).toISOString();
-    let rows = await phi.usageSince(since);
+    let rows = (await phi.usageSince(since)).filter((r) => r.direction !== 'sms'); // text threads are not calls
 
     // Self-heal: fetch usage from Retell for finished calls that don't have it yet.
     if (fetchRetellCall) {

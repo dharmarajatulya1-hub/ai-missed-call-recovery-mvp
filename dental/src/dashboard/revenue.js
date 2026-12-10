@@ -47,6 +47,7 @@ function computeRevenue(calls, offices, { now = new Date(), days = 30 } = {}) {
     if (!c.started_at || c.started_at < since || c.started_at > now.toISOString()) continue;
     const office = offices[c.office_id];
     if (!office) continue;
+    if (c.direction === 'sms') continue; // a text thread (src/sms/inbound.js) is not a call
     const inbound = c.direction !== 'outbound';
     if (inbound && c.outcome !== 'abandoned') {
       t.calls++;
