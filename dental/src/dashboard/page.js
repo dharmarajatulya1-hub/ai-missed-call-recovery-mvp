@@ -301,6 +301,7 @@ ${OUTREACH_CSS}
         <input type="search" id="q" placeholder="Search name, number, reason" aria-label="Search calls" autocomplete="off"><kbd>/</kbd></label>
     </div>
     <div class="stats" id="c-stats"></div>
+    <div class="stats" id="c-revenue" hidden title="Last 30 days. Dollar amounts are estimates from the visit values in Office settings."></div>
     <div class="toolbar">
       <div class="seg" id="filters">
         <button data-status="open" aria-pressed="true">Needs follow-up <span class="c" data-count="open"></span></button>
@@ -400,6 +401,10 @@ ${OUTREACH_HTML}
       <div class="field"><label for="f-new_patient_offer">New patient offer</label><div><textarea id="f-new_patient_offer"></textarea><div class="hint">Mentioned once after a new patient's request. Prices are quoted only if written here.</div></div></div>
       <div class="field"><label for="f-cancellation_policy">Cancellation policy</label><div><textarea id="f-cancellation_policy"></textarea></div></div>
       <div class="field"><label for="f-parking_notes">Parking and directions</label><div><textarea id="f-parking_notes"></textarea></div></div>
+    </div>
+    <div class="card"><h4>Visit values</h4>
+      <div class="hint" style="margin-bottom:8px">Rough dollar value of one visit of each type. Used only for the "Estimated value" numbers on the Calls page.</div>
+      <div id="f-vv"></div>
     </div>
     <div class="card"><h4>Booking rules</h4>
       <div class="hint" style="margin-bottom:8px">Used only when the AI is connected to your schedule. Everything else becomes a request your team confirms.</div>
@@ -614,6 +619,17 @@ ${OUTREACH_HTML}
       item.onclick = () => { state.cursor = i; openCall(c.id); };
       card.append(item);
     });
+  }
+  const dollars = (n) => '$' + Math.round(n).toLocaleString('en-US');
+  async function loadRevenue() {
+    const r = await api('/api/revenue?days=30' + (state.office ? '&office_id=' + state.office : ''));
+    const t = r.totals; const box = $('c-revenue');
+    box.replaceChildren(
+      tile('Appointments won', String(t.won), { sub: t.won_by_ai + ' booked by the AI · ' + t.won_by_team + ' by your team' }),
+      tile('New patients', String(t.new_patients), { sub: 'last 30 days' }),
+      tile('Estimated value', dollars(t.estimated_value), { sub: t.pipeline ? dollars(t.pipeline_value) + ' more in ' + t.pipeline + ' open requests' : 'estimate, last 30 days' }),
+      tile('After-hours calls', String(t.after_hours), { sub: 'of ' + t.calls + ' answered' + (t.kept ? ' · ' + t.kept + ' visits moved, not lost' : '') }));
+    box.hidden = false;
   }
   async function loadStats() {
     const base = state.office ? '&office_id=' + state.office : '';
@@ -882,7 +898,7 @@ ${OUTREACH_HTML}
   }
   async function setStatus(id, status) {
     await api('/api/calls/' + id + '/follow-up', { method: 'POST', body: JSON.stringify({ status }) });
-    await Promise.all([loadCalls(), loadStats()]);
+    await refresh();
     await openCall(id);
   }
   function moveCursor(step) {
@@ -958,6 +974,9 @@ ${OUTREACH_HTML}
     $('f-default_language').value = s.dental.default_language || 'en';
     $('f-recording_enabled').checked = s.dental.recording_enabled !== false;
     $('f-oncall').checked = !!s.dental.on_call.enabled; $('f-oncall_number').value = s.dental.on_call.transfer_number || '';
+    const vv = s.dental.visit_values || {};
+    $('f-vv').replaceChildren(...BR_KINDS.map(([k, label]) => el('div', { className: 'field' }, el('label', { htmlFor: 'f-vv-' + k, textContent: label }),
+      el('div', {}, '$ ', el('input', { type: 'number', id: 'f-vv-' + k, min: 0, max: 20000, step: 1, value: vv[k] ?? '', style: 'width:110px' })))));
     const br = s.dental.booking_rules || {}; const kinds = new Set(br.bookable_kinds || []);
     $('f-br_kinds').replaceChildren(...BR_KINDS.map(([k, label]) => el('label', { style: 'display:block' }, el('input', { type: 'checkbox', id: 'f-br-' + k, checked: kinds.has(k) }), ' ' + label)));
     $('f-br_cancel').checked = !!br.self_cancel; $('f-br_resched').checked = !!br.self_reschedule; $('f-br_hours').value = br.change_min_hours ?? 24;
@@ -983,6 +1002,7 @@ ${OUTREACH_HTML}
     dental.default_language = $('f-default_language').value;
     dental.recording_enabled = $('f-recording_enabled').checked;
     dental.on_call = { enabled: $('f-oncall').checked, transfer_number: $('f-oncall_number').value.trim() };
+    dental.visit_values = Object.fromEntries(BR_KINDS.map(([k]) => [k, $('f-vv-' + k).value]));
     dental.booking_rules = { bookable_kinds: BR_KINDS.map(([k]) => k).filter((k) => $('f-br-' + k).checked),
       self_cancel: $('f-br_cancel').checked, self_reschedule: $('f-br_resched').checked, change_min_hours: $('f-br_hours').value };
     dental.staff_transfer = { enabled: $('f-staff_transfer').checked, number: $('f-staff_transfer_number').value.trim() };
@@ -1249,7 +1269,8 @@ ${OUTREACH_JS}
     setInterval(() => { if (document.hidden) return;
       (state.view === 'admin' ? loadAdmin() : state.view === 'verify' ? loadVerify() : state.view === 'outreach' ? (oDetail ? openCampaign(oDetail.campaign.id) : loadOutreach()) : refresh()).catch(() => {}); }, 60000);
   }
-  const refresh = () => Promise.all([loadCalls(), loadStats()]);
+  // Revenue tiles are extra: if they fail, the inbox still loads and the row just hides.
+  const refresh = () => Promise.all([loadCalls(), loadStats(), loadRevenue().catch(() => { $('c-revenue').hidden = true; })]);
   boot().catch((e) => { $('notice').hidden = false; $('notice').textContent = 'Could not load your calls. Refresh to try again. (' + e.message + ')'; });
 })();
 </script>

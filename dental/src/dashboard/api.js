@@ -30,6 +30,7 @@
  * Access is per office via phi.staff_members; every read and change is written
  * to phi.access_log (HIPAA access audit).
  */
+const { computeRevenue, visitValues } = require('./revenue');
 const { dashboardPage } = require('./page');
 const { usageFrom } = require('../retell/events');
 const { localDate } = require('../lib/time');
@@ -372,6 +373,29 @@ function createDashboard(deps) {
         }
       }
       return json(404, { error: 'not_found' });
+    }
+
+    // Revenue tiles: what calls turned into, with estimated value (PHI-free; see revenue.js).
+    if (req.method === 'GET' && path === '/api/revenue') {
+      const q = parseQuery(req.path);
+      if (q.office_id && !officeIds.includes(q.office_id)) return json(403, { error: 'forbidden' });
+      const ids = q.office_id ? [q.office_id] : officeIds;
+      const days = Math.min(Math.max(Number(q.days) || 30, 1), 365);
+      const now = deps.now ? deps.now() : new Date();
+      const since = new Date(now.getTime() - days * 86400000).toISOString();
+      const calls = [];
+      let before;
+      for (let page = 0; page < 10; page++) { // up to 5,000 calls; plenty for a month at a small office
+        const got = await phi.listCalls(ids, { limit: 500, before });
+        calls.push(...got.filter((c) => (c.started_at || '') >= since));
+        if (got.length < 500 || (got.at(-1)?.started_at || '') < since) break;
+        before = got.at(-1).started_at;
+      }
+      const offices = {};
+      for (const id of ids) { const o = await deps.officeStore.getById(id); if (o) offices[id] = o; }
+      const out = computeRevenue(calls, offices, { now, days });
+      const values = ids.length === 1 && offices[ids[0]] ? visitValues(offices[ids[0]]) : null;
+      return json(200, { ...out, values, estimate: true });
     }
 
     if (req.method === 'GET' && path === '/api/calls') {
