@@ -112,7 +112,7 @@ async function runOutreach({ deps, now = new Date() }) {
     // Per-office switch (Office settings, Svaraa admins only): AI calls are off unless channels.voice is true.
     if (!office || !office.active || !outreachChannels(office).voice || !fromNumberFor(office, s)) continue;
     let budget = s.perTick;
-    // Only voice campaigns are dialed here. SMS campaigns wait for the text sender (A2P / toll-free approval).
+    // Only voice campaigns are dialed here. SMS campaigns wait for the text sender (A2P is approved; texting is not switched on).
     for (const campaign of (await campaigns.listCampaigns(officeId)).filter((c) => c.status === 'running' && (c.channel || 'voice') === 'voice')) {
       const targets = await campaigns.listTargets(campaign.id);
       // Calls whose end webhook never arrived: count the attempt, put back in the queue.

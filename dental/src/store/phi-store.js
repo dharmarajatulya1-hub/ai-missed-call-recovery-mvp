@@ -10,6 +10,7 @@
  *   saveBooking(b) / updateBookingByAppointment(apptId, patch) / getBookingByAppointment(apptId)
  *   addConsent(c) / activeConsent(officeId, phone, channel, scope) / revokeConsent(officeId, phone, source)
  *   addOptOut(officeId, phone, channel, source) / isOptedOut(officeId, phone, channel)
+ *   optBackIn(officeId, phone, channel, source)   (a texted START: lifts the block on that channel only; calls stay blocked)
  *   addOutreach(a) / outreachCount(officeId, phone, sinceIso)
  *   Dashboard: listCalls(officeIds, {status, limit, before}) / getCallById(id) / callDetail(retellCallId)
  *              setFollowUp(id, status, staffId, byEmail) / addNote(id, {by, text}) / staffBySub(sub) / logAccess(entry) / claimAlert(retellCallId)
@@ -24,7 +25,7 @@ const SCOPE_RANK = { appointments: 1, appointments_and_recall: 2, marketing: 3 }
 const FOLLOW_UP = ['none', 'open', 'booked', 'called_back', 'closed'];
 const LIST_COLUMNS = ['id', 'office_id', 'retell_call_id', 'direction', 'from_number', 'started_at', 'duration_seconds', 'caller_name',
   'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language', 'campaign_name', 'campaign_type',
-  'assigned_to', 'assigned_at', 'callback_count', 'last_callback_at', 'last_callback_result'];
+  'assigned_to', 'assigned_at', 'callback_count', 'last_callback_at', 'last_callback_result', 'last_text_at'];
 const CALLBACK_RESULTS = ['reached', 'no_answer', 'voicemail'];
 const LIST_CAP = 200; // notes and history are each capped; oldest drop first
 const capped = (list, entry) => [...(list || []), entry].slice(-LIST_CAP);
@@ -65,9 +66,22 @@ function createMemoryPhiStore({ staff = [] } = {}) {
       consents.filter((c) => c.office_id === officeId && c.phone_e164 === phone && !c.revoked_at)
         .forEach((c) => { c.revoked_at = now; c.revocation_source = source; });
     },
-    async addOptOut(officeId, phone, channel = 'all', source = 'unknown') { optOuts.push({ office_id: officeId, phone_e164: phone, channel, source }); },
+    async addOptOut(officeId, phone, channel = 'all', source = 'unknown') {
+      const cur = optOuts.find((o) => o.office_id === officeId && o.phone_e164 === phone && o.channel === channel);
+      if (cur) Object.assign(cur, { source, lifted_at: null }); else optOuts.push({ office_id: officeId, phone_e164: phone, channel, source });
+    },
     async isOptedOut(officeId, phone, channel) {
-      return optOuts.some((o) => o.office_id === officeId && o.phone_e164 === phone && (o.channel === 'all' || o.channel === channel));
+      return optOuts.some((o) => o.office_id === officeId && o.phone_e164 === phone && !o.lifted_at && (o.channel === 'all' || o.channel === channel));
+    },
+    async optBackIn(officeId, phone, channel = 'sms', source = 'unknown') {
+      const at = new Date().toISOString();
+      const hits = optOuts.filter((o) => o.office_id === officeId && o.phone_e164 === phone && !o.lifted_at && ['all', channel].includes(o.channel));
+      for (const o of hits) Object.assign(o, { lifted_at: at, lifted_by: source });
+      const other = channel === 'sms' ? 'voice' : 'sms';
+      const keep = optOuts.find((o) => o.office_id === officeId && o.phone_e164 === phone && o.channel === other);
+      if (hits.some((o) => o.channel === 'all')) {
+        if (keep) Object.assign(keep, { lifted_at: null }); else optOuts.push({ office_id: officeId, phone_e164: phone, channel: other, source: 'kept_after_opt_in' });
+      }
     },
     async addOutreach(a) { outreach.push({ created_at: new Date().toISOString(), ...a }); },
     async outreachCount(officeId, phone, sinceIso) {
@@ -142,7 +156,7 @@ function createMemoryPhiStore({ staff = [] } = {}) {
  */
 const CALL_COLUMNS = new Set(['office_id', 'direction', 'from_number', 'to_number', 'started_at', 'ended_at', 'duration_seconds',
   'disconnection_reason', 'language', 'intent', 'outcome', 'emergency_tier', 'nexhealth_patient_id', 'summary', 'transcript',
-  'recording_s3_key', 'sentiment', 'metrics_counted', 'purge_after', 'caller_name', 'reason', 'follow_up_status', 'notes', 'history']);
+  'recording_s3_key', 'sentiment', 'metrics_counted', 'purge_after', 'caller_name', 'reason', 'follow_up_status', 'notes', 'history', 'last_text_at']);
 
 // Append one JSON entry (param $n) to a jsonb array column, keeping the newest LIST_CAP.
 const PG_APPEND = (col, n) => `(select coalesce(jsonb_agg(e order by i), '[]'::jsonb) from (select e, i from jsonb_array_elements(
@@ -182,6 +196,12 @@ function createPostgresPhiStore({ query }) {
     revokeConsent: (o, p, s) => query('update phi.contact_consents set revoked_at=now(), revocation_source=$3 where office_id=$1 and phone_e164=$2 and revoked_at is null', [o, p, s]),
     addOptOut: (o, p, ch, s) => query('insert into phi.opt_outs (office_id, phone_e164, channel, source) values ($1,$2,$3,$4) on conflict do nothing', [o, p, ch || 'all', s]),
     isOptedOut: async (o, p, ch) => !!(await one(`select 1 from phi.opt_outs where office_id=$1 and phone_e164=$2 and channel in ('all',$3)`, [o, p, ch])),
+    async optBackIn(o, p, ch = 'sms') {
+      const other = ch === 'sms' ? 'voice' : 'sms';
+      const had = await one(`select 1 from phi.opt_outs where office_id=$1 and phone_e164=$2 and channel='all'`, [o, p]);
+      if (had) await query(`insert into phi.opt_outs (office_id, phone_e164, channel, source) values ($1,$2,$3,'kept_after_opt_in') on conflict do nothing`, [o, p, other]);
+      await query(`delete from phi.opt_outs where office_id=$1 and phone_e164=$2 and channel in ('all',$3)`, [o, p, ch]);
+    },
     addOutreach: (a) => query('insert into phi.outreach_attempts (office_id, campaign, phone_e164, nexhealth_patient_id, channel, status, block_reason, retell_call_id) values ($1,$2,$3,$4,$5,$6,$7,$8)',
       [a.office_id, a.campaign, a.phone_e164, a.nexhealth_patient_id, a.channel, a.status, a.block_reason, a.retell_call_id]),
     outreachCount: async (o, p, since) => Number((await one(`select count(*)::int n from phi.outreach_attempts where office_id=$1 and phone_e164=$2

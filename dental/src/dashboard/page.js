@@ -404,7 +404,7 @@ ${OUTREACH_HTML}
     </div>
     <div class="card" id="f-tx_card" hidden><h4>Texting</h4>
       <div class="field"><label>Texts</label><div><label style="display:block"><input type="checkbox" id="f-tx_textback"> Text back callers who hang up before getting help</label><label style="display:block"><input type="checkbox" id="f-tx_reminders"> Day-before appointment reminders (patients who said yes on a call)</label>
-        <div class="hint">Svaraa admins only. Nothing is sent until texting is switched on for the whole service (waiting on toll-free approval).</div></div></div>
+        <div class="hint">Svaraa admins only. Nothing is sent until texting is switched on for the whole service (not switched on yet).</div></div></div>
     </div>
     <div class="card"><h4>Visit values</h4>
       <div class="hint" style="margin-bottom:8px">Rough dollar value of one visit of each type. Used only for the "Estimated value" numbers on the Calls page.</div>
@@ -638,7 +638,7 @@ ${OUTREACH_HTML}
   async function loadStats() {
     const base = state.office ? '&office_id=' + state.office : '';
     const [open, all] = await Promise.all([api('/api/calls?status=open&limit=200' + base), api('/api/calls?limit=200' + base)]);
-    all.calls = all.calls.filter((c) => c.direction !== 'outbound'); // tiles count calls the AI answered; outreach has its own tab
+    all.calls = all.calls.filter((c) => c.direction !== 'outbound' && c.direction !== 'sms'); // tiles count calls the AI answered; outreach has its own tab
     const dayKey = (t) => new Date(t).toDateString();
     const today = dayKey(Date.now()), yesterday = dayKey(Date.now() - 864e5);
     const week = [];

@@ -20,14 +20,14 @@ const CALL_COLUMNS = new Set(['office_id', 'direction', 'from_number', 'to_numbe
   'recording_s3_key', 'sentiment', 'metrics_counted', 'purge_after', 'caller_name', 'reason', 'follow_up_status',
   'notes', 'history', 'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms', 'latency_p90_ms',
   'campaign_id', 'campaign_name', 'campaign_type', 'campaign_target_id', 'identity_verified',
-  'assigned_to', 'assigned_at', 'callback_count', 'last_callback_at', 'last_callback_result']);
+  'assigned_to', 'assigned_at', 'callback_count', 'last_callback_at', 'last_callback_result', 'last_text_at']);
 // PHI-free columns for Svaraa admin analytics (no numbers, names, summaries or transcripts).
 const USAGE_COLUMNS = ['id', 'office_id', 'started_at', 'duration_seconds', 'direction', 'intent', 'outcome', 'disconnection_reason',
   'language', 'emergency_tier', 'follow_up_status', 'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms',
   'latency_p90_ms', 'retell_call_id'];
 const LIST_COLUMNS = ['id', 'office_id', 'retell_call_id', 'direction', 'from_number', 'started_at', 'duration_seconds', 'caller_name',
   'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language', 'campaign_name', 'campaign_type',
-  'assigned_to', 'assigned_at', 'callback_count', 'last_callback_at', 'last_callback_result'];
+  'assigned_to', 'assigned_at', 'callback_count', 'last_callback_at', 'last_callback_result', 'last_text_at'];
 const CALLBACK_RESULTS = ['reached', 'no_answer', 'voicemail'];
 const FOLLOW_UP = ['none', 'open', 'booked', 'called_back', 'closed'];
 const SCOPE_RANK = { appointments: 1, appointments_and_recall: 2, marketing: 3 };
@@ -141,7 +141,17 @@ function createDynamoPhiStore({ kv, prefix = 'svaraa-dental' }) {
     },
     async isOptedOut(officeId, phone, channel) {
       const rows = await queryAll(ITEMS, { pk: ['pk', contactPk(officeId, phone)], sk: ['sk', 'begins_with', 'OPTOUT#'] });
-      return rows.some((o) => o.channel === 'all' || o.channel === channel);
+      return rows.some((o) => !o.lifted_at && (o.channel === 'all' || o.channel === channel));
+    },
+    // A texted START. Rows are marked lifted, not deleted (the Lambda role needs no new DynamoDB permission),
+    // and a later STOP's put() replaces the row, clearing lifted_at.
+    async optBackIn(officeId, phone, channel = 'sms', source = 'unknown') {
+      const rows = await queryAll(ITEMS, { pk: ['pk', contactPk(officeId, phone)], sk: ['sk', 'begins_with', 'OPTOUT#'] });
+      const hits = rows.filter((o) => !o.lifted_at && ['all', channel].includes(o.channel));
+      const at = nowIso();
+      for (const o of hits) await kv.update(ITEMS, { pk: o.pk, sk: o.sk }, { set: { lifted_at: at, lifted_by: source } });
+      const other = channel === 'sms' ? 'voice' : 'sms';
+      if (hits.some((o) => o.channel === 'all')) await store.addOptOut(officeId, phone, other, 'kept_after_opt_in');
     },
     async addOutreach(a) {
       const ts = a.created_at || nowIso();

@@ -120,7 +120,7 @@ function createApp(env = process.env, overrides = {}) {
       // STEDI_KEY_MODE=test (set by the deploy for a test key) lets admins run Stedi's mock members for a test office.
       stediMode: overrides.stediMode || (env.STEDI_API_KEY && env.STEDI_KEY_MODE === 'test' ? 'test' : (env.STEDI_API_KEY ? 'production' : null)),
       verifications: createVerificationStore({ kv, prefix }),
-      // Texting is built but off: no sender unless SMS_SENDING=1 and Twilio creds are set (toll-free verification pending).
+      // Texting is built but off: no sender unless SMS_SENDING=1 and Twilio creds are set (A2P 10DLC approved; turning it on is a separate, explicit step).
       sms: overrides.sms || (env.SMS_SENDING === '1' ? createTwilioSender({ accountSid: env.TWILIO_ACCOUNT_SID, authToken: env.TWILIO_AUTH_TOKEN, from: env.SMS_FROM }) : null)
     };
   } else {

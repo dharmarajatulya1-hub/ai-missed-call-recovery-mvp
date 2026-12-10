@@ -2,7 +2,7 @@
  * Texting: missed-call text-back and appointment reminders. BUILT, NOT ON.
  *
  * Nothing is sent unless ALL of these hold:
- *   1. env SMS_SENDING=1                 (global switch; stays off until toll-free verification clears)
+ *   1. env SMS_SENDING=1                 (global switch; off until Svaraa turns texting on; A2P 10DLC is approved)
  *   2. a sender is configured            (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, SMS_FROM)
  *   3. the office turned the feature on  (ai_config.dental.texting.{missed_call_textback|reminders} = true,
  *                                          Svaraa admins only, enforced in dashboard/api.js)

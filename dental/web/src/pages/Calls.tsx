@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ArrowLeft, Bell, Download, CalendarCheck, Check, ChevronDown, Clock, Hand, Mic, Moon, Phone, PhoneCall, Search, StickyNote, UserCheck, X } from 'lucide-react';
+import { ArrowLeft, Bell, Download, MessageSquare, CalendarCheck, Check, ChevronDown, Clock, Hand, Mic, Moon, Phone, PhoneCall, Search, StickyNote, UserCheck, X } from 'lucide-react';
 import { api, type CallDetail, type CallRow, type FollowUp } from '@/lib/api';
 import { useApp, type View } from '@/lib/store';
 import { useToast } from '@/components/toast';
@@ -116,7 +116,8 @@ function Row({ c, active, onClick, me }: { c: CallRow; active: boolean; onClick:
           {c.assigned_to && <Pill outline>{c.assigned_to === me ? 'Yours' : c.assigned_to.split('@')[0]}</Pill>}
           {!!c.callback_count && <Pill outline>{c.callback_count} {c.callback_count === 1 ? 'try' : 'tries'}</Pill>}
           {c.direction === 'outbound' && <Pill outline>Outreach</Pill>}
-          {afterHours && c.direction !== 'outbound' && <Pill outline><Moon className="size-3" />After hours</Pill>}
+          {c.last_text_at && isOpen(c) && <Pill tone="amber"><MessageSquare className="size-3" />Texted back</Pill>}
+          {afterHours && c.direction === 'inbound' && <Pill outline><Moon className="size-3" />After hours</Pill>}
           {c.duration_seconds != null && <span className="ml-auto text-xs text-faint tabular">{fmtDur(c.duration_seconds)}</span>}
         </div>
       </div>
@@ -176,7 +177,7 @@ function Detail({ id, go }: { id: string; go: (v: View, id?: string | null) => v
             <Initials name={callerName(c)} urgent={isUrgent(c)} size="lg" />
             <div className="min-w-0 flex-1">
               <h2 className="flex flex-wrap items-center gap-2 text-[19px] font-bold tracking-tight">{callerName(c)}{isUrgent(c) && <Pill tone="red">Urgent{c.emergency_tier ? ` · tier ${c.emergency_tier}` : ''}</Pill>}</h2>
-              <div className="text-[13px] text-muted-foreground">{fmtPhone(c.from_number)}{c.from_number && ' · '}{fmtWhen(c.started_at)}{c.duration_seconds != null && ` · ${fmtDur(c.duration_seconds)}`}{c.direction === 'outbound' && ' · outreach call'}</div>
+              <div className="text-[13px] text-muted-foreground">{fmtPhone(c.from_number)}{c.from_number && ' · '}{fmtWhen(c.started_at)}{c.duration_seconds != null && ` · ${fmtDur(c.duration_seconds)}`}{c.direction === 'outbound' && ' · outreach call'}{c.direction === 'sms' && ' · text message'}</div>
             </div>
           </div>
 
@@ -244,7 +245,14 @@ function Detail({ id, go }: { id: string; go: (v: View, id?: string | null) => v
             );
           })}
 
-          {d.messages.map((m) => (
+          {d.messages.filter((m) => m.reason === 'text_reply').map((m) => (
+            <Section key={m.id} title={`Text from the patient${m.created_at ? ' · ' + fmtWhen(m.created_at) : ''}`} icon={<MessageSquare className="size-3.5" />}>
+              <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tl-md bg-tile px-3.5 py-2 text-[14px] leading-relaxed">{m.note}</div>
+              <p className="mt-1.5 text-xs text-muted-foreground">Svaraa doesn't send text replies. Call back at {fmtPhone(m.callback_number)}, then mark it handled.</p>
+            </Section>
+          ))}
+
+          {d.messages.filter((m) => m.reason !== 'text_reply').map((m) => (
             <Section key={m.id} title="Message for the team" icon={<StickyNote className="size-3.5" />}>
               <Box><p>{m.note || m.reason || '—'}</p>{m.callback_number && <p className="mt-1 text-[13px] text-muted-foreground">Call back at {fmtPhone(m.callback_number)}</p>}</Box>
             </Section>
@@ -252,7 +260,7 @@ function Detail({ id, go }: { id: string; go: (v: View, id?: string | null) => v
 
           {c.has_recording && <Recording id={id} />}
 
-          <Section title="Transcript">
+          {c.direction !== 'sms' && <Section title="Transcript">
             {turns.length ? (
               <div className="space-y-3">
                 {turns.map((t, i) => (
@@ -264,7 +272,7 @@ function Detail({ id, go }: { id: string; go: (v: View, id?: string | null) => v
                 ))}
               </div>
             ) : <p className="text-[13px] text-muted-foreground">No transcript for this call.</p>}
-          </Section>
+          </Section>}
         </div>
 
         {/* Right rail */}

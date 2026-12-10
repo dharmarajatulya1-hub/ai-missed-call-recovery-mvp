@@ -81,7 +81,7 @@ const OUTREACH_JS = String.raw`
   function oVoiceOffices() { return Object.entries(oData.channels || {}).filter(([, c]) => c.voice).map(([id]) => id); }
   function oBanner(st) {
     const b = $('o-banner'); b.hidden = false; b.className = 'o-banner';
-    if (!oVoiceOffices().length) b.textContent = 'Text-message outreach starts once text approval (A2P / toll-free) comes through. You can import and review campaigns now. AI calls are off for this office.';
+    if (!oVoiceOffices().length) b.textContent = 'Text-message outreach is not switched on yet. You can import and review campaigns now. AI calls are off for this office.';
     else if (!st.enabled) b.textContent = 'Calling is switched off. You can import and prepare campaigns, but nobody is called until Svaraa switches calling on.';
     else if (!st.live) b.textContent = 'Test mode: only ' + st.test_numbers + ' approved test number' + (st.test_numbers === 1 ? '' : 's') + ' will be called. Real patients stay queued.';
     else if (!st.agent_configured) b.textContent = 'The outreach voice agent is not set up yet.';

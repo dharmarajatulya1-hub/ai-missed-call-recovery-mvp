@@ -36,7 +36,7 @@ export function TodayPage({ go }: { go: (v: View, id?: string | null) => void })
   const queueValue = queue.reduce((s, c) => s + (values[kindOf(c)] || 0), 0);
   const since = Date.now() - range * 864e5;
   // Answered calls only: outreach (outbound) calls have their own page and are not counted here, same as /api/revenue.
-  const inbound = React.useMemo(() => calls.filter((c) => c.direction !== 'outbound'), [calls]);
+  const inbound = React.useMemo(() => calls.filter((c) => c.direction !== 'outbound' && c.direction !== 'sms'), [calls]);
   const inRange = inbound.filter((c) => new Date(c.started_at).getTime() >= since);
 
   const t = rev?.now.totals; const p = rev?.prev.totals;

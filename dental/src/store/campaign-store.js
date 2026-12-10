@@ -16,7 +16,7 @@ const crypto = require('node:crypto');
 
 const CAMPAIGN_STATUS = ['draft', 'running', 'paused', 'completed', 'cancelled'];
 const TARGET_TYPES = ['hygiene_recall', 'unscheduled_treatment', 'lapsed_patient'];
-const CHANNELS = ['sms', 'voice']; // sms: texting-first outreach (sender not built until A2P / toll-free approval)
+const CHANNELS = ['sms', 'voice']; // sms: texting-first outreach (campaign texts not sent yet; A2P is approved, texting is off)
 const nowIso = () => new Date().toISOString();
 const strip = (o) => { if (!o) return o; const out = { ...o }; delete out.pk; delete out.sk; delete out.gsi1pk; delete out.gsi1sk; return out; };
 
