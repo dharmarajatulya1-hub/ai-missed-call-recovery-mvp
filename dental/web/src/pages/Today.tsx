@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts';
-import { ArrowRight, CheckCircle2, Moon, PhoneCall, PhoneIncoming, UserPlus, CalendarCheck } from 'lucide-react';
+import { ArrowRight, CheckCircle2, MessageSquare, Moon, PhoneCall, PhoneIncoming, UserPlus, CalendarCheck } from 'lucide-react';
 import { api, type CallRow, type Revenue } from '@/lib/api';
 import { useApp, type View } from '@/lib/store';
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart';
@@ -30,6 +30,9 @@ export function TodayPage({ go }: { go: (v: View, id?: string | null) => void })
       .then(([now, both]) => setRev({ now, prev: { ...both, totals: Object.fromEntries(Object.entries(both.totals).map(([k, v]) => [k, v - (now.totals as Record<string, number>)[k]])) as Revenue['totals'] } }))
       .catch(() => {});
   }, [office.id, range]);
+
+  const [texts, setTexts] = React.useState<{ received: number; sent: number; auto: number; sending: boolean; auto_reply: boolean } | null>(null);
+  React.useEffect(() => { setTexts(null); api.textSummary(office.id).then((r) => setTexts({ ...r.today, sending: r.sending, auto_reply: r.auto_reply })).catch(() => {}); }, [office.id]);
 
   const values = rev?.now.values || settings?.dental?.visit_values || {};
   const queue = React.useMemo(() => calls.filter(isOpen).sort((a, b) => Number(isUrgent(b)) - Number(isUrgent(a)) || b.started_at.localeCompare(a.started_at)), [calls]);
@@ -67,6 +70,17 @@ export function TodayPage({ go }: { go: (v: View, id?: string | null) => void })
           {queue.length > 4 && <button className="w-full px-4 py-2.5 text-left text-[13px] font-medium text-muted-foreground hover:bg-accent" onClick={() => go('calls')}>{queue.length - 4} more in Calls →</button>}
         </div>
       </div>
+
+      {/* Texts: their own small figure, never counted as calls, revenue or usage minutes */}
+      {texts && (texts.sending || texts.received + texts.sent > 0) && (
+        <button onClick={() => go('calls')} className="mt-3 flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-tile px-4 py-2.5 text-left text-[13px] hover:bg-accent">
+          <MessageSquare className="size-4 text-faint" />
+          <span className="font-semibold">Texts today</span>
+          <span><b className="tabular">{texts.received}</b> <span className="text-muted-foreground">received</span></span>
+          <span><b className="tabular">{texts.sent}</b> <span className="text-muted-foreground">sent{texts.auto ? ` (${texts.auto} automatic)` : ''}</span></span>
+          <span className="ml-auto text-xs text-faint">{texts.sending ? (texts.auto_reply ? 'Auto replies on' : 'Auto replies off') : 'Texting is off'} · not counted as calls</span>
+        </button>
+      )}
 
       {/* Headline + range */}
       <div className="mt-8 flex flex-wrap items-end justify-between gap-3">
@@ -119,7 +133,7 @@ function QueueRow({ c, value, onClick }: { c: CallRow; value?: number; onClick: 
         <div className="truncate text-[13px] text-muted-foreground">{reasonText(c)}</div>
       </div>
       <div className="hidden flex-none text-right text-xs text-muted-foreground sm:block">
-        <div>{c.callback_count ? `${c.callback_count} ${c.callback_count === 1 ? 'try' : 'tries'} · last ${ago(c.last_callback_at!)}` : `Called ${ago(c.started_at)}`}</div>
+        <div>{c.callback_count ? `${c.callback_count} ${c.callback_count === 1 ? 'try' : 'tries'} · last ${c.last_callback_result === 'texted' ? 'by text' : 'by call'} ${ago(c.last_callback_at!)}` : c.direction === 'sms' ? `Texted ${ago(c.last_text_at || c.started_at)}` : `Called ${ago(c.started_at)}`}</div>
         {!!value && <div className="font-semibold text-foreground tabular">~{money(value)}</div>}
       </div>
     </button>

@@ -97,7 +97,7 @@ function createRouter(deps) {
           return json(401, { error: 'unauthorized' });
         }
         const res = await handleIncomingSms({ params, deps, now: now() });
-        log.info('sms in', { action: res.action, reason: res.reason, ms: Date.now() - started }); // never the body or number
+        log.info('sms in', { action: res.action, reason: res.reason, auto: res.auto, auto_kind: res.auto_kind, ms: Date.now() - started }); // never the body or number
         // Empty TwiML: we never auto-reply (Twilio's own STOP/START/HELP handling answers keywords).
         return { status: 200, headers: { 'content-type': 'text/xml' }, body: '<?xml version="1.0" encoding="UTF-8"?><Response></Response>' };
       }

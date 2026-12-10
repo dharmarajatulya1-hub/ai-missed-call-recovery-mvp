@@ -21,7 +21,7 @@ const QUIET = { start: 8 * 60, end: 21 * 60 }; // 8 AM to 9 PM, recipient (offic
 
 function texting(office) {
   const t = office?.dental?.texting || {};
-  return { missed_call_textback: t.missed_call_textback === true, reminders: t.reminders === true };
+  return { missed_call_textback: t.missed_call_textback === true, reminders: t.reminders === true, auto_reply: t.auto_reply === true };
 }
 
 function sendingOn(env = {}, sms) {
@@ -114,15 +114,15 @@ async function runReminders({ deps, now = new Date() }) {
   return res;
 }
 
-/** Twilio REST sender over fetch (no SDK). */
+/** Twilio REST sender over fetch (no SDK). `from` (an office's own number on the same Twilio account) overrides SMS_FROM. */
 function createTwilioSender({ accountSid, authToken, from, fetchImpl = globalThis.fetch }) {
   if (!accountSid || !authToken || !from) return null;
   return {
-    async send({ to, body }) {
+    async send({ to, body, from: fromOverride }) {
       const res = await fetchImpl(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Messages.json`, {
         method: 'POST',
         headers: { Authorization: 'Basic ' + Buffer.from(`${accountSid}:${authToken}`).toString('base64'), 'content-type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ To: to, From: from, Body: body }).toString()
+        body: new URLSearchParams({ To: to, From: fromOverride || from, Body: body }).toString()
       });
       if (!res.ok) { const e = new Error(`twilio ${res.status}`); e.code = 'sms_failed'; throw e; }
       return res.json();
@@ -135,4 +135,4 @@ function createMemorySender() {
   return { sent, async send(m) { sent.push(m); return { sid: `SM${sent.length}` }; } };
 }
 
-module.exports = { maybeTextBack, sendReminders, runReminders, createTwilioSender, createMemorySender, textBackBody, reminderBody, texting, inQuietHours };
+module.exports = { maybeTextBack, sendReminders, runReminders, createTwilioSender, createMemorySender, textBackBody, reminderBody, texting, inQuietHours, sendingOn, QUIET };

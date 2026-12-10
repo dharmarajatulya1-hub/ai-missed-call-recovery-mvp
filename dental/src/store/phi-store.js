@@ -6,7 +6,9 @@
  *   upsertCall(retellCallId, patch)        getCall(retellCallId)
  *   addEvent(retellCallId, type, outcome, payload)
  *   putRef(retellCallId, ref, value)       getRef(retellCallId, ref)
- *   addMessage(msg)                        listMessages(officeId)
+ *   addMessage(msg)                        listMessages(officeId, { since }?)
+ *     texts: reason 'text_reply' (patient), 'text_out' (staff, sent_by = email), 'text_auto' (automated);
+ *     the outgoing ones carry send_status 'sent' | 'failed' (+ send_error)
  *   saveBooking(b) / updateBookingByAppointment(apptId, patch) / getBookingByAppointment(apptId)
  *   addConsent(c) / activeConsent(officeId, phone, channel, scope) / revokeConsent(officeId, phone, source)
  *   addOptOut(officeId, phone, channel, source) / isOptedOut(officeId, phone, channel)
@@ -25,8 +27,10 @@ const SCOPE_RANK = { appointments: 1, appointments_and_recall: 2, marketing: 3 }
 const FOLLOW_UP = ['none', 'open', 'booked', 'called_back', 'closed'];
 const LIST_COLUMNS = ['id', 'office_id', 'retell_call_id', 'direction', 'from_number', 'started_at', 'duration_seconds', 'caller_name',
   'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language', 'campaign_name', 'campaign_type',
-  'assigned_to', 'assigned_at', 'callback_count', 'last_callback_at', 'last_callback_result', 'last_text_at'];
-const CALLBACK_RESULTS = ['reached', 'no_answer', 'voicemail'];
+  'assigned_to', 'assigned_at', 'callback_count', 'last_callback_at', 'last_callback_result', 'last_text_at',
+  'last_text_out_at', 'last_auto_reply_at', 'ai_paused'];
+// 'texted' is logged by the server when staff send a text from the dashboard (src/sms/conversation.js), never by hand.
+const CALLBACK_RESULTS = ['reached', 'no_answer', 'voicemail', 'texted'];
 const LIST_CAP = 200; // notes and history are each capped; oldest drop first
 const capped = (list, entry) => [...(list || []), entry].slice(-LIST_CAP);
 const pick = (o, cols) => Object.fromEntries(cols.map((c) => [c, o[c] ?? null]));
@@ -49,7 +53,7 @@ function createMemoryPhiStore({ staff = [] } = {}) {
     async putRef(id, ref, value) { refs.set(`${id}:${ref}`, value); },
     async getRef(id, ref) { return refs.get(`${id}:${ref}`) || null; },
     async addMessage(m) { const row = { id: crypto.randomUUID(), status: 'new', created_at: new Date().toISOString(), ...m }; messages.push(row); return row; },
-    async listMessages(officeId) { return messages.filter((m) => m.office_id === officeId); },
+    async listMessages(officeId, { since } = {}) { return messages.filter((m) => m.office_id === officeId && (!since || m.created_at >= since)); },
     async saveBooking(b) { const row = { id: crypto.randomUUID(), ...b }; bookings.push(row); return row; },
     async updateBookingByAppointment(apptId, patch) {
       const b = bookings.find((x) => String(x.nexhealth_appointment_id) === String(apptId));
@@ -156,7 +160,8 @@ function createMemoryPhiStore({ staff = [] } = {}) {
  */
 const CALL_COLUMNS = new Set(['office_id', 'direction', 'from_number', 'to_number', 'started_at', 'ended_at', 'duration_seconds',
   'disconnection_reason', 'language', 'intent', 'outcome', 'emergency_tier', 'nexhealth_patient_id', 'summary', 'transcript',
-  'recording_s3_key', 'sentiment', 'metrics_counted', 'purge_after', 'caller_name', 'reason', 'follow_up_status', 'notes', 'history', 'last_text_at']);
+  'recording_s3_key', 'sentiment', 'metrics_counted', 'purge_after', 'caller_name', 'reason', 'follow_up_status', 'notes', 'history', 'last_text_at',
+  'last_text_out_at', 'last_auto_reply_at', 'ai_paused', 'auto_reply_count', 'auto_handoff_sent', 'auto_emergency_sent']);
 
 // Append one JSON entry (param $n) to a jsonb array column, keeping the newest LIST_CAP.
 const PG_APPEND = (col, n) => `(select coalesce(jsonb_agg(e order by i), '[]'::jsonb) from (select e, i from jsonb_array_elements(
@@ -178,9 +183,12 @@ function createPostgresPhiStore({ query }) {
     addEvent: (id, type, outcome, payload) => query('insert into phi.call_events (retell_call_id, type, outcome, payload) values ($1,$2,$3,$4)', [id, type, outcome, payload]),
     putRef: (id, ref, value) => query('insert into phi.call_refs (retell_call_id, ref, value) values ($1,$2,$3) on conflict do nothing', [id, ref, value]),
     getRef: async (id, ref) => (await one('select value from phi.call_refs where retell_call_id=$1 and ref=$2 and expires_at > now()', [id, ref]))?.value || null,
-    addMessage: (m) => one(`insert into phi.messages (office_id, retell_call_id, reason, urgency, caller_name, callback_number, note, preferred_language)
-      values ($1,$2,$3,$4,$5,$6,$7,$8) returning *`, [m.office_id, m.retell_call_id, m.reason, m.urgency, m.caller_name, m.callback_number, m.note, m.preferred_language]),
-    listMessages: async (officeId) => (await query('select * from phi.messages where office_id=$1 order by created_at desc', [officeId])).rows,
+    addMessage: (m) => one(`insert into phi.messages (office_id, retell_call_id, reason, urgency, caller_name, callback_number, note, preferred_language,
+        sent_by, send_status, send_error)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning *`, [m.office_id, m.retell_call_id, m.reason, m.urgency, m.caller_name, m.callback_number, m.note, m.preferred_language,
+      m.sent_by || null, m.send_status || null, m.send_error || null]),
+    listMessages: async (officeId, { since } = {}) => (await query('select * from phi.messages where office_id=$1 and ($2::timestamptz is null or created_at >= $2) order by created_at desc',
+      [officeId, since || null])).rows,
     saveBooking: (b) => one(`insert into phi.booking_attempts (office_id, retell_call_id, nexhealth_appointment_id, nexhealth_patient_id, appointment_kind, start_time, preferred_times, status,
         patient_name, callback_number, is_new_patient, insurance_carrier, reason)
       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning *`, [b.office_id, b.retell_call_id, b.nexhealth_appointment_id, b.nexhealth_patient_id, b.appointment_kind, b.start_time,
