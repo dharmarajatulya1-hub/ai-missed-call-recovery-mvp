@@ -66,6 +66,11 @@ async function handleCallEvent(payload, deps) {
     if (!existing?.outcome && (call.transcript || '').length < 20) {
       patch.outcome = call.direction === 'outbound' ? (call.disconnection_reason === 'voicemail_reached' ? 'voicemail' : 'no_answer') : 'abandoned';
     } else if (!existing?.outcome && call.disconnection_reason === 'voicemail_reached') patch.outcome = 'voicemail';
+    // A completed warm transfer: the team took the call live.
+    if (call.disconnection_reason === 'call_transfer' && (!existing?.outcome || existing.outcome === 'transferred')) {
+      patch.outcome = 'transferred';
+      if (!existing?.follow_up_status || existing.follow_up_status === 'none') patch.follow_up_status = 'none';
+    }
     const row = await phi.upsertCall(id, patch);
     if (call.metadata?.campaign_id) {
       try { await handleOutreachCallEnded(call, row, deps, deps.now ? deps.now() : new Date()); }

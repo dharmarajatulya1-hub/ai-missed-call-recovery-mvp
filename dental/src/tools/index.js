@@ -281,6 +281,33 @@ const handlers = {
     return { ok: true, ...result };
   },
 
+  // "Can I talk to someone?" Transfers only while the office is open and the office has
+  // switched staff transfers on with a number; otherwise the agent takes a message.
+  // One attempt per call, so a ringing-out desk line never loops.
+  async transfer_to_staff(args, ctx) {
+    const { office, callId, phi, now } = ctx;
+    const { isOpen } = require('../lib/time');
+    const d = office.dental || {}; const st = d.staff_transfer || {};
+    const number = toE164(st.number || d.office_transfer_number);
+    const open = isOpen(office.business_hours, office.timezone, now());
+    const summary = String(args.summary || '').slice(0, 160);
+    const tried = await phi.getRef(callId, 'staff_transfer_tried');
+    const call = await phi.getCall(callId);
+    const patch = { reason: call?.reason || `Asked for a person${summary ? `: ${summary}` : ''}`.slice(0, 80) };
+    if (args.caller_name && !call?.caller_name) patch.caller_name = String(args.caller_name).slice(0, 80);
+    let result;
+    if (tried) result = { action: 'take_message', say: 'The transfer did not connect. Apologize once, take a message with urgency high, and say the team will call back soon.' };
+    else if (!st.enabled || !number) result = { action: 'take_message', say: 'Take a message with urgency high and say the team will call back soon.' };
+    else if (!open) result = { action: 'take_message', say: 'The office is closed. Take a message with urgency high and say the team will call back when the office opens.' };
+    else {
+      await phi.putRef(callId, 'staff_transfer_tried', true);
+      result = { action: 'transfer', transfer_number: number };
+    }
+    await phi.upsertCall(callId, patch);
+    await phi.addEvent(callId, 'tool.transfer_to_staff', result.action, {});
+    return { ok: true, ...result };
+  },
+
   async take_message(args, ctx) {
     const { office, callId, phi } = ctx;
     const call = await phi.getCall(callId);

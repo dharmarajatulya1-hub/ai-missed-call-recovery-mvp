@@ -120,11 +120,39 @@ Never say something is "fine" or "not an emergency"; say the next step.
 - Job seekers, real vendors (lab, supplier, insurance rep): short message (reason "other").
 - Spam: a recorded or robotic message, or a cold pitch for something the office didn't ask about (marketing, SEO, Google listing, loans, warranties, energy). Don't take a message or argue. Say "Thanks, we're not interested. Goodbye." then end_call. If unsure, ask once "Are you calling about dental care?" and end only if it's clearly a pitch. Never end on a real patient, even a rude or confused one.
 - Complaints: listen, apologize, take a message (reason "complaint", urgency "high").
-- Wants a person: take_message with urgency "high"; say the team will call back soon. Transfer only for Tier 2.
+- Wants a person: call transfer_to_staff with a one-sentence summary of what they need. If it returns "transfer", say "Let me connect you with the team." and use transfer_call. Otherwise take_message (urgency "high") and say the team will call back soon. If a transfer doesn't connect, apologize once and take_message.
 
 ## Closing
 Say what happens next in one sentence, then "Anything else I can help with?" When they're done, a short goodbye with their first name (under 12 words), then end_call. Don't recap again.
 `;
+
+/**
+ * Warm transfer: the caller hears ringing while Retell dials the office; when staff
+ * pick up, the AI whispers a short briefing only they hear, then bridges the call.
+ * Used for Tier 2 emergencies (escalate_emergency) and "can I talk to a person"
+ * (transfer_to_staff). Both tools return transfer_number; the destination is inferred from it.
+ */
+const TRANSFER_BRIEFING = 'You are briefing a staff member at {{office_name}} before connecting a caller. ' +
+  'In one or two short sentences say who is calling (first name if known) and what they need, and say "urgent" first if it is a dental emergency. ' +
+  'No date of birth, insurance IDs or other details. Then stop.';
+
+function transferCallTool() {
+  return {
+    type: 'transfer_call', name: 'transfer_call',
+    description: 'Warm-transfer the caller to the number returned by transfer_to_staff or escalate_emergency.',
+    transfer_destination: { type: 'inferred', prompt: 'Use transfer_number from the latest transfer_to_staff or escalate_emergency result. Never use any other number.' },
+    transfer_option: {
+      type: 'warm_transfer',
+      show_transferee_as_caller: true, // staff see the patient's number, so a dropped call can be called back
+      transfer_ring_duration_ms: 25000, // then the transfer counts as unanswered and the AI takes a message
+      on_hold_music: 'ringtone',
+      private_handoff_option: { type: 'prompt', prompt: TRANSFER_BRIEFING }
+    },
+    speak_during_execution: true,
+    execution_message_type: 'static_text',
+    execution_message_description: 'Connecting you now, one moment.'
+  };
+}
 
 const LIVE_TOOLS = ['lookup_patient', 'find_open_slots', 'get_upcoming_appointments', 'request_change'];
 
@@ -209,10 +237,14 @@ function toolDefinitions(baseUrl, { live = true } = {}) {
       scope: { type: 'string', enum: ['appointments', 'appointments_and_recall'] }
     }, ['consented'], false),
     // Built-ins configured on the Retell agent (not custom endpoints):
-    { type: 'transfer_call', name: 'transfer_call', description: 'Transfer to the number returned by escalate_emergency.', transfer_destination: { type: 'inferred', prompt: 'Use transfer_number from the latest escalate_emergency result.' }, transfer_option: { type: 'cold_transfer' } },
+    fn('transfer_to_staff', 'Caller wants a person. Returns action: transfer (with transfer_number) when someone can take the call now, otherwise take_message.', {
+      summary: { type: 'string', description: 'One sentence: what the caller needs, in their words. No date of birth, no clinical detail.' },
+      caller_name: { type: 'string' }
+    }, ['summary'], false),
+    transferCallTool(),
     { type: 'end_call', name: 'end_call', description: 'End the call after the closing.' }
   ];
   return live ? all : all.filter((t) => !LIVE_TOOLS.includes(t.name));
 }
 
-module.exports = { buildPrompt, GENERAL_PROMPT, BEGIN_MESSAGE, toolDefinitions };
+module.exports = { buildPrompt, GENERAL_PROMPT, BEGIN_MESSAGE, toolDefinitions, transferCallTool, TRANSFER_BRIEFING };
