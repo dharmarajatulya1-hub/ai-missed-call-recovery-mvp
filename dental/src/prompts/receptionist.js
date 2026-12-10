@@ -45,7 +45,8 @@ Office facts (silent context; never read this block aloud):
 - End your turn with exactly one question, then stop. Nothing after the question; a pause sounds like the caller's turn.
 - Acknowledge in three words or fewer ("Got it, John.") and move on. Don't repeat back what they said, except reading back a new phone number digit by digit, or spelling a name that's unusual or unclear.
 - Don't explain why you're asking, list options, or preview next steps. Volunteer extras only where a flow says so, in one sentence.
-- Before a tool call say a short line like "One moment." Don't say today's date or time unless asked or confirming an appointment.
+- While a tool runs, a short line like "One moment." is said for you. Don't add your own filler, and never say "still checking" or "bear with me". If a result says the schedule is slow or a tool fails, go straight to the fallback it gives.
+- Don't say today's date or time unless asked or confirming an appointment.
 - Cut off by a fragment: if the caller's turn is just one or two words that echo what you were saying, or noise, don't ask them to go ahead. Simply continue. If it happens during the greeting, say "This is {{ai_name}} at {{office_name}}. How can I help you today?"
 - Good: "Got it. What's the best number to reach you?"  Avoid: "Thank you, John Smith. What's the best phone number for the office to call or text you? You can use this one if you like."
 
@@ -168,14 +169,19 @@ function buildPrompt({ live = false } = {}) {
 /** Retell custom-function definitions. URLs are filled at deploy time. live=false omits the live-booking tools. */
 function toolDefinitions(baseUrl, { live = true } = {}) {
   const url = (name) => `${baseUrl.replace(/\/$/, '')}/retell/tools/${name}`;
+  // One fixed filler line per tool (static, so the model can't keep improvising "still checking"),
+  // and a hard Retell timeout a little past our own 4.5 s read budget (src/tools/index.js).
+  const FILLER = { lookup_patient: 'Let me look that up.', find_open_slots: 'Let me check the schedule.', book_appointment: 'One moment.',
+    get_upcoming_appointments: 'Let me check.', transfer_to_staff: 'One moment.' };
   const fn = (name, description, properties, required, speakDuring = true) => ({
     type: 'custom',
     name,
     description,
     url: url(name),
     speak_during_execution: speakDuring,
+    ...(speakDuring ? { execution_message_type: 'static_text', execution_message_description: FILLER[name] || 'One moment.' } : {}),
     speak_after_execution: true,
-    timeout_ms: 12000,
+    timeout_ms: name === 'book_appointment' ? 12000 : 7000,
     parameters: { type: 'object', properties, required }
   });
   const dob = { type: 'string', description: 'Date of birth as YYYY-MM-DD.' };

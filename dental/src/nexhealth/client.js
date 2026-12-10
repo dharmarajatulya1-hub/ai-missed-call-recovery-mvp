@@ -31,12 +31,14 @@
 const DEFAULT_BASE = 'https://nexhealth.info';
 
 class NexHealthClient {
-  constructor({ apiKey, baseUrl = DEFAULT_BASE, apiVersion = 'v3.0.0', fetchImpl = globalThis.fetch } = {}) {
+  constructor({ apiKey, baseUrl = DEFAULT_BASE, apiVersion = 'v3.0.0', fetchImpl = globalThis.fetch, timeoutMs = 6000 } = {}) {
     if (!apiKey) throw new Error('NEXHEALTH_API_KEY missing');
     this.apiKey = apiKey;
     this.baseUrl = baseUrl;
     this.apiVersion = apiVersion;
     this.fetch = fetchImpl;
+    // Per request. A caller is waiting in silence while this runs, so give up early (code 'timeout').
+    this.timeoutMs = timeoutMs;
     this.token = null;
     this.tokenExpiresAt = 0;
   }
@@ -61,15 +63,23 @@ class NexHealthClient {
       if (Array.isArray(v)) v.forEach((x) => url.searchParams.append(`${k}[]`, String(x)));
       else url.searchParams.set(k, String(v));
     }
-    const res = await this.fetch(url, {
-      method,
-      headers: {
-        'Content-Type': 'application/json',
-        'Nex-Api-Version': this.apiVersion,
-        Authorization: `Bearer ${await this._token()}`
-      },
-      body: body ? JSON.stringify(body) : undefined
-    });
+    const token = await this._token();
+    let res;
+    try {
+      res = await this.fetch(url, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          'Nex-Api-Version': this.apiVersion,
+          Authorization: `Bearer ${token}`
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(this.timeoutMs)
+      });
+    } catch (e) {
+      if (e.name === 'TimeoutError' || e.name === 'AbortError') throw new NexHealthError('timeout', 0);
+      throw e;
+    }
     const json = await res.json().catch(() => ({}));
     if (!res.ok || json.code === false) {
       const msg = Array.isArray(json?.error) ? json.error[0] : json?.error;
