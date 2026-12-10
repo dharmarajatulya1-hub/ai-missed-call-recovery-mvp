@@ -151,6 +151,10 @@ aws iam put-role-policy --role-name "$ROLE" --policy-name "$PREFIX-data" --polic
    {\"Sid\":\"OwnLogs\",\"Effect\":\"Allow\",\"Action\":[\"logs:CreateLogStream\",\"logs:PutLogEvents\"],\"Resource\":\"$LG:*\"}]}"
 
 # ---------- Lambda ----------
+# The dashboard at /app is a built React bundle (web/ -> src/dashboard/web-dist). Build it fresh so the zip
+# always carries the page that matches this code; without it /app falls back to the classic page.
+log "Building the dashboard bundle"
+npm run --silent build:web
 ZIP=$(mktemp -d)/fn.zip
 zip -qr "$ZIP" src package.json -x '*.test.js'
 ROLE_ARN="arn:aws:iam::$ACCOUNT:role/$ROLE"

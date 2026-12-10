@@ -6,3 +6,4 @@ nexhealth-office.json
 src/dashboard/web-dist/
 web/node_modules/
 !web/package-lock.json
+*.tsbuildinfo

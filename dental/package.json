@@ -13,6 +13,7 @@
     "print-agent": "node scripts/print-retell-agent.js",
     "demo:dashboard": "node scripts/demo-dashboard.js",
     "test:dynamo": "DENTAL_PHI=dynamo-memory node --test test/*.test.js",
-    "stedi:sandbox": "node scripts/stedi-sandbox-check.js"
+    "stedi:sandbox": "node scripts/stedi-sandbox-check.js",
+    "build:web": "npm --prefix web ci --no-audit --no-fund && npm --prefix web run check"
   }
 }

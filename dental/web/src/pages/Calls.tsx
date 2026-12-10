@@ -1,0 +1,317 @@
+import * as React from 'react';
+import { ArrowLeft, Bell, CalendarCheck, Check, ChevronDown, Clock, Hand, Mic, Moon, Phone, PhoneCall, Search, StickyNote, UserCheck, X } from 'lucide-react';
+import { api, type CallDetail, type CallRow, type FollowUp } from '@/lib/api';
+import { useApp, type View } from '@/lib/store';
+import { useToast } from '@/components/toast';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { Skeleton } from '@/components/ui/skeleton';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Box, Empty, Initials, Kbd, KV, Pill, Section } from '@/components/bits';
+import { ago, bookingState, callerName, fmtDur, fmtPhone, fmtTime, fmtWhen, historyText, isOpen, isUrgent, KIND_LABEL, kindOf, money, parseTranscript, reasonText, STATUS, who, dayLabel } from '@/lib/format';
+import { cn } from '@/lib/utils';
+
+type Tab = 'todo' | 'mine' | 'handled' | 'all';
+const TABS: Record<Tab, string> = { todo: 'To do', mine: 'Mine', handled: 'Handled', all: 'All' };
+
+export function CallsPage({ id, go }: { id: string | null; go: (v: View, id?: string | null) => void }) {
+  const { calls, callsLoaded, me } = useApp();
+  const [tab, setTab] = React.useState<Tab>('todo');
+  const [q, setQ] = React.useState('');
+
+  const counts = {
+    todo: calls.filter(isOpen).length,
+    mine: calls.filter((c) => c.assigned_to === me.email && isOpen(c)).length,
+    handled: calls.filter((c) => !isOpen(c)).length,
+    all: calls.length
+  };
+  const list = React.useMemo(() => {
+    let l = tab === 'todo' ? calls.filter(isOpen) : tab === 'mine' ? calls.filter((c) => c.assigned_to === me.email && isOpen(c)) : tab === 'handled' ? calls.filter((c) => !isOpen(c)) : calls;
+    if (tab === 'todo' || tab === 'mine') l = [...l].sort((a, b) => Number(isUrgent(b)) - Number(isUrgent(a)) || b.started_at.localeCompare(a.started_at));
+    const s = q.trim().toLowerCase();
+    if (s) l = l.filter((c) => [c.caller_name, c.reason, c.summary, c.from_number, fmtPhone(c.from_number)].some((x) => (x || '').toLowerCase().includes(s)));
+    return l;
+  }, [calls, tab, q, me.email]);
+
+  // Keyboard: j/k or ↑/↓ to move through the list.
+  React.useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.closest('input,textarea,[role=dialog],[role=menu]') || e.metaKey || e.ctrlKey) return;
+      const i = list.findIndex((c) => c.id === id);
+      if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); const n = list[Math.min(list.length - 1, i + 1)]; if (n) go('calls', n.id); }
+      if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); const n = list[Math.max(0, i - 1)]; if (n) go('calls', n.id); }
+      if (e.key === 'Escape' && id) go('calls');
+    };
+    addEventListener('keydown', on); return () => removeEventListener('keydown', on);
+  }, [list, id]);
+
+  return (
+    <div className="flex h-full min-h-0">
+      <div className={cn('flex w-full flex-col border-r md:w-[376px] md:flex-none', id && 'hidden md:flex')}>
+        <div className="flex-none space-y-2.5 border-b p-3">
+          <div className="flex gap-1">
+            {(Object.keys(TABS) as Tab[]).map((t) => (
+              <button key={t} onClick={() => setTab(t)} className={cn('flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium', tab === t ? 'bg-sel text-foreground' : 'text-muted-foreground hover:text-foreground')}>
+                {TABS[t]}<span className="text-xs text-faint tabular">{counts[t]}</span>
+              </button>
+            ))}
+          </div>
+          <div className="relative"><Search className="absolute left-2.5 top-2.5 size-4 text-faint" /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, number, reason" className="pl-8" /></div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {!callsLoaded && [0, 1, 2, 3, 4].map((i) => <div key={i} className="flex gap-3 border-b p-3"><Skeleton className="size-9 rounded-full" /><div className="flex-1 space-y-2"><Skeleton className="h-4 w-1/2" /><Skeleton className="h-3 w-3/4" /></div></div>)}
+          {callsLoaded && !list.length && <Empty icon={<Check className="size-5" />} title={tab === 'todo' ? 'Nothing waiting on you' : tab === 'mine' ? 'No calls assigned to you' : 'No calls here'}>{q ? 'Try a different search.' : undefined}</Empty>}
+          {list.map((c, i) => {
+            const prev = list[i - 1];
+            const showDay = tab !== 'todo' && tab !== 'mine' && (!prev || dayLabel(prev.started_at) !== dayLabel(c.started_at));
+            return (
+              <React.Fragment key={c.id}>
+                {showDay && <div className="sticky top-0 z-10 bg-surface/95 px-3 pb-1 pt-3 text-xs font-semibold text-faint backdrop-blur">{dayLabel(c.started_at)}</div>}
+                <Row c={c} active={c.id === id} me={me.email} onClick={() => go('calls', c.id)} />
+              </React.Fragment>
+            );
+          })}
+        </div>
+        <div className="hidden flex-none items-center gap-3 border-t px-3 py-2 text-xs text-faint md:flex"><Kbd>J</Kbd><Kbd>K</Kbd> move <Kbd>Esc</Kbd> close</div>
+      </div>
+      <div className={cn('min-w-0 flex-1', !id && 'hidden md:block')}>
+        {id ? <Detail key={id} id={id} go={go} /> : <div className="grid h-full place-items-center text-muted-foreground"><div className="text-center"><PhoneCall className="mx-auto mb-2 size-6 text-faint" />Pick a call to see what happened.</div></div>}
+      </div>
+    </div>
+  );
+}
+
+function Row({ c, active, onClick, me }: { c: CallRow; active: boolean; onClick: () => void; me: string }) {
+  const st = STATUS[(c.follow_up_status || 'none') as FollowUp];
+  const afterHours = new Date(c.started_at).getHours() >= 18 || new Date(c.started_at).getHours() < 8 || [0, 6].includes(new Date(c.started_at).getDay());
+  return (
+    <button onClick={onClick} className={cn('flex w-full gap-3 border-b px-3 py-3 text-left transition-colors', active ? 'bg-sel' : 'hover:bg-accent')}>
+      <Initials name={callerName(c)} urgent={isUrgent(c)} />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5">
+          <span className="truncate font-semibold">{callerName(c)}</span>
+          {isUrgent(c) && <Pill tone="red">Urgent</Pill>}
+          <span className="ml-auto flex-none text-xs text-faint tabular">{fmtWhen(c.started_at)}</span>
+        </div>
+        <div className="truncate text-[13px] text-muted-foreground">{reasonText(c)}</div>
+        <div className="mt-1.5 flex flex-wrap items-center gap-1">
+          <Pill tone={st.tone} dot>{st.label}</Pill>
+          {c.assigned_to && <Pill outline>{c.assigned_to === me ? 'Yours' : c.assigned_to.split('@')[0]}</Pill>}
+          {!!c.callback_count && <Pill outline>{c.callback_count} {c.callback_count === 1 ? 'try' : 'tries'}</Pill>}
+          {c.direction === 'outbound' && <Pill outline>Outreach</Pill>}
+          {afterHours && c.direction !== 'outbound' && <Pill outline><Moon className="size-3" />After hours</Pill>}
+          {c.duration_seconds != null && <span className="ml-auto text-xs text-faint tabular">{fmtDur(c.duration_seconds)}</span>}
+        </div>
+      </div>
+    </button>
+  );
+}
+
+function Detail({ id, go }: { id: string; go: (v: View, id?: string | null) => void }) {
+  const { calls, patchCall, me, settings } = useApp();
+  const toast = useToast();
+  const [d, setD] = React.useState<CallDetail | null>(null);
+  const [err, setErr] = React.useState(false);
+  const load = React.useCallback(() => api.call(id).then(setD).catch(() => setErr(true)), [id]);
+  React.useEffect(() => { load(); }, [load]);
+
+  if (err) return <Empty title="Could not load this call">It may belong to another office, or your connection dropped.</Empty>;
+  if (!d) return <div className="space-y-4 p-6"><Skeleton className="h-8 w-60" /><Skeleton className="h-10 w-full" /><Skeleton className="h-40 w-full" /></div>;
+  const c = d.call;
+  const row = calls.find((x) => x.id === id);
+  const status = (row?.follow_up_status ?? c.follow_up_status ?? 'none') as FollowUp;
+  const assigned = row?.assigned_to ?? c.assigned_to;
+  const tries = row?.callback_count ?? c.callback_count;
+  const lastTry = row?.last_callback_at ?? c.last_callback_at;
+  const lastResult = row?.last_callback_result ?? c.last_callback_result;
+  const earlier = c.from_number ? calls.filter((x) => x.from_number === c.from_number && x.id !== id).slice(0, 5) : [];
+  const value = settings?.dental?.visit_values?.[kindOf(c)];
+
+  const setStatus = async (s: FollowUp) => {
+    const before = status;
+    patchCall(id, { follow_up_status: s });
+    try {
+      await api.followUp(id, s);
+      toast(`Marked ${STATUS[s].label.toLowerCase()}`, { undo: () => { patchCall(id, { follow_up_status: before }); api.followUp(id, before).then(load).catch(() => toast('Could not undo', { error: true })); } });
+      load();
+    } catch { patchCall(id, { follow_up_status: before }); toast('Could not save. Try again.', { error: true }); }
+  };
+  const assign = async (to: 'me' | null) => {
+    try { const r = await api.assign(id, to); patchCall(id, { assigned_to: r.assigned_to }); toast(to ? 'This call is yours' : 'Let go of this call'); load(); }
+    catch { toast('Could not save. Try again.', { error: true }); }
+  };
+  const logTry = async (result: 'reached' | 'no_answer' | 'voicemail') => {
+    try {
+      const r = await api.callback(id, result);
+      patchCall(id, { callback_count: r.callback_count, last_callback_at: r.last_callback_at, last_callback_result: r.last_callback_result });
+      toast(result === 'reached' ? 'Logged: reached them' : result === 'voicemail' ? 'Logged: left a voicemail' : 'Logged: no answer');
+      load();
+    } catch { toast('Could not save. Try again.', { error: true }); }
+  };
+
+  const turns = parseTranscript(c.transcript);
+  return (
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto grid max-w-[1100px] gap-6 px-4 py-5 md:px-7 xl:grid-cols-[minmax(0,1fr)_280px]">
+        <div className="min-w-0">
+          <button className="mb-3 flex items-center gap-1 text-[13px] text-muted-foreground md:hidden" onClick={() => go('calls')}><ArrowLeft className="size-4" />All calls</button>
+          <div className="flex items-start gap-3">
+            <Initials name={callerName(c)} urgent={isUrgent(c)} size="lg" />
+            <div className="min-w-0 flex-1">
+              <h2 className="flex flex-wrap items-center gap-2 text-[19px] font-bold tracking-tight">{callerName(c)}{isUrgent(c) && <Pill tone="red">Urgent{c.emergency_tier ? ` · tier ${c.emergency_tier}` : ''}</Pill>}</h2>
+              <div className="text-[13px] text-muted-foreground">{fmtPhone(c.from_number)}{c.from_number && ' · '}{fmtWhen(c.started_at)}{c.duration_seconds != null && ` · ${fmtDur(c.duration_seconds)}`}{c.direction === 'outbound' && ' · outreach call'}</div>
+            </div>
+          </div>
+
+          {/* Action bar */}
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            {c.from_number && <Button asChild size="sm"><a href={`tel:${c.from_number}`}><Phone /> Call {fmtPhone(c.from_number)}</a></Button>}
+            {status === 'open' ? <>
+              <Button size="sm" variant="outline" onClick={() => setStatus('booked')}><CalendarCheck className="text-green" /> Booked</Button>
+              <Button size="sm" variant="outline" onClick={() => setStatus('called_back')}><PhoneCall className="text-blue" /> Called back</Button>
+              <Button size="sm" variant="outline" onClick={() => setStatus('closed')}><X /> No action needed</Button>
+            </> : <>
+              <Pill tone={STATUS[status].tone} dot className="h-8 px-2.5 text-[13px]">{STATUS[status].label}</Pill>
+              <Button size="sm" variant="ghost" onClick={() => setStatus('open')}>Reopen</Button>
+            </>}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild><Button size="sm" variant="outline"><Clock /> Log a try <ChevronDown className="opacity-60" /></Button></DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">I called them back and…</DropdownMenuLabel>
+                <DropdownMenuItem onSelect={() => logTry('reached')}>Reached them</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => logTry('no_answer')}>No answer</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => logTry('voicemail')}>Left a voicemail</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            {assigned === me.email
+              ? <Button size="sm" variant="ghost" onClick={() => assign(null)}><UserCheck className="text-brand" /> Yours · let go</Button>
+              : <Button size="sm" variant="ghost" onClick={() => assign('me')}><Hand /> {assigned ? `Take from ${assigned.split('@')[0]}` : 'Take this call'}</Button>}
+          </div>
+          {(!!tries || value) && (
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              {!!tries && <span>{tries} call-back {tries === 1 ? 'try' : 'tries'} · last {ago(lastTry!)} ({({ reached: 'reached', no_answer: 'no answer', voicemail: 'voicemail' } as Record<string, string>)[lastResult || ''] || lastResult})</span>}
+              {!!value && isOpen({ follow_up_status: status }) && <span>Potential visit ≈ {money(value)} ({KIND_LABEL[kindOf(c)]})</span>}
+            </div>
+          )}
+
+          {isUrgent(c) && status === 'open' && (
+            <div className="mt-4 flex gap-2.5 rounded-xl bg-red-soft p-3 text-[13.5px] text-red"><Bell className="mt-0.5 size-4 flex-none" /><div><b>Urgent.</b> The on-call dentist was alerted during the call. Make sure someone has called this patient back.</div></div>
+          )}
+
+          <Section title="What happened">
+            <Box><p className="text-[14.5px] leading-relaxed">{c.summary || 'No summary yet. It appears a minute or two after the call ends.'}</p>
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                <Pill outline>{reasonText(c)}</Pill>
+                {c.language && c.language !== 'en' && <Pill outline>{c.language === 'es' ? 'Spanish' : c.language}</Pill>}
+                {c.campaign_name && <Pill outline>{c.campaign_name}</Pill>}
+              </div>
+            </Box>
+          </Section>
+
+          {d.requests.map((r) => {
+            const b = bookingState(r);
+            return (
+              <Section key={r.id} title="Visit" icon={<CalendarCheck className="size-3.5" />}>
+                <Box>
+                  <div className="mb-3 flex flex-wrap items-center gap-2"><Pill tone={b.tone} dot>{b.label}</Pill><span className="text-xs text-muted-foreground">{b.detail}</span></div>
+                  <KV rows={([
+                    ['Patient', r.patient_name || '—'],
+                    ['Visit', (r.appointment_kind && KIND_LABEL[r.appointment_kind]) || r.reason || '—'],
+                    r.start_time ? ['Time', new Date(r.start_time).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })] : ['Prefers', (r.preferred_times || []).join(', ') || '—'],
+                    ['Patient type', r.is_new_patient ? 'New patient' : r.is_new_patient === false ? 'Existing patient' : '—'],
+                    ['Insurance', r.insurance_carrier || '—'],
+                    ['Call back at', fmtPhone(r.callback_number) || '—']
+                  ] as [string, React.ReactNode][])} />
+                </Box>
+              </Section>
+            );
+          })}
+
+          {d.messages.map((m) => (
+            <Section key={m.id} title="Message for the team" icon={<StickyNote className="size-3.5" />}>
+              <Box><p>{m.note || m.reason || '—'}</p>{m.callback_number && <p className="mt-1 text-[13px] text-muted-foreground">Call back at {fmtPhone(m.callback_number)}</p>}</Box>
+            </Section>
+          ))}
+
+          {c.has_recording && <Recording id={id} />}
+
+          <Section title="Transcript">
+            {turns.length ? (
+              <div className="space-y-3">
+                {turns.map((t, i) => (
+                  <div key={i} className={cn('flex gap-3', t.who === 'caller' && 'flex-row-reverse')}>
+                    <div className={cn('max-w-[78%] rounded-2xl px-3.5 py-2 text-[14px] leading-relaxed', t.who === 'ai' ? 'rounded-tl-md bg-tile' : 'rounded-tr-md bg-brand-soft')}>
+                      <div className="mb-0.5 text-[11px] font-semibold text-faint">{t.who === 'ai' ? (settings?.dental?.ai_name || 'AI') : 'Caller'}</div>{t.text}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : <p className="text-[13px] text-muted-foreground">No transcript for this call.</p>}
+          </Section>
+        </div>
+
+        {/* Right rail */}
+        <div className="space-y-1 xl:border-l xl:pl-6">
+          <Notes id={id} notes={d.notes} reload={load} />
+          <Section title="Activity">
+            {d.history.length ? (
+              <ol className="space-y-2 text-[13px]">
+                {[...d.history].reverse().map((h, i) => <li key={i} className="flex gap-2"><i className="mt-1.5 size-1.5 flex-none rounded-full bg-faint" /><span><b className="font-semibold">{who(h.by, me.email)}</b> · {historyText(h.action).toLowerCase()} <span className="text-faint">{ago(h.at)}</span></span></li>)}
+              </ol>
+            ) : <p className="text-[13px] text-muted-foreground">Nobody has acted on this call yet.</p>}
+          </Section>
+          {earlier.length > 0 && (
+            <Section title="Earlier calls from this number">
+              <div className="space-y-1">{earlier.map((e) => (
+                <button key={e.id} onClick={() => go('calls', e.id)} className="block w-full rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-accent">
+                  <div className="font-medium">{reasonText(e)}</div><div className="text-xs text-muted-foreground">{fmtWhen(e.started_at)}</div>
+                </button>))}
+              </div>
+            </Section>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Recording({ id }: { id: string }) {
+  const [url, setUrl] = React.useState<string | null>(null);
+  const [failed, setFailed] = React.useState(false);
+  const [rate, setRate] = React.useState(1);
+  const ref = React.useRef<HTMLAudioElement>(null);
+  const load = () => api.recording(id).then((r) => setUrl(r.url)).catch(() => setFailed(true));
+  React.useEffect(() => { if (ref.current) ref.current.playbackRate = rate; }, [rate, url]);
+  return (
+    <Section title="Recording" icon={<Mic className="size-3.5" />}>
+      <Box className="flex flex-wrap items-center gap-3">
+        {url ? <audio ref={ref} src={url} controls autoPlay className="h-9 min-w-0 flex-1" />
+          : failed ? <span className="text-[13px] text-muted-foreground">The recording is not available.</span>
+          : <Button size="sm" variant="outline" onClick={load}><Mic /> Play recording</Button>}
+        {url && <div className="flex gap-0.5">{[1, 1.5, 2].map((r) => <button key={r} onClick={() => setRate(r)} className={cn('h-7 rounded-md px-2 text-xs font-semibold', rate === r ? 'bg-sel' : 'text-muted-foreground')}>{r}×</button>)}</div>}
+      </Box>
+    </Section>
+  );
+}
+
+function Notes({ id, notes, reload }: { id: string; notes: CallDetail['notes']; reload: () => void }) {
+  const { me } = useApp();
+  const toast = useToast();
+  const [text, setText] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  const save = async () => {
+    if (!text.trim()) return; setBusy(true);
+    try { await api.note(id, text.trim()); setText(''); reload(); } catch { toast('Could not save the note', { error: true }); } finally { setBusy(false); }
+  };
+  return (
+    <Section title="Notes" className="xl:mt-0">
+      <div className="space-y-2">
+        {notes.map((n) => <div key={n.id} className="rounded-lg bg-tile px-3 py-2 text-[13.5px]"><p className="whitespace-pre-wrap">{n.text}</p><div className="mt-1 text-[11.5px] text-faint">{who(n.by, me.email)} · {fmtTime(n.at)} {dayLabel(n.at) !== 'Today' && dayLabel(n.at)}</div></div>)}
+        <Textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Add a note for the team (no card numbers)" rows={2} maxLength={1000}
+          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) save(); }} />
+        {text.trim() && <Button size="sm" onClick={save} disabled={busy}>Save note</Button>}
+      </div>
+    </Section>
+  );
+}
