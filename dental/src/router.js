@@ -125,12 +125,26 @@ function nexHealthAuthorized(req, env) {
 async function handleNexHealthEvent(evt, { phi }) {
   const name = evt?.event_name || evt?.event || '';
   const apptId = evt?.data?.appointment?.id ?? evt?.data?.appointment_id ?? evt?.data?.appt?.id;
-  if (!apptId || !name.startsWith('appointment_insertion')) return;
+  if (!apptId) return;
+  if (name.startsWith('appointment_updated')) return handleChangeResult(name, apptId, phi);
+  if (!name.startsWith('appointment_insertion')) return;
   if (name === 'appointment_insertion.complete') await phi.updateBookingByAppointment(apptId, { status: 'confirmed' });
   else {
     const reason = name.endsWith('.timed_out') ? 'pms_write_timed_out' : name.endsWith('.incomplete') ? 'pms_write_incomplete' : 'pms_write_failed';
     await phi.updateBookingByAppointment(apptId, { status: 'failed', failure_reason: reason });
   }
+}
+
+// A cancel or move the AI sent (change_appointment, keyed `change:<id>`). Only failures need anyone:
+// the caller was told it was sent, so the desk must call them.
+async function handleChangeResult(name, apptId, phi) {
+  const change = await phi.getBookingByAppointment(`change:${apptId}`);
+  if (!change) return; // a change made by the office itself
+  if (name === 'appointment_updated') { await phi.updateBookingByAppointment(`change:${apptId}`, { status: 'confirmed' }); return; }
+  await phi.updateBookingByAppointment(`change:${apptId}`, { status: 'failed', failure_reason: 'pms_change_failed' });
+  await phi.addMessage({ office_id: change.office_id, retell_call_id: change.retell_call_id, reason: 'callback', urgency: 'high',
+    note: `The ${change.appointment_kind === 'cancel' ? 'cancellation' : 'reschedule'} did not reach the schedule. Please update it and call the patient.` });
+  if (change.retell_call_id) await phi.upsertCall(change.retell_call_id, { follow_up_status: 'open' });
 }
 
 module.exports = { createRouter, handleNexHealthEvent, nexHealthSignature };

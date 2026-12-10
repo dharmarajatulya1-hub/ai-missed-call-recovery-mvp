@@ -142,6 +142,18 @@ class NexHealthClient {
       .then((r) => r.data?.appt || r.data);
   }
 
+  /**
+   * PATCH /appointments/{id}?subdomain  { appt: {...} }  (docs: "Edit appointment").
+   * Cancel: { cancelled: true } (allowed before the appointment has a foreign_id).
+   * Move: { start_time, end_time[, operatory_id] }, both times together; written back only to
+   * Denticon, Dentrix, Dentrix Enterprise, Eaglesoft and Open Dental (others: 400). The provider
+   * can't be changed. 2xx = accepted; the PMS result arrives as appointment_updated[.failed|.timed_out|.incomplete].
+   */
+  updateAppointment(loc, id, appt) {
+    return this._req('PATCH', `/appointments/${encodeURIComponent(id)}`, { subdomain: loc.subdomain }, { appt })
+      .then((r) => r.data?.appt || r.data);
+  }
+
   listAppointments(loc, { patientId, start, end }) {
     return this._req('GET', '/appointments', {
       subdomain: loc.subdomain, location_id: loc.location_id, start, end, patient_ids: [patientId]
