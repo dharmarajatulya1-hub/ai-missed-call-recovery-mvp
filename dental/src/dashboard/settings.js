@@ -66,6 +66,18 @@ function validateSettings(body) {
     dental.on_call = { enabled, ...(num ? { transfer_number: num } : {}) };
   }
 
+  if (d.visit_values != null) {
+    const out = {};
+    for (const k of VISIT_KINDS) {
+      const v = d.visit_values?.[k];
+      if (v == null || v === '') continue;
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < 0 || n > 20000) errors.push('visit values must be whole dollars from 0 to 20,000');
+      else out[k] = n;
+    }
+    dental.visit_values = out;
+  }
+
   if (d.booking_rules != null) {
     const r = d.booking_rules || {};
     const out = { self_cancel: r.self_cancel === true, self_reschedule: r.self_reschedule === true };
@@ -136,6 +148,7 @@ function settingsView(office) {
     dental: { ...pickText, ...pickLists, recording_enabled: d.recording_enabled !== false, default_language: d.default_language || 'en',
       on_call: { enabled: !!d.on_call?.enabled, transfer_number: d.on_call?.transfer_number || '' },
       staff_transfer: { enabled: !!d.staff_transfer?.enabled, number: d.staff_transfer?.number || d.office_transfer_number || '' },
+      visit_values: require('./revenue').visitValues(office),
       booking_rules: { bookable_kinds: Array.isArray(d.booking_rules?.bookable_kinds) ? d.booking_rules.bookable_kinds : (d.nexhealth?.appointment_types ? VISIT_KINDS.filter((k) => d.nexhealth.appointment_types[k]) : VISIT_KINDS),
         self_cancel: d.booking_rules?.self_cancel === true, self_reschedule: d.booking_rules?.self_reschedule === true,
         change_min_hours: d.booking_rules?.change_min_hours ?? 24 },
