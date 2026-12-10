@@ -171,6 +171,14 @@ const handlers = {
     } catch (e) {
       await phi.addEvent(callId, 'tool.book_appointment', 'error', { error_code: e.code || 'error' });
       if (e.code === 'slot_unavailable') return { ok: false, status: 'slot_unavailable', say: 'That time was just taken. Offer to check the next openings.' };
+      if (e.code === 'timeout') {
+        // We don't know if NexHealth got it. Never say booked; have the desk check and confirm.
+        const when = spokenTime(slot.time, office.timezone);
+        await phi.addMessage({ office_id: office.id, retell_call_id: callId, reason: 'callback', urgency: 'high', note: `Schedule was slow; check whether ${when} was booked and confirm with the caller` });
+        await phi.upsertCall(callId, { outcome: 'pending_confirmation', follow_up_status: 'open',
+          reason: `${args.new_patient ? 'New patient' : 'Existing patient'}: ${KIND_LABEL[kind]}` });
+        return { ok: true, status: 'requested', say: `Say you've asked for ${when} and the team will text or call to confirm it.` };
+      }
       throw e;
     }
 
@@ -417,15 +425,54 @@ async function verifyCampaignTarget(args, { office, callId, phi, campaigns, cid,
   return { ok: true, verified };
 }
 
+/**
+ * No dead air. A caller is waiting in silence while a tool runs, so:
+ *   - schedule reads get a short time budget; past it the agent stops waiting and offers
+ *     a callback request (the read keeps running but its answer is not used);
+ *   - a schedule read asked for a third time on one call is not run again;
+ *   - writes (book_appointment, messages) are never cut short here: the NexHealth client
+ *     has its own per-request timeout, and book_appointment turns that into a request.
+ */
+const SCHEDULE_READS = new Set(['lookup_patient', 'find_open_slots', 'get_upcoming_appointments']);
+const MAX_READS_PER_CALL = 2;
+const SLOW = {
+  ok: false, slow: true,
+  say: 'The schedule is slow right now. Don\'t keep the caller waiting or say you are still checking. ' +
+    'Offer to send a request so the team calls back with a time, then call book_appointment without slot_id.'
+};
+
+function readBudgetMs(env = {}) {
+  const n = Number(env.DENTAL_TOOL_BUDGET_MS);
+  return Number.isFinite(n) && n > 0 ? n : 4500;
+}
+
 async function runTool(name, args, ctx) {
   const h = handlers[name];
   if (!h) return { ok: false, say: 'Sorry, I can\'t do that. Let me take a message.' };
   try {
-    return await h(args || {}, ctx);
+    if (!SCHEDULE_READS.has(name)) return await h(args || {}, ctx);
+    const key = `tool_count:${name}`;
+    const n = Number(await ctx.phi.getRef(ctx.callId, key) || 0);
+    if (n >= MAX_READS_PER_CALL) {
+      await ctx.phi.addEvent(ctx.callId, `tool.${name}`, 'capped', {});
+      return { ...SLOW, say: 'You already checked twice. Don\'t check again: offer to send a request so the team calls back, then call book_appointment without slot_id.' };
+    }
+    await ctx.phi.putRef(ctx.callId, key, n + 1);
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve(SLOW), readBudgetMs(ctx.env)); });
+    const work = Promise.resolve().then(() => h(args || {}, ctx));
+    work.catch(() => {}); // a late failure after we gave up is already answered
+    const out = await Promise.race([work, late]).finally(() => clearTimeout(timer));
+    if (out === SLOW) {
+      log.warn('tool slow', { tool: name, call_id: ctx.callId });
+      await ctx.phi.addEvent(ctx.callId, `tool.${name}`, 'timeout', {});
+    }
+    return out;
   } catch (e) {
     log.error('tool failed', { tool: name, call_id: ctx.callId, error_code: e.code || e.name });
+    if (e.code === 'timeout' && SCHEDULE_READS.has(name)) return SLOW;
     return { ok: false, say: 'Apologize once, then take a message with take_message.' };
   }
 }
 
-module.exports = { runTool, handlers, SMS_CONSENT_TEXT };
+module.exports = { runTool, handlers, SMS_CONSENT_TEXT, SCHEDULE_READS };

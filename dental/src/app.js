@@ -110,7 +110,9 @@ function createApp(env = process.env, overrides = {}) {
       campaigns: createCampaignStore({ kv, prefix }),
       retell: overrides.retell || (env.RETELL_API_KEY ? createRetellClient({ apiKey: env.RETELL_API_KEY }) : null),
       ...overrides.sinks,
-      waitForInsertionMs: 6000,
+      // Short on purpose: a 201 already means NexHealth has it, so after this the caller hears
+      // "sent to the schedule, a text will confirm" instead of waiting in silence.
+      waitForInsertionMs: 3000,
       // Insurance verification (src/eligibility). Off until STEDI_API_KEY is set; sheets live in the items table.
       stedi: overrides.stedi || (env.STEDI_API_KEY ? new StediClient({ apiKey: env.STEDI_API_KEY, baseUrl: env.STEDI_BASE_URL }) : null),
       // STEDI_KEY_MODE=test (set by the deploy for a test key) lets admins run Stedi's mock members for a test office.
@@ -128,7 +130,7 @@ function createApp(env = process.env, overrides = {}) {
       alerter: productionAlerter(env),
       verifyToken: overrides.verifyToken || productionVerifier(env),
       ...overrides.sinks,
-      waitForInsertionMs: 6000
+      waitForInsertionMs: 3000
     };
   }
   return { route: createRouter(deps), deps };
