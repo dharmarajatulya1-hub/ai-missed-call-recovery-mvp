@@ -2,13 +2,17 @@
  * Calls dashboard API for office owners and the front desk.
  * Served by the same Lambda as the Retell webhooks (AWS, under the BAA).
  *
- *   GET  /app                          the dashboard page (static, no PHI in it)
+ *   GET  /app                          the dashboard (React build from dental/web, see next.js; static, no PHI in it)
+ *   GET  /app/assets/*                 its hashed bundles
+ *   GET  /app/classic                  the previous dashboard page, kept as a fallback (same sign-in)
  *   GET  /api/me                       signed-in user + offices they can see
  *   GET  /api/calls?status=&office_id=&before=&limit=
  *   GET  /api/calls/:id                one call: summary, transcript, requests, messages
  *   POST /api/calls/:id/follow-up      { "status": "booked" | "called_back" | "closed" | "open" }
  *   POST /api/calls/:id/notes          { "text": "1-1000 chars" }  -> the new note; detail also returns notes + history
  *   GET  /api/calls/:id/recording      { url } presigned S3 GET, valid 5 minutes (404 when there is no recording)
+ *   POST /api/calls/:id/assign         { "to": "me" | null }  who is calling them back (the signed-in user's email, or nobody)
+ *   POST /api/calls/:id/callback       { "result": "reached" | "no_answer" | "voicemail" }  log one call-back try
  *   GET  /api/offices/:id/settings     what the AI knows about an office (owners of that office, or Svaraa admins)
  *   PUT  /api/offices/:id/settings     save it; the next inbound call uses it (no redeploy)
  *   GET  /api/verifications?office_id=&from=&to=   insurance verification sheets for upcoming visits (default: next 7 days)
@@ -32,6 +36,7 @@
  */
 const { computeRevenue, visitValues } = require('./revenue');
 const { dashboardPage } = require('./page');
+const { nextPage, nextAsset, hasBuild } = require('./next');
 const { usageFrom } = require('../retell/events');
 const { localDate } = require('../lib/time');
 const { validateSettings, settingsView, outreachChannels } = require('./settings');
@@ -46,6 +51,7 @@ const BACKFILL_PER_REQUEST = 10;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SET_STATUS = ['open', 'booked', 'called_back', 'closed'];
+const CALLBACK_RESULTS = ['reached', 'no_answer', 'voicemail'];
 const NOTE_MAX = 1000;
 const RECORDING_URL_SECONDS = 300;
 const LIST_STATUS = ['none', 'open', 'booked', 'called_back', 'closed'];
@@ -187,9 +193,21 @@ function createDashboard(deps) {
   return async function handle(req) {
     const path = req.path.split('?')[0];
 
-    if (req.method === 'GET' && (path === '/app' || path === '/app/')) {
-      // Audio plays straight from the recordings bucket (presigned URL), so allow exactly that host.
-      const mediaSrc = env.RECORDINGS_BUCKET ? ` https://${env.RECORDINGS_BUCKET}.s3.${env.AWS_REGION || 'us-east-1'}.amazonaws.com` : '';
+    // Audio plays straight from the recordings bucket (presigned URL), so allow exactly that host.
+    const mediaSrc = env.RECORDINGS_BUCKET ? ` https://${env.RECORDINGS_BUCKET}.s3.${env.AWS_REGION || 'us-east-1'}.amazonaws.com` : '';
+    const signInCfg = () => ({
+      cognitoDomain: env.COGNITO_DOMAIN || '',
+      clientId: env.COGNITO_CLIENT_ID || '',
+      // Both dashboards return from sign-in to /app (the one callback URL Cognito knows); the classic page
+      // remembers it came from /app/classic and the new app sends it back there.
+      redirectUri: env.DASHBOARD_URL ? `${env.DASHBOARD_URL.replace(/\/$/, '')}/app` : ''
+    });
+    if (req.method === 'GET' && (path === '/app' || path === '/app/') && hasBuild()) {
+      return nextPage(signInCfg(), { cognitoDomain: env.COGNITO_DOMAIN || '', mediaSrc });
+    }
+    const asset = /^\/app\/assets\/([^/]+)$/.exec(path);
+    if (req.method === 'GET' && asset) return nextAsset(asset[1]) || json(404, { error: 'not_found' });
+    if (req.method === 'GET' && (path === '/app' || path === '/app/' || path === '/app/classic')) {
       return {
         status: 200,
         headers: {
@@ -201,13 +219,10 @@ function createDashboard(deps) {
           'strict-transport-security': 'max-age=31536000; includeSubDomains',
           'permissions-policy': 'camera=(), microphone=(), geolocation=()'
         },
-        body: dashboardPage({
-          cognitoDomain: env.COGNITO_DOMAIN || '',
-          clientId: env.COGNITO_CLIENT_ID || '',
-          redirectUri: env.DASHBOARD_URL ? `${env.DASHBOARD_URL.replace(/\/$/, '')}/app` : ''
-        })
+        body: dashboardPage(signInCfg())
       };
     }
+    if (req.method === 'GET' && path.startsWith('/app/')) return json(404, { error: 'not_found' });
     if (!path.startsWith('/api/')) return null;
 
     const user = await authenticate(req);
@@ -411,7 +426,7 @@ function createDashboard(deps) {
       return json(200, { calls });
     }
 
-    const one = /^\/api\/calls\/([^/]+)(\/follow-up|\/notes|\/recording)?$/.exec(path);
+    const one = /^\/api\/calls\/([^/]+)(\/follow-up|\/notes|\/recording|\/assign|\/callback)?$/.exec(path);
     if (one) {
       const [, id, sub] = one;
       const followUp = sub === '/follow-up';
@@ -447,6 +462,29 @@ function createDashboard(deps) {
         const updated = await phi.setFollowUp(id, body.status, user.staffId, user.email);
         await audit(user, `follow_up_${body.status}`, 'call', id, req);
         return json(200, { id, follow_up_status: updated.follow_up_status, follow_up_at: updated.follow_up_at });
+      }
+
+      if (req.method === 'POST' && (sub === '/assign' || sub === '/callback')) {
+        let body;
+        try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
+        try {
+          if (sub === '/assign') {
+            if (body.to !== 'me' && body.to !== null) return json(400, { error: 'bad_assignee' });
+            const to = body.to === 'me' ? (user.email || user.staffId) : null;
+            const c = await phi.assignCall(id, { to, by: user.email });
+            if (!c) return json(404, { error: 'not_found' });
+            await audit(user, to ? 'assign_call' : 'unassign_call', 'call', id, req);
+            return json(200, { id, assigned_to: c.assigned_to ?? null, assigned_at: c.assigned_at ?? null });
+          }
+          if (!CALLBACK_RESULTS.includes(body.result)) return json(400, { error: 'bad_result' });
+          const c = await phi.logCallback(id, { result: body.result, by: user.email });
+          if (!c) return json(404, { error: 'not_found' });
+          await audit(user, `callback_${body.result}`, 'call', id, req);
+          return json(200, { id, callback_count: c.callback_count, last_callback_at: c.last_callback_at, last_callback_result: c.last_callback_result });
+        } catch (e) {
+          if (e.code === 'unsupported') return json(501, { error: 'not_supported' });
+          throw e;
+        }
       }
 
       if (req.method === 'POST' && sub === '/notes') {

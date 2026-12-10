@@ -19,13 +19,16 @@ const CALL_COLUMNS = new Set(['office_id', 'direction', 'from_number', 'to_numbe
   'disconnection_reason', 'language', 'intent', 'outcome', 'emergency_tier', 'nexhealth_patient_id', 'summary', 'transcript',
   'recording_s3_key', 'sentiment', 'metrics_counted', 'purge_after', 'caller_name', 'reason', 'follow_up_status',
   'notes', 'history', 'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms', 'latency_p90_ms',
-  'campaign_id', 'campaign_name', 'campaign_type', 'campaign_target_id', 'identity_verified']);
+  'campaign_id', 'campaign_name', 'campaign_type', 'campaign_target_id', 'identity_verified',
+  'assigned_to', 'assigned_at', 'callback_count', 'last_callback_at', 'last_callback_result']);
 // PHI-free columns for Svaraa admin analytics (no numbers, names, summaries or transcripts).
 const USAGE_COLUMNS = ['id', 'office_id', 'started_at', 'duration_seconds', 'direction', 'intent', 'outcome', 'disconnection_reason',
   'language', 'emergency_tier', 'follow_up_status', 'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms',
   'latency_p90_ms', 'retell_call_id'];
 const LIST_COLUMNS = ['id', 'office_id', 'retell_call_id', 'direction', 'from_number', 'started_at', 'duration_seconds', 'caller_name',
-  'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language', 'campaign_name', 'campaign_type'];
+  'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language', 'campaign_name', 'campaign_type',
+  'assigned_to', 'assigned_at', 'callback_count', 'last_callback_at', 'last_callback_result'];
+const CALLBACK_RESULTS = ['reached', 'no_answer', 'voicemail'];
 const FOLLOW_UP = ['none', 'open', 'booked', 'called_back', 'closed'];
 const SCOPE_RANK = { appointments: 1, appointments_and_recall: 2, marketing: 3 };
 const SIX_YEARS_S = 6 * 365 * 86400;
@@ -196,6 +199,21 @@ function createDynamoPhiStore({ kv, prefix = 'svaraa-dental' }) {
       const note = { id: crypto.randomUUID(), at, by: by || '', text };
       await kv.update(CALLS, { retell_call_id: c.retell_call_id }, { set: { notes: capped(c.notes, note), history: capped(c.history, { at, by: by || '', action: 'note' }), updated_at: at } });
       return note;
+    },
+    async assignCall(id, { to, by }) {
+      const c = await store.getCallById(id);
+      if (!c) return null;
+      const at = nowIso();
+      return kv.update(CALLS, { retell_call_id: c.retell_call_id }, { set: { assigned_to: to || null, assigned_at: to ? at : null, updated_at: at,
+        history: capped(c.history, { at, by: by || '', action: to ? `assign:${to}` : 'unassign' }) } });
+    },
+    async logCallback(id, { result, by }) {
+      if (!CALLBACK_RESULTS.includes(result)) throw new Error('bad result');
+      const c = await store.getCallById(id);
+      if (!c) return null;
+      const at = nowIso();
+      return kv.update(CALLS, { retell_call_id: c.retell_call_id }, { set: { callback_count: (Number(c.callback_count) || 0) + 1, last_callback_at: at,
+        last_callback_result: result, updated_at: at, history: capped(c.history, { at, by: by || '', action: `callback:${result}` }) } });
     },
     async staffBySub(sub) {
       return (await queryAll(ITEMS, { pk: ['pk', `STAFF#${sub}`], sk: ['sk', 'begins_with', 'OFFICE#'] })).map(strip).filter((s) => s.active !== false);

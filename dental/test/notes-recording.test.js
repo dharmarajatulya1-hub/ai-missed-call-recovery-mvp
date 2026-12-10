@@ -81,7 +81,7 @@ test('recording: 404 in mock mode, presigned URL for own office only, CSP allows
   assert.equal((await get(route, `/api/calls/${es.id}/recording`, 'desk-a')).status, 404, "another office's recording is not reachable");
   assert.equal((await get(route, `/api/calls/${em.id}/recording`)).status, 401);
 
-  const page = await get(route, '/app');
+  const page = await get(route, '/app/classic');
   assert.match(page.headers['content-security-policy'], /media-src 'self' https:\/\/svaraa-test-rec\.s3\.us-west-2\.amazonaws\.com;/);
-  assert.match((await get(mock.route, '/app')).headers['content-security-policy'], /media-src 'self';/);
+  assert.match((await get(mock.route, '/app/classic')).headers['content-security-policy'], /media-src 'self';/);
 });

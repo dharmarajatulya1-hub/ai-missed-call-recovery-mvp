@@ -458,7 +458,7 @@ ${OUTREACH_HTML}
   const rand = () => b64url(crypto.getRandomValues(new Uint8Array(32)));
   async function login() {
     const verifier = rand(); const st = rand();
-    pk.set({ verifier, state: st, after: location.hash || '', at: Date.now() });
+    pk.set({ verifier, state: st, after: (location.pathname.startsWith('/app/classic') ? '/app/classic' : '') + (location.hash || ''), at: Date.now() });
     const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
     const q = new URLSearchParams({ response_type: 'code', client_id: CFG.clientId, redirect_uri: CFG.redirectUri,
       scope: 'openid email', code_challenge_method: 'S256', code_challenge: challenge, state: st });
@@ -495,7 +495,7 @@ ${OUTREACH_HTML}
     if (u.searchParams.get('code') || u.searchParams.get('error')) {
       if (!exchanging) exchanging = (async () => {
         const saved = pk.get(); const code = u.searchParams.get('code');
-        history.replaceState(null, '', u.pathname + (saved?.after || ''));  // never leave a used code in the URL
+        history.replaceState(null, '', (saved?.after || '').startsWith('/') ? saved.after : u.pathname + (saved?.after || ''));  // never leave a used code in the URL
         pk.clear();
         try {
           if (!code || !saved || u.searchParams.get('state') !== saved.state) throw new Error('state mismatch');
