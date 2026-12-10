@@ -38,7 +38,7 @@ const llmBody = {
   begin_message: BEGIN_MESSAGE,
   general_prompt: buildPrompt({ live: LIVE }),
   general_tools: toolDefinitions(BASE, { live: LIVE }),
-  default_dynamic_variables: { office_name: 'our office', ai_name: 'Ava', open_now: 'closed', booking_mode: 'request', recording_disclosure: '' }
+  default_dynamic_variables: { office_name: 'our office', ai_name: 'Ava', open_now: 'closed', booking_mode: 'request', suggested_times: 'None; ask which day works best', other_times: 'None; ask which day works best', recording_disclosure: '' }
 };
 
 const agentBody = (llmId) => ({
@@ -84,7 +84,7 @@ const outboundLlmBody = {
   begin_message: OUTBOUND_BEGIN_MESSAGE,
   general_prompt: OUTBOUND_PROMPT,
   general_tools: outboundToolDefinitions(BASE),
-  default_dynamic_variables: { office_name: 'our office', ai_name: 'Ava', patient_first_name: 'there', office_phone: '', campaign: 'hygiene_recall', recommending_provider: 'Your dentist', recording_disclosure: '' }
+  default_dynamic_variables: { office_name: 'our office', ai_name: 'Ava', patient_first_name: 'there', office_phone: '', campaign: 'hygiene_recall', recommending_provider: 'Your dentist', recording_disclosure: '', suggested_times: 'None; ask which day works best', other_times: 'None; ask which day works best' }
 };
 const outboundAgentBody = (llmId) => {
   const base = agentBody(llmId);

@@ -4,7 +4,7 @@
  * fill the shared prompt. Must answer within 10 s (Retell retries, then falls
  * back to the number's default agent), so this does one indexed lookup only.
  */
-const { formatWeeklyHours, formatLocalDateTime, isOpen } = require('../lib/time');
+const { formatWeeklyHours, formatLocalDateTime, isOpen, suggestedWindows } = require('../lib/time');
 const { toE164 } = require('../lib/phone');
 
 const list = (v, fallback = 'Not provided') => (Array.isArray(v) && v.length ? v.join(', ') : (v || fallback));
@@ -32,6 +32,7 @@ function buildDynamicVariables(office, now = new Date()) {
   const open = isOpen(office.business_hours, office.timezone, now);
   const rec = recordingLines(d);
   const onCall = d.on_call || {};
+  const win = suggestedWindows(office.business_hours, office.timezone, now);
   const vars = {
     office_name: office.name,
     office_address: d.address || 'Not provided',
@@ -48,6 +49,8 @@ function buildDynamicVariables(office, now = new Date()) {
     payment_options: d.payment_options || 'Not provided',
     cancellation_policy: d.cancellation_policy || 'None',
     parking_notes: d.parking_notes || 'Not provided',
+    suggested_times: win.first || 'None; ask which day works best',
+    other_times: win.second || 'None; ask which day works best',
     booking_mode: office.booking_mode || 'request', // resolved from businesses.appointment_handling_enabled + booking_mode
     on_call_available: onCall.enabled && onCall.transfer_number ? 'yes' : 'no',
     emergency_policy: d.emergency_policy || 'Follow the triage tiers in your instructions.',
