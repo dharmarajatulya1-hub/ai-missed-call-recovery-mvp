@@ -95,7 +95,7 @@ export const historyText = (a: string) => {
   if (a.startsWith('status:')) return 'Marked ' + (STATUS[a.slice(7) as FollowUp]?.label || a.slice(7)).toLowerCase();
   if (a.startsWith('assign:')) return 'Took this call';
   if (a === 'unassign') return 'Let go of this call';
-  if (a.startsWith('callback:')) return { reached: 'Called back, reached them', no_answer: 'Called back, no answer', voicemail: 'Called back, left a voicemail' }[a.slice(9)] || 'Called back';
+  if (a.startsWith('callback:')) return { reached: 'Called back, reached them', no_answer: 'Called back, no answer', voicemail: 'Called back, left a voicemail', texted: 'Texted them' }[a.slice(9)] || 'Called back';
   if (a === 'note') return 'Added a note';
   return a;
 };

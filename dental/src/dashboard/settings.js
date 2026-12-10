@@ -69,7 +69,11 @@ function validateSettings(body) {
   }
 
   // Texting switches (missed-call text-back, reminders). Off by default; Svaraa admins only (dashboard/api.js).
-  if (d.texting != null) dental.texting = { missed_call_textback: d.texting.missed_call_textback === true, reminders: d.texting.reminders === true };
+  if (d.texting != null) {
+    dental.texting = { missed_call_textback: d.texting.missed_call_textback === true, reminders: d.texting.reminders === true };
+    // Auto replies to texts: only when sent (older clients that don't know the switch leave it as stored; see api.js).
+    if ('auto_reply' in d.texting) dental.texting.auto_reply = d.texting.auto_reply === true;
+  }
 
   if (d.visit_values != null) {
     const out = {};
@@ -153,7 +157,7 @@ function settingsView(office) {
     dental: { ...pickText, ...pickLists, recording_enabled: d.recording_enabled !== false, weekly_summary: d.weekly_summary === true, default_language: d.default_language || 'en',
       on_call: { enabled: !!d.on_call?.enabled, transfer_number: d.on_call?.transfer_number || '' },
       staff_transfer: { enabled: !!d.staff_transfer?.enabled, number: d.staff_transfer?.number || d.office_transfer_number || '' },
-      texting: { missed_call_textback: d.texting?.missed_call_textback === true, reminders: d.texting?.reminders === true },
+      texting: { missed_call_textback: d.texting?.missed_call_textback === true, reminders: d.texting?.reminders === true, auto_reply: d.texting?.auto_reply === true },
       visit_values: require('./revenue').visitValues(office),
       booking_rules: { bookable_kinds: Array.isArray(d.booking_rules?.bookable_kinds) ? d.booking_rules.bookable_kinds : (d.nexhealth?.appointment_types ? VISIT_KINDS.filter((k) => d.nexhealth.appointment_types[k]) : VISIT_KINDS),
         self_cancel: d.booking_rules?.self_cancel === true, self_reschedule: d.booking_rules?.self_reschedule === true,

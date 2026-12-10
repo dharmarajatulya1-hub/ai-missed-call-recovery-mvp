@@ -13,6 +13,10 @@
  *   GET  /api/calls/:id/recording      { url } presigned S3 GET, valid 5 minutes (404 when there is no recording)
  *   POST /api/calls/:id/assign         { "to": "me" | null }  who is calling them back (the signed-in user's email, or nobody)
  *   POST /api/calls/:id/callback       { "result": "reached" | "no_answer" | "voicemail" }  log one call-back try
+ *   POST /api/calls/:id/text           { "text": "1-320 chars" }  text the patient from the office's number (staff of that office;
+ *                                      refused when texting is off, the number opted out, or outside 8 AM-9 PM office time;
+ *                                      counts as a call-back try with channel Text and pauses auto mode in that thread)
+ *   GET  /api/texts/summary?office_id= texts received / sent today (counts only)
  *   GET  /api/offices/:id/settings     what the AI knows about an office (owners of that office, or Svaraa admins)
  *   PUT  /api/offices/:id/settings     save it; the next inbound call uses it (no redeploy)
  *   GET  /api/verifications?office_id=&from=&to=   insurance verification sheets for upcoming visits (default: next 7 days)
@@ -45,6 +49,9 @@ const { runVerification, addDays } = require('../eligibility/job');
 const { runSandbox, runOne, validateTry, PAYERS, CATEGORY_STC } = require('../eligibility/sandbox');
 const { REVIEW_STATUS } = require('../store/verification-store');
 const { createOutreachApi } = require('./outreach-api');
+const { textingState, sendStaffText, messageView, textCounts, MAX_TEXT, WINDOW } = require('../sms/conversation');
+const { texting } = require('../sms/texting');
+const { zonedTimeToUtc } = require('../lib/time');
 
 const ADMIN_GROUP = 'svaraa-admins';
 const BACKFILL_PER_REQUEST = 10;
@@ -267,6 +274,10 @@ function createDashboard(deps) {
         }
         // Texting switches: Svaraa admins only (sending also needs SMS_SENDING=1). Others can't change them.
         if (v.value.dental.texting && !user.isAdmin) delete v.value.dental.texting;
+        if (v.value.dental.texting) { // keep any switch this save didn't send (the classic page has no auto-reply box)
+          const cur = (await officeStore.getById(officeId))?.dental?.texting || {};
+          v.value.dental.texting = { ...cur, ...v.value.dental.texting };
+        }
         const office = await officeStore.updateSettings(officeId, v.value);
         if (!office) return json(404, { error: 'not_found' });
         await audit(user, 'update_office_settings', 'office', officeId, req);
@@ -415,6 +426,19 @@ function createDashboard(deps) {
       return json(200, { ...out, values, estimate: true });
     }
 
+    if (req.method === 'GET' && path === '/api/texts/summary') {
+      const q = parseQuery(req.path);
+      const officeId = q.office_id || officeIds[0];
+      if (!officeId || !officeIds.includes(officeId)) return json(403, { error: 'forbidden' });
+      const office = await officeStore.getById(officeId);
+      const tz = office?.timezone || 'America/New_York';
+      const now = deps.now ? deps.now() : new Date();
+      const since = zonedTimeToUtc(localDate(now, tz), '00:00', tz).toISOString();
+      const today = await textCounts(phi, officeId, since);
+      await audit(user, 'text_counts', 'office', officeId, req);
+      return json(200, { today, auto_reply: texting(office).auto_reply, sending: env.SMS_SENDING === '1' && !!deps.sms });
+    }
+
     if (req.method === 'GET' && path === '/api/calls') {
       const q = parseQuery(req.path);
       if (q.office_id && !officeIds.includes(q.office_id)) return json(403, { error: 'forbidden' });
@@ -426,7 +450,7 @@ function createDashboard(deps) {
       return json(200, { calls });
     }
 
-    const one = /^\/api\/calls\/([^/]+)(\/follow-up|\/notes|\/recording|\/assign|\/callback)?$/.exec(path);
+    const one = /^\/api\/calls\/([^/]+)(\/follow-up|\/notes|\/recording|\/assign|\/callback|\/text)?$/.exec(path);
     if (one) {
       const [, id, sub] = one;
       const followUp = sub === '/follow-up';
@@ -438,8 +462,12 @@ function createDashboard(deps) {
         const detail = await phi.callDetail(call.retell_call_id);
         await audit(user, 'view_call', 'call', id, req);
         const { recording_s3_key: rec, purge_after: _p, metrics_counted: _m, alert_sent_at: _a, notes, history, ...rest } = call;
+        const office = await officeStore.getById(call.office_id);
+        const state = office ? await textingState({ office, call, deps, now: deps.now ? deps.now() : new Date() }) : { can_send: false, reason: 'sending_off' };
         return json(200, {
           call: { ...rest, has_recording: !!rec },
+          texting: { ...state, max: MAX_TEXT, window: WINDOW, auto_reply: !!office && texting(office).auto_reply, ai_paused: !!call.ai_paused,
+            auto_replies: Number(call.auto_reply_count) || 0 },
           notes: notes || [],
           history: history || [],
           requests: detail.requests.map((b) => ({
@@ -448,10 +476,7 @@ function createDashboard(deps) {
             reason: b.reason, preferred_times: typeof b.preferred_times === 'string' ? JSON.parse(b.preferred_times) : b.preferred_times,
             start_time: b.start_time, created_at: b.created_at
           })),
-          messages: detail.messages.map((m) => ({
-            id: m.id, reason: m.reason, urgency: m.urgency, caller_name: m.caller_name, callback_number: m.callback_number,
-            note: m.note, preferred_language: m.preferred_language, status: m.status, created_at: m.created_at
-          }))
+          messages: detail.messages.map(messageView).sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))
         });
       }
 
@@ -485,6 +510,20 @@ function createDashboard(deps) {
           if (e.code === 'unsupported') return json(501, { error: 'not_supported' });
           throw e;
         }
+      }
+
+      if (req.method === 'POST' && sub === '/text') {
+        let body;
+        try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
+        const office = await officeStore.getById(call.office_id);
+        if (!office) return json(404, { error: 'not_found' });
+        const out = await sendStaffText({ office, call, text: body.text, user, deps, now: deps.now ? deps.now() : new Date() });
+        if (out.error) {
+          if (out.error !== 'bad_text') await audit(user, `send_text_refused_${out.error}`, 'call', id, req);
+          return json(out.status, { error: out.error });
+        }
+        await audit(user, out.message.send_status === 'sent' ? 'send_text' : 'send_text_failed', 'call', id, req);
+        return json(200, { message: out.message });
       }
 
       if (req.method === 'POST' && sub === '/notes') {

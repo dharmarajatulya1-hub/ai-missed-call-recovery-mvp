@@ -68,7 +68,8 @@ function OfficeSettings() {
 
   const save = async () => {
     setBusy(true); setErrors([]);
-    const { texting: _t, outreach: _o, ...dental } = d.dental; // admin-only switches are not sent from here
+    const { texting, outreach: _o, ...rest } = d.dental; // outreach switches are not sent from here; texting only by Svaraa admins
+    const dental = me.is_admin ? { ...rest, texting } : rest;
     try {
       const next = await api.saveSettings(office.id, { timezone: d.timezone, business_hours: d.business_hours, dental });
       setSaved(next); setD(clone(next)); toast('Saved. The next call uses it.');
@@ -157,9 +158,16 @@ function OfficeSettings() {
 
       <Group title="How do we keep you posted?">
         <Toggle label="Weekly summary email" hint="Counts only (calls, after hours, booked, estimated value). No patient names or numbers. Goes to your office alert email." checked={dn.weekly_summary === true} onChange={(v) => set((x) => { x.dental.weekly_summary = v; })} />
-        <div className="flex items-center justify-between border-t py-2 text-[13.5px]"><span className="text-muted-foreground">Text messages</span>{dn.texting?.missed_call_textback || dn.texting?.reminders ? <Pill tone="green" dot>On</Pill> : <Pill tone="grey" dot>Off</Pill>}</div>
+        {me.is_admin ? <>
+          <div className="border-t pt-3 text-xs font-semibold text-faint">Texting (Svaraa admins only; nothing is sent until texting is switched on for the whole service)</div>
+          <Toggle label="Text back callers who hang up" hint="One text after a missed call, at most once a day per number." checked={dn.texting?.missed_call_textback === true} onChange={(v) => set((x) => { x.dental.texting = { ...x.dental.texting, missed_call_textback: v }; })} />
+          <Toggle label="Day-before reminders" hint="Only to patients who said yes on a call." checked={dn.texting?.reminders === true} onChange={(v) => set((x) => { x.dental.texting = { ...x.dental.texting, reminders: v }; })} />
+          <Toggle label="Auto replies to texts" hint="Answers hours, address, parking and requests to book from these settings, labelled as automated. Everything else (symptoms, costs, insurance, anything unclear) goes to the team. Pauses in a conversation once staff reply." checked={dn.texting?.auto_reply === true} onChange={(v) => set((x) => { x.dental.texting = { ...x.dental.texting, auto_reply: v }; })} />
+        </> : (
+          <div className="flex items-center justify-between border-t py-2 text-[13.5px]"><span className="text-muted-foreground">Text messages</span>{dn.texting?.missed_call_textback || dn.texting?.reminders || dn.texting?.auto_reply ? <Pill tone="green" dot>{dn.texting?.auto_reply ? 'On · auto replies' : 'On'}</Pill> : <Pill tone="grey" dot>Off</Pill>}</div>
+        )}
         <div className="flex items-center justify-between border-t py-2 text-[13.5px]"><span className="text-muted-foreground">Outreach calls</span>{dn.outreach?.channels?.voice ? <Pill tone="green" dot>On</Pill> : <Pill tone="grey" dot>Off</Pill>}</div>
-        <p className="text-xs text-muted-foreground">Texting and outreach switches are set by Svaraa{me.is_admin ? <> (admins: <a className="underline" href="/app/classic">classic view</a>)</> : ''}.</p>
+        <p className="text-xs text-muted-foreground">{me.is_admin ? <>Outreach switches: <a className="underline" href="/app/classic">classic view</a>.</> : 'Texting and outreach switches are set by Svaraa.'}</p>
       </Group>
 
       {errors.length > 0 && <div className="mt-5 rounded-xl bg-red-soft p-3 text-[13.5px] text-red"><b>Not saved.</b><ul className="mt-1 list-disc pl-5">{errors.map((e) => <li key={e}>{e}</li>)}</ul></div>}

@@ -12,13 +12,16 @@
  *   US numbers, and the HELP text registered with the A2P campaign) already answers STOP, START and HELP, and a
  *   second reply from us would double up.
  * - Anything else: attached to the caller's latest call at that office (or a new "Text message" thread when there
- *   is none), reopened as needing follow-up, and shown on the call in the dashboard. No automatic reply.
+ *   is none), reopened as needing follow-up, and shown on the call in the dashboard. Emergency words flag it urgent
+ *   (the phone flow's emergency_tier) whatever the settings. A reply goes out only from auto mode (src/sms/auto-reply.js,
+ *   off by default) or from staff in the dashboard (src/sms/conversation.js); never in this webhook's TwiML.
  * Message bodies are stored like other caller messages (same PHI tables, encrypted at rest) and never logged.
  */
 const crypto = require('node:crypto');
 const { toE164 } = require('../lib/phone');
 const { isOptOutText } = require('../outbound/eligibility');
 const log = require('../lib/log');
+const { classify, maybeAutoReply } = require('./auto-reply');
 
 const START_WORDS = ['start', 'unstop', 'yes'];
 const HELP_WORDS = ['help', 'info'];
@@ -100,11 +103,23 @@ async function handleIncomingSms({ params, deps, now = new Date() }) {
   }
   const media = Number(params.NumMedia) || 0;
   const text = String(params.Body || '').slice(0, MAX_BODY) + (media ? `${params.Body ? '\n' : ''}[${media} attachment${media === 1 ? '' : 's'} not shown]` : '');
-  await phi.addMessage({ office_id: office.id, retell_call_id: rid, reason: 'text_reply', urgency: 'normal', callback_number: from, note: text });
-  await phi.upsertCall(rid, { follow_up_status: 'open', last_text_at: at });
+  const triage = classify(params.Body);
+  const tier = triage.intent === 'emergency' ? 1 : triage.intent === 'urgent' ? 2 : null;
+  await phi.addMessage({ office_id: office.id, retell_call_id: rid, reason: 'text_reply', urgency: tier ? 'emergency' : 'normal', callback_number: from, note: text, created_at: at });
+  const cur = call || (await phi.getCall(rid));
+  await phi.upsertCall(rid, { follow_up_status: 'open', last_text_at: at,
+    ...(tier && !(cur?.emergency_tier && cur.emergency_tier <= tier) ? { emergency_tier: tier } : {}) });
   if (sid) await phi.putRef(rid, `sms:${sid}`, '1');
-  await phi.addEvent(rid, 'sms.reply', 'ok', { message_sid: sid, chars: text.length });
-  return { action: 'reply_saved', office_id: office.id, retell_call_id: rid };
+  await phi.addEvent(rid, 'sms.reply', 'ok', { message_sid: sid, chars: text.length, ...(tier ? { tier } : {}) });
+
+  let auto = { action: 'off' };
+  try {
+    auto = await maybeAutoReply({ office, call: (await phi.getCall(rid)) || { retell_call_id: rid, from_number: from }, triage, deps, now });
+  } catch (e) {
+    log.warn('auto reply failed', { office_id: office.id, error_code: e.code || e.name }); // the text is saved; the team still sees it
+    auto = { action: 'error' };
+  }
+  return { action: 'reply_saved', office_id: office.id, retell_call_id: rid, auto: auto.action, auto_kind: auto.kind, auto_reason: auto.reason };
 }
 
 module.exports = { handleIncomingSms, verifyTwilioSignature, twilioSignature, parseForm, keyword };

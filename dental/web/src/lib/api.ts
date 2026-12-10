@@ -24,7 +24,15 @@ export type CallRow = {
   emergency_tier: number | null; summary: string | null; follow_up_status: FollowUp | null; follow_up_at: string | null; language: string | null;
   campaign_name: string | null; campaign_type: string | null;
   assigned_to: string | null; assigned_at: string | null; callback_count: number | null; last_callback_at: string | null; last_callback_result: string | null;
-  last_text_at?: string | null;
+  last_text_at?: string | null; last_text_out_at?: string | null; last_auto_reply_at?: string | null; ai_paused?: boolean | null;
+};
+export type TextMessage = {
+  id: string; reason: string | null; urgency: string | null; caller_name: string | null; callback_number: string | null; note: string | null; status: string; created_at?: string;
+  sent_by?: string | null; send_status?: 'sent' | 'failed' | null; send_error?: string | null;
+};
+export type TextingState = {
+  can_send: boolean; reason: 'sending_off' | 'no_number' | 'opted_out' | 'quiet_hours' | null; max: number; window: { start: string; end: string };
+  auto_reply: boolean; ai_paused: boolean; auto_replies: number;
 };
 export type BookingRequest = {
   id: string; status: string; appointment_kind: string | null; patient_name: string | null; callback_number: string | null;
@@ -35,7 +43,8 @@ export type CallDetail = {
   notes: { id: string; at: string; by: string; text: string }[];
   history: { at: string; by: string; action: string }[];
   requests: BookingRequest[];
-  messages: { id: string; reason: string | null; urgency: string | null; caller_name: string | null; callback_number: string | null; note: string | null; status: string; created_at?: string }[];
+  messages: TextMessage[];
+  texting?: TextingState;
 };
 export type Revenue = {
   days: number; totals: { calls: number; after_hours: number; won: number; won_by_ai: number; won_by_team: number; won_from_outreach: number;
@@ -78,7 +87,7 @@ export type Settings = {
     staff_transfer?: { enabled?: boolean; number?: string };
     visit_values?: Record<string, number>;
     booking_rules?: { bookable_kinds?: string[]; self_cancel?: boolean; self_reschedule?: boolean; change_min_hours?: number };
-    texting?: { missed_call_textback?: boolean; reminders?: boolean };
+    texting?: { missed_call_textback?: boolean; reminders?: boolean; auto_reply?: boolean };
     outreach?: { from_number?: string; callback_number?: string; holidays?: string[]; channels?: { voice?: boolean; sms?: boolean } };
     accepted_insurance?: string[]; providers?: string[]; services?: string[];
   };
@@ -104,6 +113,8 @@ export const api = {
   assign: (id: string, to: 'me' | null) => post<{ assigned_to: string | null }>(`/api/calls/${id}/assign`, { to }),
   callback: (id: string, result: 'reached' | 'no_answer' | 'voicemail') =>
     post<{ callback_count: number; last_callback_at: string; last_callback_result: string }>(`/api/calls/${id}/callback`, { result }),
+  text: (id: string, text: string) => post<{ message: TextMessage }>(`/api/calls/${id}/text`, { text }),
+  textSummary: (office_id: string) => call<{ today: { received: number; sent: number; auto: number; failed: number }; auto_reply: boolean; sending: boolean }>('/api/texts/summary' + qs({ office_id })),
   revenue: (office_id: string, days: number) => call<Revenue>('/api/revenue' + qs({ office_id, days })),
   verifications: (office_id: string) => call<{ from: string; to: string; enabled: boolean; sheets: SheetRow[] }>('/api/verifications' + qs({ office_id })),
   sheet: (office: string, id: string) => call<{ sheet: Sheet }>(`/api/verifications/${office}/${encodeURIComponent(id)}`),
