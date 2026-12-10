@@ -103,3 +103,23 @@ export const who = (email: string, me: string) => (email && email === me ? 'You'
 
 /** Rough after-hours check in the browser's time zone (the server's count uses the office's real hours). */
 export const afterHours = (iso: string) => { const d = new Date(iso); return d.getHours() >= 18 || d.getHours() < 8 || d.getDay() === 0 || d.getDay() === 6; };
+
+/** Download calls as CSV (same columns and formula guard as the classic view's Export CSV). */
+export function downloadCallsCsv(rows: CallRow[], officeName: (id: string) => string) {
+  const cell = (v: unknown) => {
+    let t = v == null ? '' : String(v);
+    if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; // stop spreadsheets treating text as a formula
+    return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+  };
+  const head = ['Date', 'Time', 'Caller name', 'Phone', 'Reason', 'Status', 'Urgent', 'Duration (sec)', 'Location', 'Summary'];
+  const lines = [head, ...rows.map((c) => {
+    const d = c.started_at ? new Date(c.started_at) : null;
+    return [d ? d.toLocaleDateString('en-CA') : '', d ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '', c.caller_name || '', c.from_number ? fmtPhone(c.from_number) : '',
+      reasonText(c), STATUS[(c.follow_up_status || 'none') as FollowUp]?.label || '', isUrgent(c) ? 'Yes' : 'No', c.duration_seconds == null ? '' : Math.round(c.duration_seconds), officeName(c.office_id), c.summary || ''];
+  })];
+  const csv = '﻿' + lines.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a'); a.href = url; a.download = 'svaraa-calls-' + new Date().toLocaleDateString('en-CA') + '.csv';
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}

@@ -16,7 +16,8 @@ const qs = (o: Record<string, string | number | undefined | null>) => {
 
 export type FollowUp = 'none' | 'open' | 'booked' | 'called_back' | 'closed';
 export type Office = { id: string; name: string; role: string; booking_mode: string; verification: boolean; verify_try?: boolean };
-export type Me = { email: string; offices: Office[]; is_admin: boolean; editable_offices: { id: string; name: string }[] };
+export type TryOptions = { payers: { id: string; label: string }[]; categories: { key: string; label: string }[] };
+export type Me = { email: string; offices: Office[]; is_admin: boolean; editable_offices: { id: string; name: string }[]; try_options?: TryOptions };
 export type CallRow = {
   id: string; office_id: string; retell_call_id: string; direction: 'inbound' | 'outbound'; from_number: string | null; started_at: string;
   duration_seconds: number | null; caller_name: string | null; reason: string | null; intent: string | null; outcome: string | null;
@@ -67,21 +68,34 @@ export type OutreachInfo = {
 export type Settings = {
   id: string; name: string; timezone: string; booking_mode: string;
   business_hours: Record<string, { start?: string; end?: string; closed?: boolean }>;
+  estimated_tokens?: number; token_budget?: number;
   dental: {
-    ai_name?: string; address?: string; recording_enabled?: boolean; default_language?: string;
+    ai_name?: string; address?: string; recording_enabled?: boolean; default_language?: string; weekly_summary?: boolean;
+    insurance_notes?: string; new_patient_offer?: string; payment_options?: string; cancellation_policy?: string; parking_notes?: string;
+    emergency_policy?: string; faq?: string; approved_first_aid?: string[];
     on_call?: { enabled?: boolean; transfer_number?: string; mode?: string; callback_minutes?: number };
     staff_transfer?: { enabled?: boolean; number?: string };
     visit_values?: Record<string, number>;
     booking_rules?: { bookable_kinds?: string[]; self_cancel?: boolean; self_reschedule?: boolean; change_min_hours?: number };
     texting?: { missed_call_textback?: boolean; reminders?: boolean };
-    outreach?: { channels?: { voice?: boolean; sms?: boolean } };
+    outreach?: { from_number?: string; callback_number?: string; holidays?: string[]; channels?: { voice?: boolean; sms?: boolean } };
     accepted_insurance?: string[]; providers?: string[]; services?: string[];
   };
 };
 
+export type Usage = {
+  range: { since: string; days: number; timezone: string };
+  totals: { calls: number; minutes: number; avg_duration_seconds: number; cost_usd: number; cost_per_call_usd: number | null; cost_per_minute_usd: number | null;
+    calls_with_cost: number; llm_tokens: number; avg_tokens_per_call: number | null; latency_p50_ms: number | null };
+  by_day: { date: string; calls: number; minutes: number; cost_usd: number }[];
+  by_office: { office_id: string; name: string; calls: number; minutes: number; cost_usd: number; llm_tokens: number; follow_ups: number; urgent: number }[];
+  by_product: { product: string; cost_usd: number }[];
+  outcomes: Record<string, number>;
+};
+
 export const api = {
   me: () => call<Me>('/api/me'),
-  calls: (o: { office_id?: string; status?: string; before?: string; limit?: number }) => call<{ calls: CallRow[] }>('/api/calls' + qs(o)).then((r) => r.calls),
+  calls: (o: { office_id?: string; status?: string; before?: string; limit?: number; purpose?: 'export' }) => call<{ calls: CallRow[] }>('/api/calls' + qs(o)).then((r) => r.calls),
   call: (id: string) => call<CallDetail>(`/api/calls/${id}`),
   followUp: (id: string, status: FollowUp) => post<{ id: string; follow_up_status: FollowUp }>(`/api/calls/${id}/follow-up`, { status }),
   note: (id: string, text: string) => post<{ note: CallDetail['notes'][number] }>(`/api/calls/${id}/notes`, { text }),
@@ -96,7 +110,10 @@ export const api = {
     post<{ review: Sheet['review'] }>(`/api/verifications/${office}/${encodeURIComponent(id)}/review`, { status }),
   outreach: (office_id: string) => call<OutreachInfo>('/api/outreach' + qs({ office_id })),
   campaignStatus: (id: string, status: 'running' | 'paused' | 'cancelled') => post<{ campaign: Campaign }>(`/api/campaigns/${id}/status`, { status }),
-  settings: (office: string) => call<Settings>(`/api/offices/${office}/settings`)
+  settings: (office: string) => call<Settings>(`/api/offices/${office}/settings`),
+  saveSettings: (office: string, body: unknown) => call<Settings>(`/api/offices/${office}/settings`, { method: 'PUT', body: JSON.stringify(body) }),
+  usage: (days: number) => call<Usage>('/api/admin/usage' + qs({ days })),
+  tryCheck: (body: Record<string, string>) => post<{ sheet_id: string; status: string; errors?: string[]; reasons?: string[] }>('/api/verifications/try', body)
 };
 
 /** Up to `pages` x 200 most recent calls for an office (enough for 30 days at a small practice). */

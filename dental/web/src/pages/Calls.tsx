@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ArrowLeft, Bell, CalendarCheck, Check, ChevronDown, Clock, Hand, Mic, Moon, Phone, PhoneCall, Search, StickyNote, UserCheck, X } from 'lucide-react';
+import { ArrowLeft, Bell, Download, CalendarCheck, Check, ChevronDown, Clock, Hand, Mic, Moon, Phone, PhoneCall, Search, StickyNote, UserCheck, X } from 'lucide-react';
 import { api, type CallDetail, type CallRow, type FollowUp } from '@/lib/api';
 import { useApp, type View } from '@/lib/store';
 import { useToast } from '@/components/toast';
@@ -9,14 +9,15 @@ import { Textarea } from '@/components/ui/textarea';
 import { Skeleton } from '@/components/ui/skeleton';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Box, Empty, Initials, Kbd, KV, Pill, Section } from '@/components/bits';
-import { ago, bookingState, callerName, fmtDur, fmtPhone, fmtTime, fmtWhen, historyText, isOpen, isUrgent, KIND_LABEL, kindOf, money, parseTranscript, reasonText, STATUS, who, dayLabel } from '@/lib/format';
+import { ago, bookingState, callerName, fmtDur, fmtPhone, fmtTime, fmtWhen, historyText, isOpen, isUrgent, KIND_LABEL, kindOf, money, parseTranscript, reasonText, STATUS, who, dayLabel, downloadCallsCsv } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 type Tab = 'todo' | 'mine' | 'handled' | 'all';
 const TABS: Record<Tab, string> = { todo: 'To do', mine: 'Mine', handled: 'Handled', all: 'All' };
 
 export function CallsPage({ id, go }: { id: string | null; go: (v: View, id?: string | null) => void }) {
-  const { calls, callsLoaded, me } = useApp();
+  const { calls, callsLoaded, me, offices, office } = useApp();
+  const toast = useToast();
   const [tab, setTab] = React.useState<Tab>('todo');
   const [q, setQ] = React.useState('');
 
@@ -26,13 +27,24 @@ export function CallsPage({ id, go }: { id: string | null; go: (v: View, id?: st
     handled: calls.filter((c) => !isOpen(c)).length,
     all: calls.length
   };
-  const list = React.useMemo(() => {
-    let l = tab === 'todo' ? calls.filter(isOpen) : tab === 'mine' ? calls.filter((c) => c.assigned_to === me.email && isOpen(c)) : tab === 'handled' ? calls.filter((c) => !isOpen(c)) : calls;
-    if (tab === 'todo' || tab === 'mine') l = [...l].sort((a, b) => Number(isUrgent(b)) - Number(isUrgent(a)) || b.started_at.localeCompare(a.started_at));
-    const s = q.trim().toLowerCase();
-    if (s) l = l.filter((c) => [c.caller_name, c.reason, c.summary, c.from_number, fmtPhone(c.from_number)].some((x) => (x || '').toLowerCase().includes(s)));
-    return l;
-  }, [calls, tab, q, me.email]);
+  const list = React.useMemo(() => filterCalls(calls, tab, q, me.email), [calls, tab, q, me.email]);
+  const [exporting, setExporting] = React.useState(false);
+  // Same as the classic view: fetch through /api/calls?purpose=export (logged as export_calls in the access log), up to 2,000 rows,
+  // then apply the open tab and search, so the file matches what is on screen.
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      let rows: CallRow[] = [];
+      while (rows.length < 2000) {
+        const got = await api.calls({ office_id: office.id, limit: 200, purpose: 'export', before: rows.at(-1)?.started_at });
+        rows = rows.concat(got);
+        if (got.length < 200) break;
+      }
+      const out = filterCalls(rows.slice(0, 2000), tab, q, me.email);
+      downloadCallsCsv(out, (oid) => offices.find((o) => o.id === oid)?.name || '');
+      toast(`${out.length} ${out.length === 1 ? 'call' : 'calls'} exported`);
+    } catch { toast('Export failed', { error: true }); } finally { setExporting(false); }
+  };
 
   // Keyboard: j/k or ↑/↓ to move through the list.
   React.useEffect(() => {
@@ -57,7 +69,11 @@ export function CallsPage({ id, go }: { id: string | null; go: (v: View, id?: st
               </button>
             ))}
           </div>
-          <div className="relative"><Search className="absolute left-2.5 top-2.5 size-4 text-faint" /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, number, reason" className="pl-8" /></div>
+          <div className="flex gap-2">
+            <div className="relative flex-1"><Search className="absolute left-2.5 top-2.5 size-4 text-faint" /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, number, reason" className="pl-8" /></div>
+            <Button variant="outline" size="icon" aria-label="Export these calls as CSV" title="Export these calls as CSV" disabled={!list.length || exporting}
+              onClick={exportCsv}><Download /></Button>
+          </div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
           {!callsLoaded && [0, 1, 2, 3, 4].map((i) => <div key={i} className="flex gap-3 border-b p-3"><Skeleton className="size-9 rounded-full" /><div className="flex-1 space-y-2"><Skeleton className="h-4 w-1/2" /><Skeleton className="h-3 w-3/4" /></div></div>)}
@@ -314,4 +330,12 @@ function Notes({ id, notes, reload }: { id: string; notes: CallDetail['notes']; 
       </div>
     </Section>
   );
+}
+
+function filterCalls(calls: CallRow[], tab: string, q: string, email: string) {
+  let l = tab === 'todo' ? calls.filter(isOpen) : tab === 'mine' ? calls.filter((c) => c.assigned_to === email && isOpen(c)) : tab === 'handled' ? calls.filter((c) => !isOpen(c)) : calls;
+  if (tab === 'todo' || tab === 'mine') l = [...l].sort((a, b) => Number(isUrgent(b)) - Number(isUrgent(a)) || b.started_at.localeCompare(a.started_at));
+  const s = q.trim().toLowerCase();
+  if (s) l = l.filter((c) => [c.caller_name, c.reason, c.summary, c.from_number, fmtPhone(c.from_number)].some((x) => (x || '').toLowerCase().includes(s)));
+  return l;
 }
