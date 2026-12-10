@@ -5,6 +5,7 @@
  */
 const { createApp } = require('./app');
 const { sendDigests } = require('./notify/digest');
+const { sendWeeklySummaries } = require('./notify/weekly');
 const { runVerification } = require('./eligibility/job');
 const { runOutreach } = require('./outbound/runner');
 const { runReminders } = require('./sms/texting');
@@ -20,6 +21,9 @@ exports.handler = async (event) => {
   if (event && event.job === 'outreach') return runOutreach({ deps: app.deps, now: new Date() });
   // Day-before text reminders, {"job":"reminders"}. No schedule is created for it yet, and it sends nothing unless SMS_SENDING=1.
   if (event && event.job === 'reminders') return runReminders({ deps: app.deps, now: new Date() });
+  // Weekly summary email, {"job":"weekly_summary"}. No schedule is created for it, and it sends nothing unless
+  // ENABLE_WEEKLY_SUMMARY=1 AND the office turned on "Weekly summary email" in Settings.
+  if (event && event.job === 'weekly_summary') return sendWeeklySummaries({ deps: app.deps, now: event.time ? new Date(event.time) : new Date() });
   // EventBridge schedule (deploy/aws-deploy.sh, ENABLE_DIGEST=1): daily follow-up digest, not HTTP.
   if (event && (event.source === 'aws.events' || event['detail-type'] === 'Scheduled Event')) {
     return sendDigests({ deps: app.deps, now: event.time ? new Date(event.time) : new Date() });

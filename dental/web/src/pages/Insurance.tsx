@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AlertTriangle, CheckCircle2, ExternalLink, PhoneCall, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, PhoneCall, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { api, type Sheet, type SheetRow } from '@/lib/api';
 import { useApp } from '@/lib/store';
 import { useToast } from '@/components/toast';
@@ -11,6 +11,7 @@ import { ago, dayLabel, fmtTime, money, type Tone } from '@/lib/format';
 
 const TONE_TEXT: Record<Tone, string> = { green: 'text-green', amber: 'text-amber', red: 'text-red', blue: 'text-blue', grey: 'text-muted-foreground' };
 import { cn } from '@/lib/utils';
+import { CheckPatient } from './CheckPatient';
 
 const ST: Record<string, { label: string; tone: Tone; icon: React.ElementType }> = {
   green: { label: 'Ready', tone: 'green', icon: ShieldCheck },
@@ -20,7 +21,8 @@ const ST: Record<string, { label: string; tone: Tone; icon: React.ElementType }>
 const REVIEW: Record<string, string> = { verified: 'Verified by staff', needs_attention: 'Needs attention', called_payer: 'Called the payer' };
 
 export function InsurancePage() {
-  const { office } = useApp();
+  const { office, me } = useApp();
+  const [checking, setChecking] = React.useState(false);
   const [data, setData] = React.useState<{ enabled: boolean; sheets: SheetRow[] } | null>(null);
   const [err, setErr] = React.useState(false);
   const [open, setOpen] = React.useState<string | null>(null);
@@ -42,7 +44,7 @@ export function InsurancePage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div><h1 className="text-[22px] font-bold tracking-tight">Insurance</h1>
           <p className="mt-0.5 text-muted-foreground">Coverage checked automatically for the next week of visits.</p></div>
-        <Button variant="outline" size="sm" onClick={() => location.assign('/app/classic')}>Check a patient now <ExternalLink /></Button>
+        {office.verify_try && me.try_options && <Button variant="outline" size="sm" onClick={() => setChecking(true)}>Check a patient now</Button>}
       </div>
       <div className="mt-5 grid grid-cols-3 gap-3">
         {(['green', 'yellow', 'red'] as const).map((k) => { const I = ST[k].icon; return (
@@ -75,6 +77,8 @@ export function InsurancePage() {
         </Section>
       ))}
       <SheetDrawer id={open} onClose={() => setOpen(null)} onReviewed={load} />
+      {office.verify_try && me.try_options && <CheckPatient open={checking} onOpenChange={setChecking} officeId={office.id} options={me.try_options}
+        onDone={(id) => { load(); setChecking(false); setOpen(id); }} />}
     </div>
   );
 }

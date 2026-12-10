@@ -54,6 +54,8 @@ function validateSettings(body) {
   }
 
   if (d.recording_enabled != null) dental.recording_enabled = d.recording_enabled === true;
+  // Weekly summary email (notify/weekly.js): off unless the owner turns it on. PHI-free counts only.
+  if (d.weekly_summary != null) dental.weekly_summary = d.weekly_summary === true;
   if (d.default_language != null) {
     if (!['en', 'es'].includes(d.default_language)) errors.push('default_language must be en or es');
     else dental.default_language = d.default_language;
@@ -148,7 +150,7 @@ function settingsView(office) {
   return {
     id: office.id, name: office.name, timezone: office.timezone, booking_mode: office.booking_mode,
     business_hours: office.business_hours || {},
-    dental: { ...pickText, ...pickLists, recording_enabled: d.recording_enabled !== false, default_language: d.default_language || 'en',
+    dental: { ...pickText, ...pickLists, recording_enabled: d.recording_enabled !== false, weekly_summary: d.weekly_summary === true, default_language: d.default_language || 'en',
       on_call: { enabled: !!d.on_call?.enabled, transfer_number: d.on_call?.transfer_number || '' },
       staff_transfer: { enabled: !!d.staff_transfer?.enabled, number: d.staff_transfer?.number || d.office_transfer_number || '' },
       texting: { missed_call_textback: d.texting?.missed_call_textback === true, reminders: d.texting?.reminders === true },

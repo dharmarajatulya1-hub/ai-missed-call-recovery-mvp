@@ -71,7 +71,7 @@ function Shell() {
   const page = view === 'calls' ? <CallsPage id={id} go={go} />
     : view === 'outreach' ? <OutreachPage />
     : view === 'insurance' ? <InsurancePage />
-    : view === 'settings' ? <SettingsPage />
+    : view === 'settings' ? <SettingsPage sub={id} />
     : <TodayPage go={go} />;
 
   return (
