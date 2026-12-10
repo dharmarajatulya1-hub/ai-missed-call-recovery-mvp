@@ -64,10 +64,10 @@ test('dashboard: auth required, per-office scoping, list + detail + follow-up, a
   assert.ok(msgs.some((a) => a.action === 'export_calls'), 'CSV export is logged as its own action');
 });
 
-test('dashboard page is served without PHI and with a strict CSP', async () => {
+test('classic dashboard page (/app/classic) is served without PHI and with a strict CSP', async () => {
   const { route } = makeApp({ staff: STAFF, verifyToken, env: { COGNITO_DOMAIN: 'https://auth.example.com', COGNITO_CLIENT_ID: 'abc', DASHBOARD_URL: 'https://api.example.com' } });
   await seed(route);
-  const r = await get(route, '/app');
+  const r = await get(route, '/app/classic');
   assert.equal(r.status, 200);
   assert.match(r.headers['content-security-policy'], /frame-ancestors 'none'/);
   assert.match(r.headers['strict-transport-security'], /max-age=31536000/);

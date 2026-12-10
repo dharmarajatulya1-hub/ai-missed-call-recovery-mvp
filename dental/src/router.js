@@ -9,7 +9,7 @@
  *   POST /retell/tools/:name    custom functions
  *   POST /nexhealth/webhook     appointment_insertion.complete | .failed | .timed_out | .incomplete (signed)
  *   GET  /healthz
- *   GET  /app, /api/*           calls dashboard (src/dashboard/api.js, Cognito sign-in)
+ *   GET  /app, /app/*, /api/*   calls dashboard (src/dashboard/api.js, Cognito sign-in)
  */
 const { verifyRetellSignature } = require('./retell/verify');
 const { handleInbound } = require('./retell/inbound');
@@ -46,7 +46,7 @@ function createRouter(deps) {
     const path = req.path.split('?')[0];
     try {
       if (req.method === 'GET' && path === '/healthz') return json(200, { ok: true });
-      if (path === '/app' || path === '/app/' || path.startsWith('/api/')) {
+      if (path === '/app' || path.startsWith('/app/') || path.startsWith('/api/')) {
         const res = await dashboard(req);
         if (res) return res;
       }

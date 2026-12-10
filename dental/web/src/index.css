@@ -1,0 +1,167 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Svaraa tokens (dental/DESIGN.md, same values as the classic page) mapped onto shadcn's theme variables.
+ * Warm grey ground, one white work surface, black primary buttons. Teal is the brand: logo, charts and focus only.
+ * Hue means consequence: red urgent, amber needs follow-up, green booked, blue called back, grey done.
+ * Note: shadcn's "accent" is the hover fill; the brand teal is --brand.
+ */
+:root {
+  --ground: #E7E3E0;
+  --surface: #FFFFFF;
+  --ink: #1D1D1D;
+  --brand: #0d9488;
+  --brand-ink: #0f766e;
+
+  --background: var(--surface);
+  --foreground: var(--ink);
+  --card: var(--surface);
+  --card-foreground: var(--ink);
+  --popover: var(--surface);
+  --popover-foreground: var(--ink);
+  --primary: var(--ink);
+  --primary-foreground: var(--surface);
+  --secondary: color-mix(in srgb, var(--ink) 6%, transparent);
+  --secondary-foreground: var(--ink);
+  --muted: color-mix(in srgb, var(--ink) 6%, transparent);
+  --muted-foreground: color-mix(in srgb, var(--ink) 62%, transparent);
+  --faint: color-mix(in srgb, var(--ink) 44%, transparent);
+  --accent: color-mix(in srgb, var(--ink) 5%, transparent);
+  --accent-foreground: var(--ink);
+  --destructive: #b91c1c;
+  --border: color-mix(in srgb, var(--ink) 10%, transparent);
+  --input: color-mix(in srgb, var(--ink) 16%, transparent);
+  --ring: var(--brand);
+  --tile: color-mix(in srgb, var(--ground) 36%, var(--surface));
+  --sel: color-mix(in srgb, var(--ink) 7%, transparent);
+  --brand-soft: color-mix(in srgb, var(--brand) 11%, transparent);
+
+  --red: #b91c1c;    --red-soft: #fee2e2;
+  --amber: #b45309;  --amber-soft: #fef3c7;
+  --green: #15803d;  --green-soft: #dcfce7;
+  --blue: #1d4ed8;   --blue-soft: #dbeafe;
+
+  --chart-1: var(--brand);
+  --chart-2: var(--ink);
+  --chart-3: #b45309;
+  --chart-4: #1d4ed8;
+  --chart-5: color-mix(in srgb, var(--ink) 40%, transparent);
+
+  --sidebar: var(--ground);
+  --sidebar-foreground: var(--ink);
+  --sidebar-primary: var(--ink);
+  --sidebar-primary-foreground: var(--surface);
+  --sidebar-accent: color-mix(in srgb, var(--ink) 5%, transparent);
+  --sidebar-accent-foreground: var(--ink);
+  --sidebar-border: color-mix(in srgb, var(--ink) 10%, transparent);
+  --sidebar-ring: var(--brand);
+
+  --shadow-surface: 0 0 0 1px var(--border), 0 1px 2px rgba(29, 29, 29, .05);
+  --shadow-float: 0 24px 64px -16px rgba(29, 29, 29, .32);
+  --radius: 0.625rem;
+  color-scheme: light;
+}
+
+.dark {
+  --ground: #1D1D1D;
+  --surface: #2A2A2A;
+  --ink: #E7E3E0;
+  --brand: #2dd4bf;
+  --brand-ink: #5eead4;
+  --destructive: #f87171;
+  --tile: color-mix(in srgb, var(--ground) 45%, var(--surface));
+  --red: #f87171;    --red-soft: rgba(248, 113, 113, .16);
+  --amber: #fbbf24;  --amber-soft: rgba(251, 191, 36, .14);
+  --green: #4ade80;  --green-soft: rgba(74, 222, 128, .14);
+  --blue: #93c5fd;   --blue-soft: rgba(147, 197, 253, .16);
+  --chart-3: #fbbf24;
+  --chart-4: #93c5fd;
+  --shadow-surface: 0 0 0 1px var(--border), 0 1px 2px rgba(0, 0, 0, .3);
+  --shadow-float: 0 24px 64px -16px rgba(0, 0, 0, .7);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-ground: var(--ground);
+  --color-surface: var(--surface);
+  --color-tile: var(--tile);
+  --color-sel: var(--sel);
+  --color-brand: var(--brand);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-soft: var(--brand-soft);
+  --color-red: var(--red);
+  --color-red-soft: var(--red-soft);
+  --color-amber: var(--amber);
+  --color-amber-soft: var(--amber-soft);
+  --color-green: var(--green);
+  --color-green-soft: var(--green-soft);
+  --color-blue: var(--blue);
+  --color-blue-soft: var(--blue-soft);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --shadow-surface: var(--shadow-surface);
+  --shadow-float: var(--shadow-float);
+}
+
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  html, body, #root { height: 100%; }
+  body {
+    @apply bg-ground text-foreground antialiased;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  ::selection { background: color-mix(in srgb, var(--brand) 25%, transparent); }
+}
+
+@utility tabular { font-variant-numeric: tabular-nums; }
+
+@keyframes svaraa-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 55%, transparent); }
+  70% { box-shadow: 0 0 0 7px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+.pulse-dot { animation: svaraa-pulse 2.2s infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

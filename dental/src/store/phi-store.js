@@ -13,6 +13,7 @@
  *   addOutreach(a) / outreachCount(officeId, phone, sinceIso)
  *   Dashboard: listCalls(officeIds, {status, limit, before}) / getCallById(id) / callDetail(retellCallId)
  *              setFollowUp(id, status, staffId, byEmail) / addNote(id, {by, text}) / staffBySub(sub) / logAccess(entry) / claimAlert(retellCallId)
+ *              assignCall(id, {to, by}) / logCallback(id, {result, by})  who is on it; call-back tries (staff emails only)
  *              digestSentOn(officeId) / markDigestSent(officeId, 'YYYY-MM-DD')  daily digest idempotency
  *   Admin:     usageSince(sinceIso)  PHI-free per-call usage rows (cost, tokens, latency) across all offices
  */
@@ -22,7 +23,9 @@ const SCOPE_RANK = { appointments: 1, appointments_and_recall: 2, marketing: 3 }
 
 const FOLLOW_UP = ['none', 'open', 'booked', 'called_back', 'closed'];
 const LIST_COLUMNS = ['id', 'office_id', 'retell_call_id', 'direction', 'from_number', 'started_at', 'duration_seconds', 'caller_name',
-  'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language', 'campaign_name', 'campaign_type'];
+  'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language', 'campaign_name', 'campaign_type',
+  'assigned_to', 'assigned_at', 'callback_count', 'last_callback_at', 'last_callback_result'];
+const CALLBACK_RESULTS = ['reached', 'no_answer', 'voicemail'];
 const LIST_CAP = 200; // notes and history are each capped; oldest drop first
 const capped = (list, entry) => [...(list || []), entry].slice(-LIST_CAP);
 const pick = (o, cols) => Object.fromEntries(cols.map((c) => [c, o[c] ?? null]));
@@ -104,6 +107,22 @@ function createMemoryPhiStore({ staff = [] } = {}) {
       c.notes = capped(c.notes, note);
       c.history = capped(c.history, { at, by: by || '', action: 'note' });
       return note;
+    },
+    async assignCall(id, { to, by }) {
+      const c = [...calls.values()].find((x) => x.id === id);
+      if (!c) return null;
+      const at = new Date().toISOString();
+      Object.assign(c, { assigned_to: to || null, assigned_at: to ? at : null, history: capped(c.history, { at, by: by || '', action: to ? `assign:${to}` : 'unassign' }) });
+      return c;
+    },
+    async logCallback(id, { result, by }) {
+      if (!CALLBACK_RESULTS.includes(result)) throw new Error('bad result');
+      const c = [...calls.values()].find((x) => x.id === id);
+      if (!c) return null;
+      const at = new Date().toISOString();
+      Object.assign(c, { callback_count: (c.callback_count || 0) + 1, last_callback_at: at, last_callback_result: result,
+        history: capped(c.history, { at, by: by || '', action: `callback:${result}` }) });
+      return c;
     },
     async staffBySub(sub) { return staff.filter((x) => x.cognito_sub === sub && x.active !== false); },
     async logAccess(e) { access.push({ created_at: new Date().toISOString(), ...e }); },
@@ -196,6 +215,9 @@ function createPostgresPhiStore({ query }) {
         where id=$1 returning id`, [id, JSON.stringify(note), JSON.stringify({ at, by: by || '', action: 'note' })]);
       return c ? note : null;
     },
+    // Assign / call-back tries need new columns; the Postgres store (pre-AWS) does not have them.
+    assignCall: async () => { const e = new Error('not supported'); e.code = 'unsupported'; throw e; },
+    logCallback: async () => { const e = new Error('not supported'); e.code = 'unsupported'; throw e; },
     staffBySub: async (sub) => (await query('select * from phi.staff_members where cognito_sub=$1 and active', [sub])).rows,
     logAccess: (e) => query('insert into phi.access_log (actor, action, target_type, target_id, ip) values ($1,$2,$3,$4,$5)',
       [e.actor, e.action, e.target_type, e.target_id, e.ip || null]),
@@ -203,4 +225,4 @@ function createPostgresPhiStore({ query }) {
   };
 }
 
-module.exports = { createMemoryPhiStore, createPostgresPhiStore };
+module.exports = { createMemoryPhiStore, createPostgresPhiStore, CALLBACK_RESULTS };

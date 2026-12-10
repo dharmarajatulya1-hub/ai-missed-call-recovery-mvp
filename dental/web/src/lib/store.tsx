@@ -1,0 +1,73 @@
+import * as React from 'react';
+import { api, recentCalls, type CallRow, type Me, type Office, type Settings } from './api';
+
+export type View = 'today' | 'calls' | 'outreach' | 'insurance' | 'settings';
+export const VIEWS: Record<View, string> = { today: 'Today', calls: 'Calls', outreach: 'Outreach', insurance: 'Insurance', settings: 'Settings' };
+
+/** Hash routes: #today, #calls, #calls/<id>, #outreach, #insurance, #settings */
+export function useRoute(): [View, string | null, (v: View, id?: string | null) => void] {
+  const parse = () => {
+    const [v, id] = location.hash.replace(/^#/, '').split('/');
+    return [(v in VIEWS ? v : 'today') as View, id || null] as const;
+  };
+  const [r, setR] = React.useState(parse);
+  React.useEffect(() => { const on = () => setR(parse()); addEventListener('hashchange', on); return () => removeEventListener('hashchange', on); }, []);
+  const go = React.useCallback((v: View, id?: string | null) => {
+    const h = '#' + v + (id ? '/' + id : '');
+    if (location.hash !== h) history.pushState(null, '', h);
+    setR([v, id || null]);
+  }, []);
+  return [r[0], r[1], go];
+}
+
+type App = {
+  me: Me; office: Office; offices: Office[]; setOffice: (id: string) => void;
+  settings: Settings | null; aiName: string;
+  calls: CallRow[]; callsLoaded: boolean; reloadCalls: () => Promise<void>; patchCall: (id: string, p: Partial<CallRow>) => void;
+  dark: boolean; setDark: (d: boolean) => void;
+};
+const Ctx = React.createContext<App | null>(null);
+export const useApp = () => { const c = React.useContext(Ctx); if (!c) throw new Error('no app'); return c; };
+
+const THIRTY_DAYS = 30 * 864e5;
+
+export function AppProvider({ me, children }: { me: Me; children: React.ReactNode }) {
+  const offices = me.offices;
+  const [officeId, setOfficeId] = React.useState(() => {
+    const saved = localStorage.getItem('svaraa_office');
+    return offices.find((o) => o.id === saved)?.id || offices[0]?.id;
+  });
+  const office = offices.find((o) => o.id === officeId) || offices[0];
+  const [settings, setSettings] = React.useState<Settings | null>(null);
+  const [calls, setCalls] = React.useState<CallRow[]>([]);
+  const [callsLoaded, setLoaded] = React.useState(false);
+  const [dark, setDarkState] = React.useState(() => document.documentElement.classList.contains('dark'));
+
+  const setDark = (d: boolean) => {
+    document.documentElement.classList.toggle('dark', d);
+    localStorage.setItem('svaraa_theme', d ? 'dark' : 'light');
+    setDarkState(d);
+  };
+  const setOffice = (id: string) => { localStorage.setItem('svaraa_office', id); setOfficeId(id); };
+
+  const reloadCalls = React.useCallback(async () => {
+    if (!office) return;
+    const rows = await recentCalls(office.id, new Date(Date.now() - THIRTY_DAYS).toISOString());
+    setCalls(rows); setLoaded(true);
+  }, [office?.id]);
+
+  React.useEffect(() => {
+    setLoaded(false); setCalls([]); setSettings(null);
+    reloadCalls().catch(() => setLoaded(true));
+    if (office && me.editable_offices.some((o) => o.id === office.id)) api.settings(office.id).then(setSettings).catch(() => {});
+    // Fresh calls every minute while the tab is open.
+    const t = setInterval(() => { if (document.visibilityState === 'visible') reloadCalls().catch(() => {}); }, 60000);
+    return () => clearInterval(t);
+  }, [office?.id]);
+
+  const patchCall = (id: string, p: Partial<CallRow>) => setCalls((cs) => cs.map((c) => (c.id === id ? { ...c, ...p } : c)));
+  const aiName = settings?.dental?.ai_name || 'Your AI';
+
+  if (!office) return <div className="p-10 text-center text-muted-foreground">Your account is not linked to an office yet. Ask your Svaraa contact to add you.</div>;
+  return <Ctx.Provider value={{ me, office, offices, setOffice, settings, aiName, calls, callsLoaded, reloadCalls, patchCall, dark, setDark }}>{children}</Ctx.Provider>;
+}

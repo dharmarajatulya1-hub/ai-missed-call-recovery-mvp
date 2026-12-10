@@ -1,0 +1,112 @@
+import { accessToken, login } from './auth';
+
+export class ApiError extends Error { status: number; body: unknown; constructor(m: string, s: number, b: unknown) { super(m); this.status = s; this.body = b; } }
+
+async function call<T>(path: string, opts: RequestInit = {}): Promise<T> {
+  const res = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), authorization: 'Bearer ' + await accessToken(), 'content-type': 'application/json' } });
+  if (res.status === 401) { sessionStorage.removeItem('at'); sessionStorage.removeItem('exp'); await login(); }
+  if (!res.ok) throw new ApiError(path + ' ' + res.status, res.status, await res.json().catch(() => null));
+  return res.json();
+}
+const post = <T>(path: string, body: unknown) => call<T>(path, { method: 'POST', body: JSON.stringify(body) });
+const qs = (o: Record<string, string | number | undefined | null>) => {
+  const p = new URLSearchParams(); for (const [k, v] of Object.entries(o)) if (v != null && v !== '') p.set(k, String(v));
+  const s = p.toString(); return s ? '?' + s : '';
+};
+
+export type FollowUp = 'none' | 'open' | 'booked' | 'called_back' | 'closed';
+export type Office = { id: string; name: string; role: string; booking_mode: string; verification: boolean; verify_try?: boolean };
+export type Me = { email: string; offices: Office[]; is_admin: boolean; editable_offices: { id: string; name: string }[] };
+export type CallRow = {
+  id: string; office_id: string; retell_call_id: string; direction: 'inbound' | 'outbound'; from_number: string | null; started_at: string;
+  duration_seconds: number | null; caller_name: string | null; reason: string | null; intent: string | null; outcome: string | null;
+  emergency_tier: number | null; summary: string | null; follow_up_status: FollowUp | null; follow_up_at: string | null; language: string | null;
+  campaign_name: string | null; campaign_type: string | null;
+  assigned_to: string | null; assigned_at: string | null; callback_count: number | null; last_callback_at: string | null; last_callback_result: string | null;
+};
+export type BookingRequest = {
+  id: string; status: string; appointment_kind: string | null; patient_name: string | null; callback_number: string | null;
+  is_new_patient: boolean | null; insurance_carrier: string | null; reason: string | null; preferred_times: string[] | null; start_time?: string | null; created_at?: string | null;
+};
+export type CallDetail = {
+  call: CallRow & { transcript: string | null; has_recording: boolean; ended_at: string | null; disconnection_reason: string | null; to_number: string | null };
+  notes: { id: string; at: string; by: string; text: string }[];
+  history: { at: string; by: string; action: string }[];
+  requests: BookingRequest[];
+  messages: { id: string; reason: string | null; urgency: string | null; caller_name: string | null; callback_number: string | null; note: string | null; status: string }[];
+};
+export type Revenue = {
+  days: number; totals: { calls: number; after_hours: number; won: number; won_by_ai: number; won_by_team: number; won_from_outreach: number;
+    new_patients: number; pipeline: number; kept: number; estimated_value: number; pipeline_value: number };
+  values: Record<string, number> | null; estimate: true;
+};
+export type SheetRow = {
+  id: string; visit_date: string; visit_start: string | null; appointment_type: string | null; patient_name: string | null; payer_name: string | null;
+  status: 'green' | 'yellow' | 'red' | string; reasons: string[]; needs_call: boolean; review_status: string | null; checked_at: string | null; reused: boolean;
+};
+type Val<T> = { value: T; source?: string } | null;
+export type Sheet = {
+  id: string; visit_date: string; visit_start: string | null; appointment_type: string | null; status: string; reasons: string[]; call_for?: string[];
+  patient: { name: string | null; dob?: string | null; is_new?: boolean } | null; payer: { id: string | null; name: string | null } | null;
+  subscriber?: { member_id?: Val<string>; relationship?: string | null } | null;
+  plan?: { status?: Val<string>; plan_name?: Val<string> | null; group_number?: Val<string> | null } | null;
+  money?: Record<string, Val<number>>; coverage?: Record<string, Val<number>>; general_coinsurance?: Val<number>;
+  frequencies?: { label?: string; text?: string }[]; notes?: string[]; errors?: unknown[]; checked_at: string | null;
+  review: { status: string; note: string | null; by: string; at: string } | null;
+};
+export type Campaign = {
+  id: string; office_id: string; name: string; status: string; created_at: string; created_by: string; started_at?: string | null;
+  sources?: { file: string; vendor?: string; report?: string; rows: number; added: number }[]; target_count: number; channel: string; max_attempts?: number;
+  summary: { total: number; queued: number; dialing: number; called: number; reached: number; requested: number; callback: number; voicemail: number;
+    no_answer: number; retrying: number; opted_out: number; failed: number; blocked: number };
+};
+export type OutreachInfo = {
+  status: { enabled: boolean; live: boolean; test_numbers: number; agent_configured: boolean; per_tick: number };
+  can_manage: string[]; channels: Record<string, { voice: boolean; sms: boolean }>; campaigns: Campaign[];
+};
+export type Settings = {
+  id: string; name: string; timezone: string; booking_mode: string;
+  business_hours: Record<string, { start?: string; end?: string; closed?: boolean }>;
+  dental: {
+    ai_name?: string; address?: string; recording_enabled?: boolean; default_language?: string;
+    on_call?: { enabled?: boolean; transfer_number?: string; mode?: string; callback_minutes?: number };
+    staff_transfer?: { enabled?: boolean; number?: string };
+    visit_values?: Record<string, number>;
+    booking_rules?: { bookable_kinds?: string[]; self_cancel?: boolean; self_reschedule?: boolean; change_min_hours?: number };
+    texting?: { missed_call_textback?: boolean; reminders?: boolean };
+    outreach?: { channels?: { voice?: boolean; sms?: boolean } };
+    accepted_insurance?: string[]; providers?: string[]; services?: string[];
+  };
+};
+
+export const api = {
+  me: () => call<Me>('/api/me'),
+  calls: (o: { office_id?: string; status?: string; before?: string; limit?: number }) => call<{ calls: CallRow[] }>('/api/calls' + qs(o)).then((r) => r.calls),
+  call: (id: string) => call<CallDetail>(`/api/calls/${id}`),
+  followUp: (id: string, status: FollowUp) => post<{ id: string; follow_up_status: FollowUp }>(`/api/calls/${id}/follow-up`, { status }),
+  note: (id: string, text: string) => post<{ note: CallDetail['notes'][number] }>(`/api/calls/${id}/notes`, { text }),
+  recording: (id: string) => call<{ url: string }>(`/api/calls/${id}/recording`),
+  assign: (id: string, to: 'me' | null) => post<{ assigned_to: string | null }>(`/api/calls/${id}/assign`, { to }),
+  callback: (id: string, result: 'reached' | 'no_answer' | 'voicemail') =>
+    post<{ callback_count: number; last_callback_at: string; last_callback_result: string }>(`/api/calls/${id}/callback`, { result }),
+  revenue: (office_id: string, days: number) => call<Revenue>('/api/revenue' + qs({ office_id, days })),
+  verifications: (office_id: string) => call<{ from: string; to: string; enabled: boolean; sheets: SheetRow[] }>('/api/verifications' + qs({ office_id })),
+  sheet: (office: string, id: string) => call<{ sheet: Sheet }>(`/api/verifications/${office}/${encodeURIComponent(id)}`),
+  review: (office: string, id: string, status: 'verified' | 'needs_attention' | 'called_payer') =>
+    post<{ review: Sheet['review'] }>(`/api/verifications/${office}/${encodeURIComponent(id)}/review`, { status }),
+  outreach: (office_id: string) => call<OutreachInfo>('/api/outreach' + qs({ office_id })),
+  campaignStatus: (id: string, status: 'running' | 'paused' | 'cancelled') => post<{ campaign: Campaign }>(`/api/campaigns/${id}/status`, { status }),
+  settings: (office: string) => call<Settings>(`/api/offices/${office}/settings`)
+};
+
+/** Up to `pages` x 200 most recent calls for an office (enough for 30 days at a small practice). */
+export async function recentCalls(office_id: string, sinceIso: string, pages = 5): Promise<CallRow[]> {
+  const out: CallRow[] = []; let before: string | undefined;
+  for (let i = 0; i < pages; i++) {
+    const got = await api.calls({ office_id, limit: 200, before });
+    out.push(...got);
+    if (got.length < 200 || (got.at(-1)?.started_at || '') < sinceIso) break;
+    before = got.at(-1)!.started_at;
+  }
+  return out;
+}

@@ -1,3 +1,9 @@
 .retell-state.json
 .twilio-state.json
 nexhealth-office.json
+
+# New dashboard: built by `npm run build:web` (deploy/aws-deploy.sh runs it)
+src/dashboard/web-dist/
+web/node_modules/
+!web/package-lock.json
+*.tsbuildinfo
