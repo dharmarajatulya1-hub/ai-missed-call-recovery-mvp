@@ -15,6 +15,7 @@ const TEXT = {
 };
 const LISTS = { providers: 20, services: 40, accepted_insurance: 60, approved_first_aid: 15 };
 const LIST_ITEM_MAX = 300;
+const VISIT_KINDS = ['new_patient_exam', 'hygiene_recall', 'emergency_exam', 'consult', 'follow_up'];
 // Rough budget for the office facts injected into every call. Above this, calls
 // drift past Retell's 4,000-token surcharge line (prompt + tools + transcript).
 const TOKEN_BUDGET = 700;
@@ -63,6 +64,21 @@ function validateSettings(body) {
     if (d.on_call.transfer_number && !num) errors.push('on-call number must be a valid phone number');
     if (enabled && !num) errors.push('on-call needs a phone number to transfer to');
     dental.on_call = { enabled, ...(num ? { transfer_number: num } : {}) };
+  }
+
+  if (d.booking_rules != null) {
+    const r = d.booking_rules || {};
+    const out = { self_cancel: r.self_cancel === true, self_reschedule: r.self_reschedule === true };
+    if (r.bookable_kinds != null) {
+      if (!Array.isArray(r.bookable_kinds) || r.bookable_kinds.some((k) => !VISIT_KINDS.includes(k))) errors.push('bookable visit types are not valid');
+      else out.bookable_kinds = [...new Set(r.bookable_kinds)];
+    }
+    if (r.change_min_hours != null && r.change_min_hours !== '') {
+      const h = Number(r.change_min_hours);
+      if (!Number.isInteger(h) || h < 0 || h > 168) errors.push('change notice must be 0 to 168 hours');
+      else out.change_min_hours = h;
+    }
+    dental.booking_rules = out;
   }
 
   if (d.staff_transfer != null) {
@@ -120,6 +136,9 @@ function settingsView(office) {
     dental: { ...pickText, ...pickLists, recording_enabled: d.recording_enabled !== false, default_language: d.default_language || 'en',
       on_call: { enabled: !!d.on_call?.enabled, transfer_number: d.on_call?.transfer_number || '' },
       staff_transfer: { enabled: !!d.staff_transfer?.enabled, number: d.staff_transfer?.number || d.office_transfer_number || '' },
+      booking_rules: { bookable_kinds: Array.isArray(d.booking_rules?.bookable_kinds) ? d.booking_rules.bookable_kinds : (d.nexhealth?.appointment_types ? VISIT_KINDS.filter((k) => d.nexhealth.appointment_types[k]) : VISIT_KINDS),
+        self_cancel: d.booking_rules?.self_cancel === true, self_reschedule: d.booking_rules?.self_reschedule === true,
+        change_min_hours: d.booking_rules?.change_min_hours ?? 24 },
       outreach: { from_number: d.outreach?.from_number || '', callback_number: d.outreach?.callback_number || '', holidays: d.outreach?.holidays || [],
         channels: outreachChannels(office) } },
     estimated_tokens: estimateTokens(d, office.business_hours), token_budget: TOKEN_BUDGET
@@ -132,4 +151,4 @@ function outreachChannels(office) {
   return { voice: c.voice === true, sms: c.sms === true };
 }
 
-module.exports = { validateSettings, settingsView, estimateTokens, outreachChannels, TOKEN_BUDGET };
+module.exports = { validateSettings, settingsView, estimateTokens, outreachChannels, TOKEN_BUDGET, VISIT_KINDS };

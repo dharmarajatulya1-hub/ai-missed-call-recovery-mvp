@@ -40,6 +40,29 @@ function isSandbox(office, env = {}) {
   return office.dental?.nexhealth?.sandbox === true && env.NEXHEALTH_KEY_MODE === 'sandbox';
 }
 
+/**
+ * Per-office booking rules (ai_config.dental.booking_rules, set in Settings):
+ *   bookable_kinds   visit types the AI may book itself; others become requests. Unset = all mapped types.
+ *   self_cancel      AI may cancel in the PMS (default off: the team confirms)
+ *   self_reschedule  AI may move an appointment in the PMS (default off)
+ *   change_min_hours no self-service change this close to the visit (default 24)
+ */
+function bookingRules(office) {
+  const r = office.dental?.booking_rules || {};
+  const h = r.change_min_hours === undefined || r.change_min_hours === null || r.change_min_hours === '' ? 24 : Number(r.change_min_hours);
+  return {
+    bookable_kinds: Array.isArray(r.bookable_kinds) ? r.bookable_kinds : null,
+    self_cancel: r.self_cancel === true,
+    self_reschedule: r.self_reschedule === true,
+    change_min_hours: Number.isFinite(h) ? h : 24
+  };
+}
+
+function kindAllowed(office, kind) {
+  const { bookable_kinds: k } = bookingRules(office);
+  return !k || k.includes(kind);
+}
+
 const REQUEST_ONLY = {
   ok: true, mode: 'request',
   say: 'This office takes appointment requests. Collect the patient name, best callback number, whether they are new or existing and what the visit is for. Offer two day-and-time options (from the office facts) and let them pick one, then call book_appointment.'
@@ -77,11 +100,14 @@ const handlers = {
     if (!isLive(office)) return REQUEST_ONLY;
     const kind = KINDS.includes(args.appointment_kind) ? args.appointment_kind : 'hygiene_recall';
     const type = office.dental.nexhealth.appointment_types?.[kind];
-    if (!type) return { ok: true, mode: 'request', say: 'This visit type is booked by the team. Offer two day-and-time options from the office facts, let them pick, then call book_appointment.' };
+    // Moving an appointment: same provider only (NexHealth can't change the provider on a move).
+    const moving = args.appointment_ref ? await phi.getRef(callId, args.appointment_ref) : null;
+    if (!type || (!moving && !kindAllowed(office, kind))) return { ok: true, mode: 'request', say: 'This visit type is booked by the team. Offer two day-and-time options from the office facts, let them pick, then call book_appointment.' };
     const today = localDate(now(), office.timezone);
     const startDate = args.preferred_date && args.preferred_date > today ? args.preferred_date : today;
     const groups = await nex.availableSlots(nexLoc(office), {
-      startDate, days: 7, appointmentTypeId: type.id, providerIds: office.dental.nexhealth.provider_ids
+      startDate, days: 7, appointmentTypeId: type.id,
+      providerIds: moving?.provider_id ? [moving.provider_id] : office.dental.nexhealth.provider_ids
     });
     const nowMs = now().getTime();
     const all = groups.flatMap((g) => (g.slots || []).map((s) => ({ ...s, provider_id: s.provider_id ?? g.pid })))
@@ -229,7 +255,7 @@ const handlers = {
     const out = [];
     for (const a of appts.slice(0, 3)) {
       const ref = newRef('appt');
-      await phi.putRef(callId, ref, { appointment_id: a.id, start_time: a.start_time });
+      await phi.putRef(callId, ref, { appointment_id: a.id, start_time: a.start_time, end_time: a.end_time, provider_id: a.provider_id });
       out.push({ appointment_ref: ref, time: spokenTime(a.start_time, office.timezone) });
     }
     await phi.addEvent(callId, 'tool.get_upcoming_appointments', String(out.length), {});
@@ -251,6 +277,50 @@ const handlers = {
     await phi.upsertCall(callId, { outcome: 'message_taken', intent: 'reschedule_cancel', follow_up_status: 'open',
       reason: args.action === 'cancel' ? 'Cancel appointment' : 'Reschedule appointment' });
     return { ok: true, say: `Tell the caller the team will confirm the ${args.action} by text or call.` };
+  },
+
+  /**
+   * Cancel or move an existing appointment in the PMS, when the office allows it and the
+   * visit isn't too close. Anything else (rule off, too close, PMS refuses, no slot) falls
+   * back to request_change, so the caller always gets a next step.
+   */
+  async change_appointment(args, ctx) {
+    const { office, callId, phi, nex, now } = ctx;
+    if (!isLive(office)) return REQUEST_ONLY;
+    const action = args.action === 'cancel' ? 'cancel' : 'reschedule';
+    const appt = await phi.getRef(callId, args.appointment_ref);
+    if (!appt) return { ok: false, say: 'I could not find that appointment. Take a message instead.' };
+    const rules = bookingRules(office);
+    const hoursAway = (new Date(appt.start_time).getTime() - now().getTime()) / 3600000;
+    const allowed = action === 'cancel' ? rules.self_cancel : rules.self_reschedule;
+    const slot = action === 'reschedule' && args.slot_id ? await phi.getRef(callId, args.slot_id) : null;
+    const fallback = async (why) => {
+      await phi.addEvent(callId, 'tool.change_appointment', `request:${why}`, { action });
+      const prefs = slot ? [spokenTime(slot.time, office.timezone)] : (args.preferred_times || []);
+      const r = await handlers.request_change({ ...args, action, preferred_times: prefs }, ctx);
+      return { ...r, mode: 'request' };
+    };
+    if (!allowed) return fallback('rule_off');
+    if (hoursAway < rules.change_min_hours) return fallback('too_close');
+    if (action === 'reschedule' && (!slot || (appt.provider_id && slot.provider_id && String(slot.provider_id) !== String(appt.provider_id)))) return fallback('no_slot');
+
+    const patch = action === 'cancel' ? { cancelled: true }
+      : { start_time: slot.time, end_time: slot.end_time, ...(slot.operatory_id ? { operatory_id: slot.operatory_id } : {}) };
+    try {
+      await nex.updateAppointment(nexLoc(office), appt.appointment_id, patch);
+    } catch (e) {
+      if (e.code === 'slot_unavailable') return { ok: false, status: 'slot_unavailable', say: 'That time was just taken. Offer the other time or check again.' };
+      return fallback(e.code || 'pms_error');
+    }
+    // Keyed apart from bookings so the NexHealth result webhook can find the call (router.js handleChangeResult).
+    await phi.saveBooking({ office_id: office.id, retell_call_id: callId, nexhealth_appointment_id: `change:${appt.appointment_id}`,
+      appointment_kind: action, start_time: slot?.time || appt.start_time, status: 'pending' });
+    await phi.addEvent(callId, 'tool.change_appointment', action, {});
+    const was = spokenTime(appt.start_time, office.timezone);
+    await phi.upsertCall(callId, { intent: 'reschedule_cancel', outcome: action === 'cancel' ? 'cancelled' : 'rescheduled', follow_up_status: 'none',
+      reason: action === 'cancel' ? 'Cancelled appointment' : 'Moved appointment' });
+    if (action === 'cancel') return { ok: true, status: 'cancelled', was, say: 'Say the appointment is cancelled and they will get a text confirming. Offer to book a new time.' };
+    return { ok: true, status: 'rescheduled', was, time: spokenTime(slot.time, office.timezone), say: 'Say it is moved to the new time and a text will confirm.' };
   },
 
   async escalate_emergency(args, ctx) {
@@ -475,4 +545,4 @@ async function runTool(name, args, ctx) {
   }
 }
 
-module.exports = { runTool, handlers, SMS_CONSENT_TEXT, SCHEDULE_READS };
+module.exports = { runTool, handlers, SMS_CONSENT_TEXT, SCHEDULE_READS, bookingRules };

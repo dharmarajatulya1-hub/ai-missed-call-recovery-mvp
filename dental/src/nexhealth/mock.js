@@ -104,6 +104,19 @@ class MockNexHealth {
     return a;
   }
 
+  async updateAppointment(loc, id, appt) {
+    this.calls.push(['updateAppointment', id]);
+    const a = this.appointments.find((x) => String(x.id) === String(id));
+    if (!a || a.cancelled) { const e = new Error('not found'); e.code = 'request_failed'; e.status = 400; throw e; }
+    if (this.failUpdate) { const e = new Error('EMR does not support appointment update'); e.code = 'request_failed'; e.status = 400; throw e; }
+    if (appt.start_time && this.appointments.some((x) => x !== a && !x.cancelled && x.start_time === appt.start_time && x.provider_id === a.provider_id)) {
+      const e = new Error('slot taken'); e.code = 'slot_unavailable'; e.status = 400; throw e;
+    }
+    Object.assign(a, appt);
+    setTimeout(() => this.onWebhook({ resource_type: 'Appointment', event_name: 'appointment_updated', data: { appointment: { id: a.id } } }), this.insertionDelayMs).unref?.();
+    return a;
+  }
+
   async listAppointments(loc, { patientId, start, end }) {
     const s = new Date(start).getTime(); const e = new Date(end).getTime();
     return this.appointments.filter((a) => a.patient_id === patientId && !a.cancelled &&

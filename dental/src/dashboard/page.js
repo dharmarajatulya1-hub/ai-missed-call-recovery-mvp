@@ -401,6 +401,12 @@ ${OUTREACH_HTML}
       <div class="field"><label for="f-cancellation_policy">Cancellation policy</label><div><textarea id="f-cancellation_policy"></textarea></div></div>
       <div class="field"><label for="f-parking_notes">Parking and directions</label><div><textarea id="f-parking_notes"></textarea></div></div>
     </div>
+    <div class="card"><h4>Booking rules</h4>
+      <div class="hint" style="margin-bottom:8px">Used only when the AI is connected to your schedule. Everything else becomes a request your team confirms.</div>
+      <div class="field"><label>AI may book</label><div id="f-br_kinds"></div></div>
+      <div class="field"><label>Changes</label><div><label><input type="checkbox" id="f-br_cancel"> Cancel appointments</label> <label style="margin-left:16px"><input type="checkbox" id="f-br_resched"> Move appointments</label>
+        <div style="margin-top:8px">Not within <input type="number" id="f-br_hours" min="0" max="168" style="width:70px"> hours of the visit</div><div class="hint">The patient's name and date of birth are checked first. Moves keep the same dentist.</div></div></div>
+    </div>
     <div class="card"><h4>Transfers</h4>
       <div class="field"><label for="f-staff_transfer">Talk to a person</label><div><label><input type="checkbox" id="f-staff_transfer"> During office hours, transfer callers who ask for a person</label><input type="tel" id="f-staff_transfer_number" placeholder="Front desk phone number" style="margin-top:8px"><div class="hint">The caller hears ringing. When someone picks up, the AI tells them who is calling and why, then connects the call. If nobody answers in about 25 seconds, the AI takes a message.</div></div></div>
     </div>
@@ -942,6 +948,7 @@ ${OUTREACH_HTML}
     const m = $('s-meter'); m.textContent = 'Office details: ~' + tokens + ' tokens' + (tokens > budget ? ' (over ~' + budget + ': calls may cost more; trim the FAQ)' : '');
     m.className = 'meter' + (tokens > budget ? ' over' : '');
   }
+  const BR_KINDS = [['new_patient_exam', 'New patient exams'], ['hygiene_recall', 'Cleanings and checkups'], ['emergency_exam', 'Emergency visits'], ['consult', 'Consultations'], ['follow_up', 'Follow-ups']];
   function fillSettings(s) {
     $('s-mode').textContent = s.booking_mode === 'live' ? 'Booking: live schedule' : 'Booking: requests (team confirms)';
     for (const k of TEXTS) $('f-' + k).value = s.dental[k] || '';
@@ -951,6 +958,9 @@ ${OUTREACH_HTML}
     $('f-default_language').value = s.dental.default_language || 'en';
     $('f-recording_enabled').checked = s.dental.recording_enabled !== false;
     $('f-oncall').checked = !!s.dental.on_call.enabled; $('f-oncall_number').value = s.dental.on_call.transfer_number || '';
+    const br = s.dental.booking_rules || {}; const kinds = new Set(br.bookable_kinds || []);
+    $('f-br_kinds').replaceChildren(...BR_KINDS.map(([k, label]) => el('label', { style: 'display:block' }, el('input', { type: 'checkbox', id: 'f-br-' + k, checked: kinds.has(k) }), ' ' + label)));
+    $('f-br_cancel').checked = !!br.self_cancel; $('f-br_resched').checked = !!br.self_reschedule; $('f-br_hours').value = br.change_min_hours ?? 24;
     const stx = s.dental.staff_transfer || {}; $('f-staff_transfer').checked = !!stx.enabled; $('f-staff_transfer_number').value = stx.number || '';
     const ob = s.dental.outreach || {}; $('f-o_from').value = ob.from_number || ''; $('f-o_callback').value = ob.callback_number || ''; $('f-o_holidays').value = (ob.holidays || []).join('\\n');
     $('f-o_channels_row').hidden = !state.isAdmin; $('f-o_voice').checked = !!(ob.channels || {}).voice; $('f-o_sms').checked = !!(ob.channels || {}).sms;
@@ -973,6 +983,8 @@ ${OUTREACH_HTML}
     dental.default_language = $('f-default_language').value;
     dental.recording_enabled = $('f-recording_enabled').checked;
     dental.on_call = { enabled: $('f-oncall').checked, transfer_number: $('f-oncall_number').value.trim() };
+    dental.booking_rules = { bookable_kinds: BR_KINDS.map(([k]) => k).filter((k) => $('f-br-' + k).checked),
+      self_cancel: $('f-br_cancel').checked, self_reschedule: $('f-br_resched').checked, change_min_hours: $('f-br_hours').value };
     dental.staff_transfer = { enabled: $('f-staff_transfer').checked, number: $('f-staff_transfer_number').value.trim() };
     dental.outreach = { from_number: $('f-o_from').value.trim(), callback_number: $('f-o_callback').value.trim(), holidays: $('f-o_holidays').value.split('\\n').map((x) => x.trim()).filter(Boolean),
       ...(state.isAdmin ? { channels: { voice: $('f-o_voice').checked, sms: $('f-o_sms').checked } } : {}) };
