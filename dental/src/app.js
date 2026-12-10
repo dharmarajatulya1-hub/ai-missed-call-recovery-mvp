@@ -17,6 +17,7 @@ const { createCampaignStore } = require('./store/campaign-store');
 const { createRetellClient } = require('./outbound/runner');
 const { createMemorySinks } = require('./store/sinks');
 const { MockNexHealth } = require('./nexhealth/mock');
+const { createTwilioSender, createMemorySender } = require('./sms/texting');
 const { NexHealthClient } = require('./nexhealth/client');
 const { handleNexHealthEvent } = require('./router');
 const { createCognitoVerifier } = require('./dashboard/auth');
@@ -86,7 +87,8 @@ function createApp(env = process.env, overrides = {}) {
       stedi: overrides.stedi || (env.STEDI_API_KEY ? new StediClient({ apiKey: env.STEDI_API_KEY, baseUrl: env.STEDI_BASE_URL }) : new MockStedi()),
       // 'mock' = offline fixtures; 'test' = a Stedi TEST key (mock members only). Gates the dashboard's sandbox check.
       stediMode: overrides.stediMode || (env.STEDI_API_KEY ? (env.STEDI_KEY_MODE === 'test' ? 'test' : 'unknown') : 'mock'),
-      verifications: overrides.verifications || createVerificationStore({ kv: createMemoryKv(DYNAMO_SCHEMA('svaraa-dental')) })
+      verifications: overrides.verifications || createVerificationStore({ kv: createMemoryKv(DYNAMO_SCHEMA('svaraa-dental')) }),
+      sms: overrides.sms || createMemorySender() // still needs SMS_SENDING=1 + the office switch to "send"
     };
   } else if (env.PHI_BACKEND === 'dynamodb') {
     // AWS pilot: DynamoDB + S3 + SES, all via the SDK bundled in the Lambda runtime.
@@ -117,7 +119,9 @@ function createApp(env = process.env, overrides = {}) {
       stedi: overrides.stedi || (env.STEDI_API_KEY ? new StediClient({ apiKey: env.STEDI_API_KEY, baseUrl: env.STEDI_BASE_URL }) : null),
       // STEDI_KEY_MODE=test (set by the deploy for a test key) lets admins run Stedi's mock members for a test office.
       stediMode: overrides.stediMode || (env.STEDI_API_KEY && env.STEDI_KEY_MODE === 'test' ? 'test' : (env.STEDI_API_KEY ? 'production' : null)),
-      verifications: createVerificationStore({ kv, prefix })
+      verifications: createVerificationStore({ kv, prefix }),
+      // Texting is built but off: no sender unless SMS_SENDING=1 and Twilio creds are set (toll-free verification pending).
+      sms: overrides.sms || (env.SMS_SENDING === '1' ? createTwilioSender({ accountSid: env.TWILIO_ACCOUNT_SID, authToken: env.TWILIO_AUTH_TOKEN, from: env.SMS_FROM }) : null)
     };
   } else {
     if (!overrides.phiQuery) throw new Error('Set PHI_BACKEND=dynamodb, or pass overrides.phiQuery (pg pool.query against RDS)');

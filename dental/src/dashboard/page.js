@@ -402,6 +402,10 @@ ${OUTREACH_HTML}
       <div class="field"><label for="f-cancellation_policy">Cancellation policy</label><div><textarea id="f-cancellation_policy"></textarea></div></div>
       <div class="field"><label for="f-parking_notes">Parking and directions</label><div><textarea id="f-parking_notes"></textarea></div></div>
     </div>
+    <div class="card" id="f-tx_card" hidden><h4>Texting</h4>
+      <div class="field"><label>Texts</label><div><label style="display:block"><input type="checkbox" id="f-tx_textback"> Text back callers who hang up before getting help</label><label style="display:block"><input type="checkbox" id="f-tx_reminders"> Day-before appointment reminders (patients who said yes on a call)</label>
+        <div class="hint">Svaraa admins only. Nothing is sent until texting is switched on for the whole service (waiting on toll-free approval).</div></div></div>
+    </div>
     <div class="card"><h4>Visit values</h4>
       <div class="hint" style="margin-bottom:8px">Rough dollar value of one visit of each type. Used only for the "Estimated value" numbers on the Calls page.</div>
       <div id="f-vv"></div>
@@ -974,6 +978,7 @@ ${OUTREACH_HTML}
     $('f-default_language').value = s.dental.default_language || 'en';
     $('f-recording_enabled').checked = s.dental.recording_enabled !== false;
     $('f-oncall').checked = !!s.dental.on_call.enabled; $('f-oncall_number').value = s.dental.on_call.transfer_number || '';
+    const tx = s.dental.texting || {}; $('f-tx_card').hidden = !state.isAdmin; $('f-tx_textback').checked = !!tx.missed_call_textback; $('f-tx_reminders').checked = !!tx.reminders;
     const vv = s.dental.visit_values || {};
     $('f-vv').replaceChildren(...BR_KINDS.map(([k, label]) => el('div', { className: 'field' }, el('label', { htmlFor: 'f-vv-' + k, textContent: label }),
       el('div', {}, '$ ', el('input', { type: 'number', id: 'f-vv-' + k, min: 0, max: 20000, step: 1, value: vv[k] ?? '', style: 'width:110px' })))));
@@ -1002,6 +1007,7 @@ ${OUTREACH_HTML}
     dental.default_language = $('f-default_language').value;
     dental.recording_enabled = $('f-recording_enabled').checked;
     dental.on_call = { enabled: $('f-oncall').checked, transfer_number: $('f-oncall_number').value.trim() };
+    if (state.isAdmin) dental.texting = { missed_call_textback: $('f-tx_textback').checked, reminders: $('f-tx_reminders').checked };
     dental.visit_values = Object.fromEntries(BR_KINDS.map(([k]) => [k, $('f-vv-' + k).value]));
     dental.booking_rules = { bookable_kinds: BR_KINDS.map(([k]) => k).filter((k) => $('f-br-' + k).checked),
       self_cancel: $('f-br_cancel').checked, self_reschedule: $('f-br_resched').checked, change_min_hours: $('f-br_hours').value };
