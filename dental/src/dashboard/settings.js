@@ -65,6 +65,14 @@ function validateSettings(body) {
     dental.on_call = { enabled, ...(num ? { transfer_number: num } : {}) };
   }
 
+  if (d.staff_transfer != null) {
+    const enabled = d.staff_transfer.enabled === true;
+    const num = d.staff_transfer.number ? toE164(d.staff_transfer.number) : null;
+    if (d.staff_transfer.number && !num) errors.push('transfer number must be a valid phone number');
+    if (enabled && !num) errors.push('staff transfer needs a phone number');
+    dental.staff_transfer = { enabled, ...(num ? { number: num } : {}) };
+  }
+
   if (d.outreach != null) {
     const o = d.outreach || {};
     const out = {};
@@ -111,6 +119,7 @@ function settingsView(office) {
     business_hours: office.business_hours || {},
     dental: { ...pickText, ...pickLists, recording_enabled: d.recording_enabled !== false, default_language: d.default_language || 'en',
       on_call: { enabled: !!d.on_call?.enabled, transfer_number: d.on_call?.transfer_number || '' },
+      staff_transfer: { enabled: !!d.staff_transfer?.enabled, number: d.staff_transfer?.number || d.office_transfer_number || '' },
       outreach: { from_number: d.outreach?.from_number || '', callback_number: d.outreach?.callback_number || '', holidays: d.outreach?.holidays || [],
         channels: outreachChannels(office) } },
     estimated_tokens: estimateTokens(d, office.business_hours), token_budget: TOKEN_BUDGET
