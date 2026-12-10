@@ -7,6 +7,7 @@ const { createApp } = require('./app');
 const { sendDigests } = require('./notify/digest');
 const { runVerification } = require('./eligibility/job');
 const { runOutreach } = require('./outbound/runner');
+const { runReminders } = require('./sms/texting');
 
 let app;
 exports.handler = async (event) => {
@@ -17,6 +18,8 @@ exports.handler = async (event) => {
   }
   // EventBridge every 5 min with constant input {"job":"outreach"} (ENABLE_OUTREACH=1): reactivation dialer.
   if (event && event.job === 'outreach') return runOutreach({ deps: app.deps, now: new Date() });
+  // Day-before text reminders, {"job":"reminders"}. No schedule is created for it yet, and it sends nothing unless SMS_SENDING=1.
+  if (event && event.job === 'reminders') return runReminders({ deps: app.deps, now: new Date() });
   // EventBridge schedule (deploy/aws-deploy.sh, ENABLE_DIGEST=1): daily follow-up digest, not HTTP.
   if (event && (event.source === 'aws.events' || event['detail-type'] === 'Scheduled Event')) {
     return sendDigests({ deps: app.deps, now: event.time ? new Date(event.time) : new Date() });

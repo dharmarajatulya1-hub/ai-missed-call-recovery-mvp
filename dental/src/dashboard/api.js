@@ -250,6 +250,8 @@ function createDashboard(deps) {
           const cur = await officeStore.getById(officeId);
           if (!user.isAdmin || !v.value.dental.outreach.channels) v.value.dental.outreach.channels = outreachChannels(cur);
         }
+        // Texting switches: Svaraa admins only (sending also needs SMS_SENDING=1). Others can't change them.
+        if (v.value.dental.texting && !user.isAdmin) delete v.value.dental.texting;
         const office = await officeStore.updateSettings(officeId, v.value);
         if (!office) return json(404, { error: 'not_found' });
         await audit(user, 'update_office_settings', 'office', officeId, req);

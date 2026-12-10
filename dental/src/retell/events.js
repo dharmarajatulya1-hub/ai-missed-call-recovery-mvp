@@ -5,6 +5,7 @@
  */
 const { localDate } = require('../lib/time');
 const { handleOutreachCallEnded } = require('../outbound/runner');
+const { maybeTextBack } = require('../sms/texting');
 
 // Stored from_number is always the patient / other party (inbound: caller; outbound: who we dialed).
 function party(call) {
@@ -72,6 +73,13 @@ async function handleCallEvent(payload, deps) {
       if (!existing?.follow_up_status || existing.follow_up_status === 'none') patch.follow_up_status = 'none';
     }
     const row = await phi.upsertCall(id, patch);
+    // Missed-call text-back (off unless SMS_SENDING=1 and the office switched it on; src/sms/texting.js).
+    if (row?.outcome === 'abandoned' && row.office_id && deps.sms) {
+      try {
+        const office = await officeStore.getById(row.office_id);
+        if (office) await maybeTextBack({ office, call: row, deps, now: deps.now ? deps.now() : new Date() });
+      } catch (e) { require('../lib/log').warn('text-back failed', { call_id: id, error_code: e.code || e.name }); }
+    }
     if (call.metadata?.campaign_id) {
       try { await handleOutreachCallEnded(call, row, deps, deps.now ? deps.now() : new Date()); }
       catch (e) { require('../lib/log').warn('outreach result failed', { call_id: id, error_code: e.code || e.name }); }
