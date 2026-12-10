@@ -25,7 +25,15 @@ test('existing patient: single match, upcoming appointments, duplicate names => 
   const one = await tool(route, 'lookup_patient', { first_name: 'Maria', last_name: 'Lopez', date_of_birth: '1986-04-12' });
   assert.equal(one.match, 'single');
   assert.equal(one.first_name, 'Maria');
-  assert.ok(!JSON.stringify(one).includes('1986'), 'DOB is not echoed back');
+  // DOB is not echoed back: no birth-date field, and no value holds the date in any common format.
+  // (Checked per field: a substring check on the whole JSON tripped when the random patient_ref contained "1986".)
+  assert.ok(!Object.keys(one).some((k) => /dob|birth/i.test(k)), 'no birth-date field');
+  const DOB_FORMS = ['1986-04-12', '04/12/1986', '4/12/1986', '19860412', '1986/04/12', 'April 12, 1986'];
+  for (const [k, v] of Object.entries(one)) {
+    const text = typeof v === 'string' ? v : JSON.stringify(v);
+    assert.ok(!DOB_FORMS.some((f) => text.includes(f)), `DOB is not echoed back (field ${k})`);
+    if (k !== 'patient_ref') assert.ok(!String(text).includes('1986'), `DOB year is not echoed back (field ${k})`);
+  }
   const dup = await tool(route, 'lookup_patient', { first_name: 'James', last_name: 'Carter', date_of_birth: '1979-09-30' });
   assert.equal(dup.match, 'multiple');
 
