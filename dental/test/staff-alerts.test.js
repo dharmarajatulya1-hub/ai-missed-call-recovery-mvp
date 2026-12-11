@@ -22,7 +22,7 @@ async function runCall(route, id = 'call_staff', transcript = 'Agent: Thanks for
 }
 
 test('staff text goes to the office numbers once per call when both switches are on', async () => {
-  const { route, deps } = appWith({ env: { STAFF_TEXT_ALERTS: '1', DASHBOARD_URL: 'https://app.svaraa.co/app' }, alerts: { enabled: true, to: ['(555) 555-0142'] } });
+  const { route, deps } = appWith({ env: { STAFF_TEXT_ALERTS: '1', DASHBOARD_URL: 'https://fn.example', STAFF_ALERT_LINK: 'https://app.svaraa.co/app' }, alerts: { enabled: true, to: ['(555) 555-0142'] } });
   await runCall(route);
   assert.equal(deps.staffSms.sent.length, 1, 'once, despite duplicate call_analyzed');
   const m = deps.staffSms.sent[0];

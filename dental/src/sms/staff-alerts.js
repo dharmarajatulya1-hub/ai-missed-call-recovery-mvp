@@ -48,7 +48,9 @@ async function maybeStaffText({ office, call, deps }) {
   if (!cfg.enabled) return { skipped: 'office_off' };
   if (!call || call.outcome === 'abandoned' || call.direction === 'outbound') return { skipped: 'not_inbound' };
   if (phi.claimStaffText && !(await phi.claimStaffText(call.retell_call_id))) return { skipped: 'already_sent' };
-  const body = staffAlertBody(office, call, env.DASHBOARD_URL);
+  // Prefer the public dashboard address (app.svaraa.co); DASHBOARD_URL is the raw function URL.
+  const link = env.STAFF_ALERT_LINK || (env.DASHBOARD_URL ? `${env.DASHBOARD_URL.replace(/\/$/, '')}/app` : '');
+  const body = staffAlertBody(office, call, link);
   let sent = 0;
   for (const to of cfg.to) {
     try { await staffSms.send({ to, body }); sent++; }
