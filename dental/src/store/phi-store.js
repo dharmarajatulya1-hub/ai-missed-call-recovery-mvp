@@ -150,6 +150,11 @@ function createMemoryPhiStore({ staff = [] } = {}) {
       const c = calls.get(retellCallId);
       if (!c || c.alert_sent_at) return false;
       c.alert_sent_at = new Date().toISOString(); return true;
+    },
+    async claimStaffText(retellCallId) {
+      const c = calls.get(retellCallId);
+      if (!c || c.staff_text_sent_at) return false;
+      c.staff_text_sent_at = new Date().toISOString(); return true;
     }
   };
 }

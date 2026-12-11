@@ -100,3 +100,12 @@ signed BAA before any patient text reaches it:
 ## Not built yet
 - A settings field for `dental.texting.from_number`.
 - MMS: pictures from patients show as "[N attachments not shown]".
+
+## After-call texts to office staff (separate switch)
+`src/sms/staff-alerts.js` texts the office's own people (owner, front desk) after each handled inbound call: caller
+name and number, result, summary and a dashboard link. It never texts patients and does not need `SMS_SENDING`.
+- Lambda env: `STAFF_TEXT_ALERTS=1`, `STAFF_ALERT_FROM` (our A2P-registered number), `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`.
+- Per office (set in the office record by a Svaraa admin; not in the settings page yet):
+  `ai_config.dental.staff_text_alerts = { "enabled": true, "to": ["+1..."] }`.
+- Once per call (claimed on the call row), skipped for hang-ups and outreach calls.
+- The text carries PHI, so only list numbers of staff who asked for it.

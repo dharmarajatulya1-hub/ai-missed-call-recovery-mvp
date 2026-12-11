@@ -247,6 +247,9 @@ function createDynamoPhiStore({ kv, prefix = 'svaraa-dental' }) {
     },
     async claimAlert(rid) {
       return !!(await kv.update(CALLS, { retell_call_id: rid }, { set: { alert_sent_at: nowIso() }, condition: { notExists: 'alert_sent_at' } }));
+    },
+    async claimStaffText(rid) {
+      return !!(await kv.update(CALLS, { retell_call_id: rid }, { set: { staff_text_sent_at: nowIso() }, condition: { notExists: 'staff_text_sent_at' } }));
     }
   };
   return store;

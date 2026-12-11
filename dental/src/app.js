@@ -88,7 +88,8 @@ function createApp(env = process.env, overrides = {}) {
       // 'mock' = offline fixtures; 'test' = a Stedi TEST key (mock members only). Gates the dashboard's sandbox check.
       stediMode: overrides.stediMode || (env.STEDI_API_KEY ? (env.STEDI_KEY_MODE === 'test' ? 'test' : 'unknown') : 'mock'),
       verifications: overrides.verifications || createVerificationStore({ kv: createMemoryKv(DYNAMO_SCHEMA('svaraa-dental')) }),
-      sms: overrides.sms || createMemorySender() // still needs SMS_SENDING=1 + the office switch to "send"
+      sms: overrides.sms || createMemorySender(), // still needs SMS_SENDING=1 + the office switch to "send"
+      staffSms: overrides.staffSms || createMemorySender() // still needs STAFF_TEXT_ALERTS=1 + the office's numbers
     };
   } else if (env.PHI_BACKEND === 'dynamodb') {
     // AWS pilot: DynamoDB + S3 + SES, all via the SDK bundled in the Lambda runtime.
@@ -121,7 +122,9 @@ function createApp(env = process.env, overrides = {}) {
       stediMode: overrides.stediMode || (env.STEDI_API_KEY && env.STEDI_KEY_MODE === 'test' ? 'test' : (env.STEDI_API_KEY ? 'production' : null)),
       verifications: createVerificationStore({ kv, prefix }),
       // Texting is built but off: no sender unless SMS_SENDING=1 and Twilio creds are set (A2P 10DLC approved; turning it on is a separate, explicit step).
-      sms: overrides.sms || (env.SMS_SENDING === '1' ? createTwilioSender({ accountSid: env.TWILIO_ACCOUNT_SID, authToken: env.TWILIO_AUTH_TOKEN, from: env.SMS_FROM }) : null)
+      sms: overrides.sms || (env.SMS_SENDING === '1' ? createTwilioSender({ accountSid: env.TWILIO_ACCOUNT_SID, authToken: env.TWILIO_AUTH_TOKEN, from: env.SMS_FROM }) : null),
+      // After-call texts to office staff only (src/sms/staff-alerts.js); independent of SMS_SENDING.
+      staffSms: overrides.staffSms || (env.STAFF_TEXT_ALERTS === '1' ? createTwilioSender({ accountSid: env.TWILIO_ACCOUNT_SID, authToken: env.TWILIO_AUTH_TOKEN, from: env.STAFF_ALERT_FROM }) : null)
     };
   } else {
     if (!overrides.phiQuery) throw new Error('Set PHI_BACKEND=dynamodb, or pass overrides.phiQuery (pg pool.query against RDS)');
