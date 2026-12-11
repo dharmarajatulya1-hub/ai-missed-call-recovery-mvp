@@ -6,6 +6,7 @@
 const { localDate } = require('../lib/time');
 const { handleOutreachCallEnded } = require('../outbound/runner');
 const { maybeTextBack } = require('../sms/texting');
+const { maybeStaffText } = require('../sms/staff-alerts');
 
 // Stored from_number is always the patient / other party (inbound: caller; outbound: who we dialed).
 function party(call) {
@@ -127,6 +128,13 @@ async function handleCallEvent(payload, deps) {
       }
     }
     await sendAlert(updated, { phi, officeStore, alerter });
+    // After-call text to the office's own staff (off unless STAFF_TEXT_ALERTS=1 and the office listed numbers).
+    if (deps.staffSms && updated?.office_id) {
+      try {
+        const office = await officeStore.getById(updated.office_id);
+        if (office) await maybeStaffText({ office, call: updated, deps });
+      } catch (e) { require('../lib/log').warn('staff text failed', { call_id: id, error_code: e.code || e.name }); }
+    }
   }
   await phi.addEvent(id, `webhook.${event}`, null, {});
 }
