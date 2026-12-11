@@ -20,6 +20,7 @@ const log = require('./lib/log');
 const crypto = require('node:crypto');
 const { createDashboard } = require('./dashboard/api');
 const { handleIncomingSms, verifyTwilioSignature, parseForm } = require('./sms/inbound');
+const { publicHost } = require('./lib/public-host');
 
 const json = (status, obj) => ({ status, headers: { 'content-type': 'application/json' }, body: obj === undefined ? '' : JSON.stringify(obj) });
 
@@ -88,10 +89,10 @@ function createRouter(deps) {
       }
 
       if (path === '/twilio/sms') {
-        // Twilio signs the exact URL it was given plus the form fields. TWILIO_SMS_WEBHOOK_URL pins that URL if a
-        // proxy or custom domain ever sits in front; otherwise it is this request's own https URL.
+        // Twilio signs the exact URL it was given plus the form fields. TWILIO_SMS_WEBHOOK_URL pins that URL;
+        // otherwise it is this request's public https URL (app.svaraa.co behind CloudFront, else its own host).
         const params = parseForm(req.rawBody);
-        const url = env.TWILIO_SMS_WEBHOOK_URL || `https://${header(req.headers, 'host') || ''}${req.path}`;
+        const url = env.TWILIO_SMS_WEBHOOK_URL || `https://${publicHost(req.headers, env)}${req.path}`;
         if (!verifyTwilioSignature(url, params, env.TWILIO_AUTH_TOKEN, header(req.headers, 'x-twilio-signature'))) {
           log.warn('bad twilio signature', { route: path });
           return json(401, { error: 'unauthorized' });
