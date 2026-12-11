@@ -52,6 +52,7 @@ const { createOutreachApi } = require('./outreach-api');
 const { textingState, sendStaffText, messageView, textCounts, MAX_TEXT, WINDOW } = require('../sms/conversation');
 const { texting } = require('../sms/texting');
 const { zonedTimeToUtc } = require('../lib/time');
+const { forwardedPublicHost } = require('../lib/public-host');
 
 const ADMIN_GROUP = 'svaraa-admins';
 const BACKFILL_PER_REQUEST = 10;
@@ -202,12 +203,14 @@ function createDashboard(deps) {
 
     // Audio plays straight from the recordings bucket (presigned URL), so allow exactly that host.
     const mediaSrc = env.RECORDINGS_BUCKET ? ` https://${env.RECORDINGS_BUCKET}.s3.${env.AWS_REGION || 'us-east-1'}.amazonaws.com` : '';
+    // On the custom domain (app.svaraa.co via CloudFront) sign-in returns there; otherwise to DASHBOARD_URL.
+    const publicBase = forwardedPublicHost(req.headers, env);
     const signInCfg = () => ({
       cognitoDomain: env.COGNITO_DOMAIN || '',
       clientId: env.COGNITO_CLIENT_ID || '',
-      // Both dashboards return from sign-in to /app (the one callback URL Cognito knows); the classic page
+      // Both dashboards return from sign-in to /app (the callback URL Cognito knows); the classic page
       // remembers it came from /app/classic and the new app sends it back there.
-      redirectUri: env.DASHBOARD_URL ? `${env.DASHBOARD_URL.replace(/\/$/, '')}/app` : ''
+      redirectUri: publicBase ? `https://${publicBase}/app` : env.DASHBOARD_URL ? `${env.DASHBOARD_URL.replace(/\/$/, '')}/app` : ''
     });
     if (req.method === 'GET' && (path === '/app' || path === '/app/') && hasBuild()) {
       return nextPage(signInCfg(), { cognitoDomain: env.COGNITO_DOMAIN || '', mediaSrc });
