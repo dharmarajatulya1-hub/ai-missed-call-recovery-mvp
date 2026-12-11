@@ -14,6 +14,43 @@ bash deploy/hipaa-check.sh    # read-only PASS/FAIL report; run any time
 
 All three are idempotent. Nothing here deletes data.
 
+### Code-only deploys (deploy key on Phani's Mac)
+
+Day-to-day code deploys use a dedicated IAM user, `svaraa-dental-deploy`, so they don't depend on the
+admin login staying fresh. Its access key is stored only on Phani's Mac, in the `svaraa-deploy` profile
+of `~/.aws/credentials` (file mode 600). It is never in the repo, `.env*` files, CI, chat or logs.
+
+```bash
+cd dental && npm run build:web && zip -qr /tmp/svaraa-api.zip src package.json -x '*.test.js'
+aws lambda update-function-code --profile svaraa-deploy --function-name svaraa-dental-api --zip-file fileb:///tmp/svaraa-api.zip
+```
+
+What the key can do (inline policy `svaraa-dental-api-code-deploy`, on the `svaraa-dental-api`
+function ARN only): `lambda:UpdateFunctionCode`, `lambda:GetFunction`,
+`lambda:GetFunctionConfiguration`, `lambda:PublishVersion`.
+
+What it can't do: change environment variables or any other function setting
+(no `UpdateFunctionConfiguration`), touch any other function, or read or write DynamoDB, S3, KMS, logs
+or IAM. It has no console password. If the Mac is lost or compromised, delete the key at once (below);
+the worst it could have done is replace the code of that one function, which CloudTrail records.
+
+Rotate it (run with the admin login; then put the new key in the `svaraa-deploy` profile and delete the old one):
+
+```bash
+aws iam create-access-key --user-name svaraa-dental-deploy
+aws iam delete-access-key --user-name svaraa-dental-deploy --access-key-id <OLD_KEY_ID>
+```
+
+Delete it entirely:
+
+```bash
+aws iam delete-access-key --user-name svaraa-dental-deploy --access-key-id "$(aws iam list-access-keys --user-name svaraa-dental-deploy --query 'AccessKeyMetadata[0].AccessKeyId' --output text)"
+aws iam delete-user-policy --user-name svaraa-dental-deploy --policy-name svaraa-dental-api-code-deploy && aws iam delete-user --user-name svaraa-dental-deploy
+# then remove the [svaraa-deploy] section from ~/.aws/credentials and ~/.aws/config
+```
+
+Infrastructure changes (`deploy/aws-deploy.sh`, `hipaa-harden.sh`) still need the admin login.
+
 ## Where data lives
 
 | Data | Where | Protection |
