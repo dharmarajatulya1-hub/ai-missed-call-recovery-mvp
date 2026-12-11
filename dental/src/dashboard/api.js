@@ -468,7 +468,7 @@ function createDashboard(deps) {
         const office = await officeStore.getById(call.office_id);
         const state = office ? await textingState({ office, call, deps, now: deps.now ? deps.now() : new Date() }) : { can_send: false, reason: 'sending_off' };
         return json(200, {
-          call: { ...rest, has_recording: !!rec },
+          call: { ...rest, has_recording: !!rec, office_emailed: !!_a }, // _a: the office's "new call" email was sent
           texting: { ...state, max: MAX_TEXT, window: WINDOW, auto_reply: !!office && texting(office).auto_reply, ai_paused: !!call.ai_paused,
             auto_replies: Number(call.auto_reply_count) || 0 },
           notes: notes || [],

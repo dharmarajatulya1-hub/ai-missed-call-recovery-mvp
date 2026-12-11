@@ -5,7 +5,7 @@ import { useApp } from '@/lib/store';
 import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Empty, Pill, SampleTag, Section } from '@/components/bits';
+import { Empty, Fold, Pill, SampleTag, Section } from '@/components/bits';
 import { ago } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -32,71 +32,74 @@ export function OutreachPage() {
   };
 
   return (
-    <div className="mx-auto max-w-[1100px] px-4 py-6 md:px-8">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="mx-auto max-w-[1000px] px-4 py-6 md:px-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[22px] font-bold tracking-tight">Outreach</h1>
-          <p className="mt-0.5 max-w-[620px] text-muted-foreground">{aiName} calls patients who are due for a cleaning or have unscheduled treatment, and books them in. You approve every list before anyone is called.</p>
+          <h1 className="text-[20px] font-bold tracking-tight">Outreach</h1>
+          <p className="mt-0.5 text-muted-foreground">{aiName} calls overdue patients. You approve every list.</p>
         </div>
         <Button variant="outline" size="sm" onClick={() => location.assign('/app/classic#outreach')}>Upload a list <ExternalLink /></Button>
       </div>
 
       {info && (
-        <div className={cn('mt-5 flex items-start gap-2.5 rounded-xl p-3 text-[13.5px]', info.status.live ? 'bg-green-soft text-green' : 'bg-amber-soft text-amber')}>
-          {info.status.live ? <PhoneOutgoing className="mt-0.5 size-4 flex-none" /> : <FlaskConical className="mt-0.5 size-4 flex-none" />}
-          <div>{info.status.live ? <><b>Live.</b> Approved lists call real patients during calling hours.</>
-            : info.status.enabled ? <><b>Test mode.</b> Calls only go to {info.status.test_numbers} test number{info.status.test_numbers === 1 ? '' : 's'}. No patient is called.</>
-            : <><b>Off.</b> No outreach calls are made. Lists can be uploaded and reviewed.</>}</div>
+        <div className={cn('mt-4 flex items-center gap-2 text-[13px]', info.status.live ? 'text-green' : 'text-amber')}>
+          {info.status.live ? <PhoneOutgoing className="size-3.5 flex-none" /> : <FlaskConical className="size-3.5 flex-none" />}
+          <span>{info.status.live ? 'Live: approved lists call real patients.'
+            : info.status.enabled ? `Test mode: calls go only to ${info.status.test_numbers} test number${info.status.test_numbers === 1 ? '' : 's'}.`
+            : 'Off: no calls are made. You can still upload and review lists.'}</span>
         </div>
       )}
 
-      <Section title="Calling now">
+      <Section title="Calling now" className="mt-6">
         {!info && !err && <Skeleton className="h-32 w-full" />}
         {err && <Empty title="Could not load outreach" />}
-        {info && !active.length && <Empty title="No list is calling right now">Upload a recall list from your practice system to start.</Empty>}
+        {info && !active.length && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl p-4 shadow-surface">
+            <div><div className="font-medium">No list is calling</div><div className="text-[13px] text-muted-foreground">Next step: upload a recall list.</div></div>
+            <Button size="sm" onClick={() => location.assign('/app/classic#outreach')}>Upload a list <ExternalLink /></Button>
+          </div>
+        )}
         <div className="space-y-3">{active.map((c) => <CampaignCard key={c.id} c={c} canPause={canManage && c.status === 'running'} onPause={() => pause(c)} />)}</div>
       </Section>
 
-      <Section title="Suggested lists" icon={<Sparkles className="size-3.5" />} action={<SampleTag>Sample · not your data</SampleTag>}>
-        <div className="grid gap-3 md:grid-cols-2">
-          <Proposal title="Overdue cleanings" count={42} note="Last cleaning 7–12 months ago, nothing booked, has a mobile number." left="6 left out: asked not to be called (2), no consent on file (3), balance hold (1)" />
-          <Proposal title="Unscheduled crowns" count={11} note="Crown planned in the last 6 months and never booked." left="2 left out: treatment declined in notes" />
-        </div>
-        <p className="mt-2 text-xs text-faint">Example of what {aiName} will suggest once your practice system's recall list is connected. These patients and numbers are made up.</p>
-      </Section>
+      {done.length > 0 && (
+        <Fold title="Finished lists" hint={done.length}>
+          <div className="overflow-hidden rounded-xl shadow-surface">
+            <table className="w-full text-[13px]">
+              <thead className="text-left text-xs text-muted-foreground"><tr className="border-b"><th className="px-3 py-2 font-normal">List</th><th className="px-3 py-2 font-normal">Patients</th><th className="px-3 py-2 font-normal">Reached</th><th className="hidden px-3 py-2 font-normal sm:table-cell">Want a visit</th><th className="hidden px-3 py-2 font-normal sm:table-cell">Started</th></tr></thead>
+              <tbody className="divide-y">{done.map((c) => (
+                <tr key={c.id}><td className="px-3 py-2.5">{c.name} <span className="ml-1 text-xs text-muted-foreground">{c.status}</span></td><td className="px-3 py-2.5 tabular">{c.summary.total}</td><td className="px-3 py-2.5 tabular">{c.summary.reached}</td><td className="hidden px-3 py-2.5 tabular sm:table-cell">{c.summary.requested}</td><td className="hidden px-3 py-2.5 text-muted-foreground sm:table-cell">{ago(c.created_at)}</td></tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </Fold>
+      )}
 
-      <Section title="Recall funnel · last 90 days" action={<SampleTag />}>
+      <Fold title="Preview: what you'll see once your practice system is connected" hint={<SampleTag>Sample · not your data</SampleTag>}>
+        <div className="mb-2 flex items-center gap-1.5 text-xs text-muted-foreground"><Sparkles className="size-3.5" />Suggested lists</div>
+        <div className="grid gap-3 md:grid-cols-2">
+          <Proposal title="Overdue cleanings" count={42} note="Last cleaning 7–12 months ago" left="6 left out (no consent, opted out, balance hold)" />
+          <Proposal title="Unscheduled crowns" count={11} note="Planned, never booked" left="2 left out (declined)" />
+        </div>
+        <div className="mb-2 mt-5 text-xs text-muted-foreground">Recall funnel · last 90 days</div>
         <div className="grid grid-cols-5 gap-2 rounded-xl p-4 shadow-surface">
           {[['Due', 180], ['Called', 132], ['Reached', 74], ['Want a visit', 39], ['Booked', 31]].map(([l, n], i) => (
             <div key={l as string}>
-              <div className="h-20 rounded-md bg-tile"><div className="h-full rounded-md bg-brand-soft" style={{ width: '100%', clipPath: `inset(${100 - ((n as number) / 180) * 100}% 0 0 0)` }} /></div>
-              <div className="mt-1.5 text-[18px] font-bold tabular text-muted-foreground">{n}</div>
+              <div className="h-16 rounded-md bg-tile"><div className="h-full rounded-md bg-brand-soft" style={{ width: '100%', clipPath: `inset(${100 - ((n as number) / 180) * 100}% 0 0 0)` }} /></div>
+              <div className="mt-1.5 text-[16px] font-medium tabular text-muted-foreground">{n}</div>
               <div className="text-xs text-muted-foreground">{l}{i > 0 && ` · ${Math.round(((n as number) / 180) * 100)}%`}</div>
             </div>
           ))}
         </div>
-      </Section>
+        <p className="mt-2 text-xs text-muted-foreground">Made-up patients and numbers.</p>
+      </Fold>
 
-      {done.length > 0 && (
-        <Section title="Finished lists">
-          <div className="overflow-hidden rounded-xl shadow-surface">
-            <table className="w-full text-[13px]">
-              <thead className="bg-tile text-left text-xs text-faint"><tr><th className="px-3 py-2 font-semibold">List</th><th className="px-3 py-2 font-semibold">Patients</th><th className="px-3 py-2 font-semibold">Reached</th><th className="hidden px-3 py-2 font-semibold sm:table-cell">Want a visit</th><th className="hidden px-3 py-2 font-semibold sm:table-cell">Started</th></tr></thead>
-              <tbody className="divide-y">{done.map((c) => (
-                <tr key={c.id}><td className="px-3 py-2.5 font-medium">{c.name} <Pill tone="grey" className="ml-1">{c.status}</Pill></td><td className="px-3 py-2.5 tabular">{c.summary.total}</td><td className="px-3 py-2.5 tabular">{c.summary.reached}</td><td className="hidden px-3 py-2.5 tabular sm:table-cell">{c.summary.requested}</td><td className="hidden px-3 py-2.5 text-muted-foreground sm:table-cell">{ago(c.created_at)}</td></tr>
-              ))}</tbody>
-            </table>
-          </div>
-        </Section>
-      )}
-
-      <Section title={`Rules ${aiName} always follows`} icon={<ShieldCheck className="size-3.5" />}>
-        <ul className="grid gap-2 text-[13.5px] sm:grid-cols-2">
-          {['Calls only 9 am – 8 pm patient time, Monday to Saturday.', 'At most one call a day and three a week to any number.',
-            'Stops for good the moment someone asks not to be called.', 'Only calls patients your office says agreed to be contacted.',
-            'Texting is off. Calls only.'].map((r) => <li key={r} className="flex gap-2 rounded-lg bg-tile px-3 py-2"><ShieldCheck className="mt-0.5 size-4 flex-none text-brand" />{r}</li>)}
+      <Fold title={`Rules ${aiName} always follows`}>
+        <ul className="grid gap-1.5 text-[13px] text-muted-foreground sm:grid-cols-2">
+          {['9 AM–8 PM patient time, Mon–Sat', 'At most 1 call a day, 3 a week', 'Stops for good when asked', 'Only patients who agreed to be contacted',
+            'Calls only, no texts'].map((r) => <li key={r} className="flex items-center gap-2"><ShieldCheck className="size-3.5 flex-none text-brand-ink" />{r}</li>)}
         </ul>
-      </Section>
+      </Fold>
     </div>
   );
 }
@@ -107,7 +110,7 @@ function CampaignCard({ c, canPause, onPause }: { c: Campaign; canPause: boolean
   return (
     <div className="rounded-xl p-4 shadow-surface">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-semibold">{c.name}</span>
+        <span className="font-medium">{c.name}</span>
         <Pill tone={c.status === 'running' ? 'green' : 'amber'} dot>{c.status === 'running' ? 'Calling' : c.status === 'paused' ? 'Paused' : c.status}</Pill>
         <span className="text-xs text-muted-foreground">started {ago(c.started_at || c.created_at)} by {c.created_by.split('@')[0]}</span>
         <div className="ml-auto flex gap-2">
@@ -119,12 +122,12 @@ function CampaignCard({ c, canPause, onPause }: { c: Campaign; canPause: boolean
         {steps.map(([l, n]) => (
           <div key={l}>
             <div className="h-1.5 overflow-hidden rounded-full bg-tile"><div className="h-full rounded-full bg-brand" style={{ width: `${s.total ? (n / s.total) * 100 : 0}%` }} /></div>
-            <div className="mt-1.5 text-[20px] font-bold leading-tight tabular">{n}</div><div className="text-xs text-muted-foreground">{l}</div>
+            <div className="mt-1.5 text-[18px] font-medium leading-tight tabular">{n}</div><div className="text-xs text-muted-foreground">{l}</div>
           </div>
         ))}
       </div>
       <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        <span>{s.queued} waiting</span><span>{s.voicemail} voicemail</span><span>{s.no_answer} no answer</span><span>{s.opted_out} asked not to be called</span>{!!s.blocked && <span>{s.blocked} skipped by the rules</span>}
+        <span>{s.queued} waiting</span><span>{s.voicemail} voicemail</span><span>{s.no_answer} no answer</span><span>{s.opted_out} opted out</span>{!!s.blocked && <span>{s.blocked} skipped</span>}
       </div>
     </div>
   );
@@ -133,10 +136,10 @@ function CampaignCard({ c, canPause, onPause }: { c: Campaign; canPause: boolean
 function Proposal({ title, count, note, left }: { title: string; count: number; note: string; left: string }) {
   return (
     <div className="rounded-xl border border-dashed p-4">
-      <div className="flex items-center gap-2"><span className="font-semibold">{title}</span><span className="ml-auto text-[20px] font-bold tabular text-muted-foreground">{count}</span></div>
+      <div className="flex items-center gap-2"><span className="font-medium">{title}</span><span className="ml-auto text-[18px] font-medium tabular text-muted-foreground">{count}</span></div>
       <p className="mt-1 text-[13px] text-muted-foreground">{note}</p>
       <p className="mt-2 text-xs text-faint">{left}</p>
-      <Button size="sm" variant="outline" className="mt-3" disabled>Review list · coming soon</Button>
+      <Button size="sm" variant="outline" className="mt-3" disabled>Review · coming soon</Button>
     </div>
   );
 }

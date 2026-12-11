@@ -59,7 +59,12 @@ export const KIND_LABEL: Record<string, string> = { new_patient_exam: 'New patie
 export function outcomeGroup(c: CallRow): string {
   if (c.outcome === 'booked' || c.outcome === 'rescheduled') return 'Visit booked or moved';
   if (['requested', 'pending_confirmation', 'needs_review', 'callback_requested'].includes(c.outcome || '')) return 'Visit request taken';
-  if (c.emergency_tier || c.intent === 'emergency') return 'Urgent, dentist alerted';
+  if (c.emergency_tier || c.intent === 'emergency') {
+    // Only what really happened: no on-call page is sent today (see urgentNote).
+    if (c.outcome === 'transferred' || c.outcome === 'warm_transfer') return 'Urgent, transferred';
+    if (Number(c.emergency_tier) === 1 || c.outcome === 'advised_er') return 'Urgent, sent to the ER';
+    return 'Urgent, needs a call back';
+  }
   if (c.outcome === 'message_taken') return 'Message for the team';
   if (c.outcome === 'transferred' || c.outcome === 'warm_transfer') return 'Transferred to staff';
   if (c.outcome === 'abandoned') return 'Hung up early';
@@ -122,4 +127,15 @@ export function downloadCallsCsv(rows: CallRow[], officeName: (id: string) => st
   const a = document.createElement('a'); a.href = url; a.download = 'svaraa-calls-' + new Date().toLocaleDateString('en-CA') + '.csv';
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+/**
+ * The urgent-call banner, in true words. Svaraa does not page an on-call dentist yet (the pager is log-only), so it
+ * never claims one was alerted; it says what Ava did, and whether the office's "new call" email went out.
+ */
+export function urgentNote(c: Pick<CallRow, 'emergency_tier' | 'outcome'>, emailed: boolean): string {
+  const did = c.outcome === 'transferred' || c.outcome === 'warm_transfer' ? 'Ava transferred the call to the team.'
+    : Number(c.emergency_tier) === 1 || c.outcome === 'advised_er' ? 'Ava told the caller to call 911 or go to the nearest emergency room. Nobody was paged.'
+    : 'Nobody was paged during the call.';
+  return `${did}${emailed ? ' The office was emailed about this call.' : ''} Call this patient back now.`;
 }

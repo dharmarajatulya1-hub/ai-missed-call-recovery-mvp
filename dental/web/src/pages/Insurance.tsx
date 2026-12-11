@@ -26,13 +26,26 @@ export function InsurancePage() {
   const [data, setData] = React.useState<{ enabled: boolean; sheets: SheetRow[] } | null>(null);
   const [err, setErr] = React.useState(false);
   const [open, setOpen] = React.useState<string | null>(null);
+  const [sandboxing, setSandboxing] = React.useState(false);
+  const toast = useToast();
   const load = React.useCallback(() => api.verifications(office.id).then(setData).catch(() => setErr(true)), [office.id]);
   React.useEffect(() => { setData(null); setErr(false); load(); }, [load]);
 
   if (err) return <div className="p-8"><Empty title="Could not load insurance checks" /></div>;
   if (!data) return <div className="mx-auto max-w-[1000px] space-y-3 px-4 py-6 md:px-8"><Skeleton className="h-8 w-48" /><Skeleton className="h-16 w-full" /><Skeleton className="h-60 w-full" /></div>;
-  if (!data.enabled) return (
-    <div className="mx-auto max-w-[1000px] px-4 py-6 md:px-8"><h1 className="text-[22px] font-bold tracking-tight">Insurance</h1>
+  // The test office has no practice system, so nightly checks are off, but its Stedi test tools still work (as in classic).
+  const testTools = !!(office.verify_try && me.try_options) || !!office.verify_sandbox;
+  const runSandbox = async () => {
+    setSandboxing(true);
+    try {
+      const { summary: s } = await api.sandboxCheck(office.id);
+      toast(s.failed ? `${s.checked} of 5 test checks came back; ${s.failed} failed` : `Ran ${s.checked} test checks`);
+      load();
+    } catch (e) { toast(`Could not run the sandbox check (${(e as Error).message})`, { error: true }); }
+    setSandboxing(false);
+  };
+  if (!data.enabled && !testTools) return (
+    <div className="mx-auto max-w-[1000px] px-4 py-6 md:px-8"><h1 className="text-[20px] font-bold tracking-tight">Insurance</h1>
       <Empty title="Insurance checks are not turned on for this office">Svaraa checks coverage for tomorrow's patients each evening. Ask your Svaraa contact to turn it on.</Empty></div>
   );
   const counts = { green: 0, yellow: 0, red: 0 } as Record<string, number>;
@@ -42,9 +55,14 @@ export function InsurancePage() {
   return (
     <div className="mx-auto max-w-[1000px] px-4 py-6 md:px-8">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><h1 className="text-[22px] font-bold tracking-tight">Insurance</h1>
-          <p className="mt-0.5 text-muted-foreground">Coverage checked automatically for the next week of visits.</p></div>
-        {office.verify_try && me.try_options && <Button variant="outline" size="sm" onClick={() => setChecking(true)}>Check a patient now</Button>}
+        <div><h1 className="text-[20px] font-bold tracking-tight">Insurance</h1>
+          <p className="mt-0.5 text-muted-foreground">{data.enabled ? 'Coverage checked automatically for the next week of visits.'
+            : 'Test office: no practice system is connected, so nightly checks are off. Try the Stedi test patients (fictional people) here.'}</p></div>
+        <div className="flex flex-wrap gap-2">
+          {office.verify_sandbox && <Button variant="outline" size="sm" disabled={sandboxing} onClick={runSandbox}
+            title="Svaraa admins, test office only: run the 5 Stedi test members with the Stedi test key">{sandboxing ? 'Checking…' : 'Run sandbox check'}</Button>}
+          {office.verify_try && me.try_options && <Button variant="outline" size="sm" onClick={() => setChecking(true)}>Check a patient now</Button>}
+        </div>
       </div>
       <div className="mt-5 grid grid-cols-3 gap-3">
         {(['green', 'yellow', 'red'] as const).map((k) => { const I = ST[k].icon; return (

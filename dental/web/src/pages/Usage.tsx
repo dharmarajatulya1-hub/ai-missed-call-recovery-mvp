@@ -27,7 +27,7 @@ export function UsagePanel() {
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {[['Calls', String(u.totals.calls)], ['Minutes', String(u.totals.minutes)], ['Retell cost', usd(u.totals.cost_usd)], ['Per call', usd(u.totals.cost_per_call_usd)],
             ['Per minute', usd(u.totals.cost_per_minute_usd)], ['Avg length', `${Math.floor(u.totals.avg_duration_seconds / 60)}:${String(u.totals.avg_duration_seconds % 60).padStart(2, '0')}`],
-            ['Tokens / call', u.totals.avg_tokens_per_call == null ? '—' : String(u.totals.avg_tokens_per_call)], ['Latency p50', u.totals.latency_p50_ms == null ? '—' : `${u.totals.latency_p50_ms} ms`]]
+            ['Tokens / call', u.totals.avg_tokens_per_call == null ? '—' : u.totals.avg_tokens_per_call.toLocaleString('en-US')], ['Latency p50', u.totals.latency_p50_ms == null ? '—' : `${u.totals.latency_p50_ms} ms`]]
             .map(([k, v]) => <div key={k} className="rounded-xl p-3 shadow-surface"><div className="text-xs text-muted-foreground">{k}</div><div className="text-[20px] font-bold tabular">{v}</div></div>)}
         </div>
         <div className="rounded-xl p-4 shadow-surface">
