@@ -64,7 +64,7 @@ export function CheckPatient({ open, onOpenChange, officeId, options, onDone }: 
           {input('last_name', 'Last name', { autoComplete: 'off' })}
           {input('dob', 'Date of birth', { type: 'date' })}
           <label className="block"><span className="mb-1 block text-[12.5px] font-medium text-muted-foreground">Payer</span>
-            <select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={f.payer_id} onChange={(e) => setF({ ...f, payer_id: e.target.value })}>
+            <select className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" value={f.payer_id} onChange={(e) => setF({ ...f, payer_id: e.target.value })}>
               <option value="">Choose…</option>{options.payers.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
             </select>{fieldErr.payer_id && <span className="text-xs text-red">{fieldErr.payer_id}</span>}</label>
           {input('member_id', 'Member ID', { autoComplete: 'off' })}

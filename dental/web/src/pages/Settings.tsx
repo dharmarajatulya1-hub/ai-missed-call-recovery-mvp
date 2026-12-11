@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { BarChart3, ExternalLink, Save, Undo2 } from 'lucide-react';
+import { AlertTriangle, BarChart3, ExternalLink, Save, Undo2 } from 'lucide-react';
 import { api, ApiError, type Settings } from '@/lib/api';
 import { useApp } from '@/lib/store';
 import { useToast } from '@/components/toast';
@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { Empty, Pill } from '@/components/bits';
 import { KIND_LABEL } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -40,7 +41,7 @@ export function SettingsPage({ sub }: { sub?: string | null }) {
   return (
     <div className="mx-auto max-w-[860px] px-4 py-6 md:px-8">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><h1 className="text-[22px] font-bold tracking-tight">Settings</h1><p className="mt-0.5 text-muted-foreground">{office.name}</p></div>
+        <div><h1 className="text-[20px] font-bold tracking-tight">Settings</h1><p className="mt-0.5 text-muted-foreground">{office.name}</p></div>
         {me.is_admin && (
           <div className="flex gap-1 rounded-lg bg-tile p-1">
             {(['office', 'usage'] as const).map((t) => <button key={t} onClick={() => setTab(t)} className={cn('h-7 rounded-md px-3 text-[13px] font-medium', tab === t ? 'bg-background shadow-surface' : 'text-muted-foreground')}>{t === 'office' ? 'Office' : <span className="flex items-center gap-1"><BarChart3 className="size-3.5" />Usage</span>}</button>)}
@@ -59,6 +60,7 @@ function OfficeSettings() {
   const [d, setD] = React.useState<Draft | null>(null);
   const [errors, setErrors] = React.useState<string[]>([]);
   const [busy, setBusy] = React.useState(false);
+  const [openSecs, setOpenSecs] = React.useState<string[]>(['name']);
   React.useEffect(() => { api.settings(office.id).then((s) => { setSaved(s); setD(clone(s)); }).catch(() => toast('Could not load settings', { error: true })); }, [office.id]);
 
   if (!d || !saved) return <div className="mt-6 space-y-3"><Skeleton className="h-40 w-full" /><Skeleton className="h-40 w-full" /></div>;
@@ -75,19 +77,28 @@ function OfficeSettings() {
       setSaved(next); setD(clone(next)); toast('Saved. The next call uses it.');
     } catch (e) {
       const b = (e as ApiError).body as { errors?: string[] } | null;
-      setErrors(b?.errors || ['Could not save. Try again.']); toast('Not saved: check the messages at the bottom', { error: true });
+      const errs = b?.errors || ['Could not save. Try again.'];
+      setErrors(errs); setOpenSecs((cur) => [...new Set([...cur, ...sectionsFor(errs)])]); toast('Not saved: check the messages at the bottom', { error: true });
     } finally { setBusy(false); }
   };
 
+  const lang = dn.default_language === 'es' ? 'Spanish' : 'English';
+  const onCallOn = !!dn.on_call?.enabled && !!dn.on_call?.transfer_number;
+  const kinds = (dn.booking_rules?.bookable_kinds || []).length;
+  const told = TEXTS.filter(([k]) => String(dn[k] || '').trim()).length + LISTS.filter(([k]) => (dn[k] || []).some((v) => v.trim())).length;
+  const valued = KINDS.filter((k) => dn.visit_values?.[k] != null).length;
+  const texting = dn.texting?.missed_call_textback || dn.texting?.reminders || dn.texting?.auto_reply;
+
   return (
     <>
-      <Group title="What is your office called, and what should the AI call itself?">
+      <Accordion type="multiple" value={openSecs} onValueChange={setOpenSecs} className="mt-6 rounded-xl px-4 shadow-surface">
+      <Group id="name" title="What is your office called, and what should the AI call itself?" summary={`${dn.ai_name || 'Ava'} · ${lang} · recording ${dn.recording_enabled !== false ? 'on' : 'off'}`}>
         <Field label="AI receptionist's name"><Input value={dn.ai_name || ''} maxLength={40} onChange={(e) => set((x) => { x.dental.ai_name = e.target.value; })} /></Field>
-        <Field label="Main language"><select className="h-9 rounded-md border bg-background px-2 text-sm" value={dn.default_language || 'en'} onChange={(e) => set((x) => { x.dental.default_language = e.target.value; })}><option value="en">English</option><option value="es">Spanish</option></select></Field>
-        <Toggle label="Record calls" hint="Recordings are kept with the call and only shown after sign-in." checked={dn.recording_enabled !== false} onChange={(v) => set((x) => { x.dental.recording_enabled = v; })} />
+        <Field label="Main language"><select className="h-9 rounded-md border border-input bg-background px-2 text-sm" value={dn.default_language || 'en'} onChange={(e) => set((x) => { x.dental.default_language = e.target.value; })}><option value="en">English</option><option value="es">Spanish</option></select></Field>
+        <Toggle label="Record calls" hint="Shown only after sign-in." checked={dn.recording_enabled !== false} onChange={(v) => set((x) => { x.dental.recording_enabled = v; })} />
       </Group>
 
-      <Group title="When are you open?">
+      <Group id="hours" title="When are you open?" summary={hoursSummary(d.business_hours)}>
         <Field label="Time zone"><Input value={d.timezone || ''} onChange={(e) => set((x) => { x.timezone = e.target.value; })} placeholder="America/New_York" /></Field>
         <div className="mt-2 space-y-1.5">
           {DAYS.map((k) => {
@@ -108,14 +119,15 @@ function OfficeSettings() {
         </div>
       </Group>
 
-      <Group title="Who picks up when a caller needs a person?">
+      <Group id="who" title="Who picks up when a caller needs a person?" warn={!onCallOn}
+        summary={`${onCallOn ? 'On-call alert on' : 'On-call alert off'} · front desk transfer ${dn.staff_transfer?.enabled ? 'on' : 'off'}`}>
         <Toggle label="Alert the on-call dentist for urgent calls" checked={!!dn.on_call?.enabled} onChange={(v) => set((x) => { x.dental.on_call = { ...x.dental.on_call, enabled: v }; })} />
         <Field label="On-call number"><Input type="tel" value={dn.on_call?.transfer_number || ''} onChange={(e) => set((x) => { x.dental.on_call = { ...x.dental.on_call, transfer_number: e.target.value }; })} placeholder="(555) 555-0199" /></Field>
-        <Toggle label="Warm transfer to the front desk during open hours" hint="The AI hands the call to your team when a caller asks for a person." checked={!!dn.staff_transfer?.enabled} onChange={(v) => set((x) => { x.dental.staff_transfer = { ...x.dental.staff_transfer, enabled: v }; })} />
+        <Toggle label="Warm transfer to the front desk during open hours" checked={!!dn.staff_transfer?.enabled} onChange={(v) => set((x) => { x.dental.staff_transfer = { ...x.dental.staff_transfer, enabled: v }; })} />
         <Field label="Front desk number"><Input type="tel" value={dn.staff_transfer?.number || ''} onChange={(e) => set((x) => { x.dental.staff_transfer = { ...x.dental.staff_transfer, number: e.target.value }; })} placeholder="(555) 555-0101" /></Field>
       </Group>
 
-      <Group title="What can the AI book?">
+      <Group id="book" title="What can the AI book?" summary={`${kinds} visit type${kinds === 1 ? '' : 's'} · ${d.booking_mode === 'live' ? 'books into your schedule' : 'takes requests'}`}>
         <p className="mb-2 text-[13px] text-muted-foreground">{d.booking_mode === 'live' ? 'Books straight into your schedule.' : 'Takes a request; your team confirms the time.'}</p>
         <div className="grid gap-1.5 sm:grid-cols-2">
           {KINDS.map((k) => {
@@ -129,7 +141,7 @@ function OfficeSettings() {
         <Field label="Notice needed to cancel or move (hours)"><Input type="number" min={0} max={168} className="w-28" value={dn.booking_rules?.change_min_hours ?? 24} onChange={(e) => set((x) => { x.dental.booking_rules = { ...x.dental.booking_rules, change_min_hours: e.target.value === '' ? undefined : Number(e.target.value) }; })} /></Field>
       </Group>
 
-      <Group title="What should the AI tell patients?">
+      <Group id="tell" title="What should the AI tell patients?" summary={`${told} of ${TEXTS.length + LISTS.length} answers filled in`}>
         {TEXTS.map(([k, label, max, rows]) => (
           <Field key={k} label={label} hint={`${String(dn[k] || '').length}/${max}`}>
             <Textarea rows={rows} maxLength={max} value={String(dn[k] || '')} onChange={(e) => set((x) => { (x.dental as Record<string, unknown>)[k] = e.target.value; })} />
@@ -145,7 +157,7 @@ function OfficeSettings() {
         )}
       </Group>
 
-      <Group title="What is a visit worth to you?">
+      <Group id="worth" title="What is a visit worth to you?" summary={`${valued} of ${KINDS.length} values set · used for estimates on Today`}>
         <div className="grid gap-2 sm:grid-cols-2">
           {KINDS.map((k) => (
             <label key={k} className="flex items-center justify-between gap-3 rounded-lg bg-tile px-3 py-1.5 text-[13.5px]">{KIND_LABEL[k]}
@@ -153,24 +165,24 @@ function OfficeSettings() {
             </label>
           ))}
         </div>
-        <p className="mt-2 text-xs text-muted-foreground">Used only for the estimates on Today.</p>
       </Group>
 
-      <Group title="How do we keep you posted?">
-        <Toggle label="Weekly summary email" hint="Counts only (calls, after hours, booked, estimated value). No patient names or numbers. Goes to your office alert email." checked={dn.weekly_summary === true} onChange={(v) => set((x) => { x.dental.weekly_summary = v; })} />
+      <Group id="posted" title="How do we keep you posted?" summary={`Weekly email ${dn.weekly_summary ? 'on' : 'off'} · texting ${texting ? 'on' : 'off'} · outreach ${dn.outreach?.channels?.voice ? 'on' : 'off'}`}>
+        <Toggle label="Weekly summary email" hint="Counts only, no patient details." checked={dn.weekly_summary === true} onChange={(v) => set((x) => { x.dental.weekly_summary = v; })} />
         {me.is_admin ? <>
-          <div className="border-t pt-3 text-xs font-semibold text-faint">Texting (Svaraa admins only; nothing is sent until texting is switched on for the whole service)</div>
-          <Toggle label="Text back callers who hang up" hint="One text after a missed call, at most once a day per number." checked={dn.texting?.missed_call_textback === true} onChange={(v) => set((x) => { x.dental.texting = { ...x.dental.texting, missed_call_textback: v }; })} />
-          <Toggle label="Day-before reminders" hint="Only to patients who said yes on a call." checked={dn.texting?.reminders === true} onChange={(v) => set((x) => { x.dental.texting = { ...x.dental.texting, reminders: v }; })} />
-          <Toggle label="Auto replies to texts" hint="Answers hours, address, parking and requests to book from these settings, labelled as automated. Everything else (symptoms, costs, insurance, anything unclear) goes to the team. Pauses in a conversation once staff reply." checked={dn.texting?.auto_reply === true} onChange={(v) => set((x) => { x.dental.texting = { ...x.dental.texting, auto_reply: v }; })} />
+          <div className="border-t pt-3 text-xs text-muted-foreground">Texting · Svaraa admins only · nothing sends until texting is on service-wide</div>
+          <Toggle label="Text back callers who hang up" hint="Once a day per number, at most." checked={dn.texting?.missed_call_textback === true} onChange={(v) => set((x) => { x.dental.texting = { ...x.dental.texting, missed_call_textback: v }; })} />
+          <Toggle label="Day-before reminders" hint="Only to patients who agreed on a call." checked={dn.texting?.reminders === true} onChange={(v) => set((x) => { x.dental.texting = { ...x.dental.texting, reminders: v }; })} />
+          <Toggle label="Auto replies to texts" hint="Hours, address, parking, booking requests. Everything else goes to the team." checked={dn.texting?.auto_reply === true} onChange={(v) => set((x) => { x.dental.texting = { ...x.dental.texting, auto_reply: v }; })} />
         </> : (
           <div className="flex items-center justify-between border-t py-2 text-[13.5px]"><span className="text-muted-foreground">Text messages</span>{dn.texting?.missed_call_textback || dn.texting?.reminders || dn.texting?.auto_reply ? <Pill tone="green" dot>{dn.texting?.auto_reply ? 'On · auto replies' : 'On'}</Pill> : <Pill tone="grey" dot>Off</Pill>}</div>
         )}
         <div className="flex items-center justify-between border-t py-2 text-[13.5px]"><span className="text-muted-foreground">Outreach calls</span>{dn.outreach?.channels?.voice ? <Pill tone="green" dot>On</Pill> : <Pill tone="grey" dot>Off</Pill>}</div>
         <p className="text-xs text-muted-foreground">{me.is_admin ? <>Outreach switches: <a className="underline" href="/app/classic">classic view</a>.</> : 'Texting and outreach switches are set by Svaraa.'}</p>
       </Group>
+      </Accordion>
 
-      {errors.length > 0 && <div className="mt-5 rounded-xl bg-red-soft p-3 text-[13.5px] text-red"><b>Not saved.</b><ul className="mt-1 list-disc pl-5">{errors.map((e) => <li key={e}>{e}</li>)}</ul></div>}
+      {errors.length > 0 && <div className="mt-5 rounded-xl bg-red-soft p-3 text-[13.5px] text-red"><span className="font-medium">Not saved.</span><ul className="mt-1 list-disc pl-5">{errors.map((e) => <li key={e}>{e}</li>)}</ul></div>}
       <div className={cn('sticky bottom-16 z-20 mt-6 flex items-center gap-2 rounded-xl bg-surface p-3 shadow-float transition-opacity md:bottom-4', dirty ? 'opacity-100' : 'pointer-events-none opacity-0')}>
         <span className="text-[13.5px] font-medium">You have unsaved changes</span>
         <Button size="sm" variant="ghost" className="ml-auto" onClick={() => { setD(clone(saved)); setErrors([]); }}><Undo2 /> Discard</Button>
@@ -181,16 +193,52 @@ function OfficeSettings() {
   );
 }
 
-function Group({ title, children }: { title: string; children: React.ReactNode }) {
-  return <section className="mt-6 space-y-3 rounded-xl p-4 shadow-surface"><h2 className="text-[15px] font-semibold">{title}</h2>{children}</section>;
+function Group({ id, title, summary, warn, children }: { id: string; title: string; summary: string; warn?: boolean; children: React.ReactNode }) {
+  return (
+    <AccordionItem value={id}>
+      <AccordionTrigger className="py-3.5 hover:no-underline">
+        <span className="min-w-0"><span className="block font-medium">{title}</span>
+          <span className={cn('mt-0.5 flex items-center gap-1 text-[12.5px] font-normal', warn ? 'text-amber' : 'text-muted-foreground')}>{warn && <AlertTriangle className="size-3.5" />}{summary}</span></span>
+      </AccordionTrigger>
+      <AccordionContent className="space-y-3">{children}</AccordionContent>
+    </AccordionItem>
+  );
+}
+
+const TIME = (t: string) => { const [h, m] = t.split(':').map(Number); const ap = h >= 12 ? 'PM' : 'AM'; const hh = h % 12 || 12; return m ? `${hh}:${String(m).padStart(2, '0')} ${ap}` : `${hh} ${ap}`; };
+const SHORT: Record<string, string> = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
+/** "Mon–Fri 8 AM–5 PM, Sat 9 AM–1 PM, closed Sun" */
+export function hoursSummary(bh: Settings['business_hours'] | undefined): string {
+  const val = (k: string) => { const h = bh?.[k]; return !h || h.closed || !h.start ? 'closed' : `${TIME(h.start)}–${TIME(h.end || h.start)}`; };
+  const runs: { from: string; to: string; v: string }[] = [];
+  for (const k of DAYS) { const v = val(k); const last = runs[runs.length - 1]; if (last && last.v === v) last.to = k; else runs.push({ from: k, to: k, v }); }
+  const days = (r: { from: string; to: string }) => (r.from === r.to ? SHORT[r.from] : `${SHORT[r.from]}–${SHORT[r.to]}`);
+  const open = runs.filter((r) => r.v !== 'closed').map((r) => `${days(r)} ${r.v}`);
+  const closed = runs.filter((r) => r.v === 'closed').map(days);
+  if (!open.length) return 'No open hours set';
+  return open.join(', ') + (closed.length ? `, closed ${closed.join(', ')}` : '');
+}
+/** Which sections a save error belongs to, so they open. */
+function sectionsFor(errs: string[]): string[] {
+  const out = new Set<string>();
+  for (const e of errs.map((x) => x.toLowerCase())) {
+    if (/hour|time zone|timezone/.test(e)) out.add('hours');
+    else if (/on-call|transfer|front desk/.test(e)) out.add('who');
+    else if (/book|cancel|notice|kind/.test(e)) out.add('book');
+    else if (/visit value|worth|\$/.test(e)) out.add('worth');
+    else if (/text|weekly|outreach/.test(e)) out.add('posted');
+    else if (/name|language|record/.test(e)) out.add('name');
+    else out.add('tell');
+  }
+  return [...out];
 }
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
-  return <label className="block"><span className="mb-1 flex justify-between text-[12.5px] font-medium text-muted-foreground">{label}{hint && <span className="font-normal text-faint">{hint}</span>}</span>{children}</label>;
+  return <label className="block"><span className="mb-1 flex justify-between text-[12.5px] text-muted-foreground">{label}{hint && <span className="text-faint">{hint}</span>}</span>{children}</label>;
 }
 function Toggle({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
-    <div className="flex items-start justify-between gap-4 border-t pt-3 first:border-0">
-      <div><div className="text-[13.5px] font-medium">{label}</div>{hint && <div className="text-xs text-muted-foreground">{hint}</div>}</div>
+    <div className="flex items-start justify-between gap-4 pt-1">
+      <div><div className="text-[13.5px]">{label}</div>{hint && <div className="text-xs text-muted-foreground">{hint}</div>}</div>
       <Switch checked={checked} onCheckedChange={onChange} aria-label={label} />
     </div>
   );

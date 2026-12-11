@@ -49,6 +49,8 @@ function createRouter(deps) {
     const path = req.path.split('?')[0];
     try {
       if (req.method === 'GET' && path === '/healthz') return json(200, { ok: true });
+      // Browsers ask for /favicon.ico on every page; there is no icon yet, so answer "nothing here" instead of 405.
+      if ((req.method === 'GET' || req.method === 'HEAD') && path === '/favicon.ico') return { status: 204, headers: { 'cache-control': 'public, max-age=86400' }, body: '' };
       if (path === '/app' || path.startsWith('/app/') || path.startsWith('/api/')) {
         const res = await dashboard(req);
         if (res) return res;

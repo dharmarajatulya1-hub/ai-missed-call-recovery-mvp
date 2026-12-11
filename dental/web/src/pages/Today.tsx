@@ -45,7 +45,7 @@ export function TodayPage({ go }: { go: (v: View, id?: string | null) => void })
   const t = rev?.now.totals; const p = rev?.prev.totals;
   return (
     <div className="mx-auto max-w-[1180px] px-4 py-6 md:px-8">
-      <h1 className="text-[22px] font-bold tracking-tight">{hello()}</h1>
+      <h1 className="text-[20px] font-bold tracking-tight">{hello()}</h1>
       <p className="mt-0.5 text-muted-foreground">{new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })} · {office.name}</p>
 
       {/* Next step: the call-back queue */}
@@ -186,10 +186,10 @@ function TrendCard({ calls }: { calls: CallRow[] }) {
       <div className="text-xs font-semibold text-faint">Last 30 days</div>
       <p className="mt-0.5 font-semibold">{total ? `${total} calls, ${booked} booked. Busiest day was ${busiest.day} with ${busiest.calls}.` : 'No calls in the last 30 days yet.'}</p>
       <ChartContainer config={trendConfig} className="mt-3 aspect-auto h-[200px] w-full">
-        <AreaChart data={data} margin={{ left: -24, right: 4, top: 4 }}>
+        <AreaChart data={data} margin={{ left: 0, right: 4, top: 4 }}>
           <CartesianGrid vertical={false} strokeDasharray="3 3" />
           <XAxis dataKey="day" tickLine={false} axisLine={false} interval={6} fontSize={11} />
-          <YAxis allowDecimals={false} tickLine={false} axisLine={false} fontSize={11} width={40} />
+          <YAxis allowDecimals={false} tickLine={false} axisLine={false} fontSize={11} width={32} />
           <ChartTooltip content={<ChartTooltipContent indicator="line" />} />
           <Area dataKey="calls" type="monotone" stroke="var(--color-calls)" fill="var(--color-calls)" fillOpacity={0.14} strokeWidth={2} isAnimationActive={false} />
           <Area dataKey="booked" type="monotone" stroke="var(--color-booked)" fill="var(--color-booked)" fillOpacity={0.06} strokeWidth={1.6} isAnimationActive={false} />

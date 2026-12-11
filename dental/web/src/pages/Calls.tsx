@@ -9,7 +9,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Skeleton } from '@/components/ui/skeleton';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Box, Empty, Initials, Kbd, KV, Pill, Section } from '@/components/bits';
-import { ago, bookingState, callerName, fmtDur, fmtPhone, fmtTime, fmtWhen, historyText, isOpen, isUrgent, KIND_LABEL, kindOf, money, parseTranscript, reasonText, STATUS, who, dayLabel, downloadCallsCsv } from '@/lib/format';
+import { ago, bookingState, callerName, fmtDur, fmtPhone, fmtTime, fmtWhen, historyText, isOpen, isUrgent, KIND_LABEL, kindOf, money, parseTranscript, reasonText, STATUS, urgentNote, who, dayLabel, downloadCallsCsv } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 type Tab = 'todo' | 'mine' | 'texts' | 'handled' | 'all';
@@ -77,7 +77,7 @@ export function CallsPage({ id, go }: { id: string | null; go: (v: View, id?: st
         <div className="flex-none space-y-2.5 border-b p-3">
           <div className="flex gap-1 overflow-x-auto">
             {(Object.keys(TABS) as Tab[]).map((t) => (
-              <button key={t} onClick={() => setTab(t)} className={cn('flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium', tab === t ? 'bg-sel text-foreground' : 'text-muted-foreground hover:text-foreground')}>
+              <button key={t} onClick={() => setTab(t)} className={cn('flex h-7 flex-none items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[13px] font-medium', tab === t ? 'bg-sel text-foreground' : 'text-muted-foreground hover:text-foreground')}>
                 {TABS[t]}<span className="text-xs text-faint tabular">{counts[t]}</span>
               </button>
             ))}
@@ -230,7 +230,7 @@ function Detail({ id, go }: { id: string; go: (v: View, id?: string | null) => v
           )}
 
           {isUrgent(c) && status === 'open' && (
-            <div className="mt-4 flex gap-2.5 rounded-xl bg-red-soft p-3 text-[13.5px] text-red"><Bell className="mt-0.5 size-4 flex-none" /><div><b>Urgent.</b> The on-call dentist was alerted during the call. Make sure someone has called this patient back.</div></div>
+            <div className="mt-4 flex gap-2.5 rounded-xl bg-red-soft p-3 text-[13.5px] text-red"><Bell className="mt-0.5 size-4 flex-none" /><div><span className="font-medium">Urgent.</span> {urgentNote(c, !!c.office_emailed)}</div></div>
           )}
 
           <Section title="What happened">

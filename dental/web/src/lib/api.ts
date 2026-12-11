@@ -15,13 +15,13 @@ const qs = (o: Record<string, string | number | undefined | null>) => {
 };
 
 export type FollowUp = 'none' | 'open' | 'booked' | 'called_back' | 'closed';
-export type Office = { id: string; name: string; role: string; booking_mode: string; verification: boolean; verify_try?: boolean };
+export type Office = { id: string; name: string; role: string; booking_mode: string; verification: boolean; verify_try?: boolean; verify_sandbox?: boolean };
 export type TryOptions = { payers: { id: string; label: string }[]; categories: { key: string; label: string }[] };
 export type Me = { email: string; offices: Office[]; is_admin: boolean; editable_offices: { id: string; name: string }[]; try_options?: TryOptions };
 export type CallRow = {
   id: string; office_id: string; retell_call_id: string; direction: 'inbound' | 'outbound' | 'sms'; from_number: string | null; started_at: string;
   duration_seconds: number | null; caller_name: string | null; reason: string | null; intent: string | null; outcome: string | null;
-  emergency_tier: number | null; summary: string | null; follow_up_status: FollowUp | null; follow_up_at: string | null; language: string | null;
+  emergency_tier: number | null; office_emailed?: boolean; summary: string | null; follow_up_status: FollowUp | null; follow_up_at: string | null; language: string | null;
   campaign_name: string | null; campaign_type: string | null;
   assigned_to: string | null; assigned_at: string | null; callback_count: number | null; last_callback_at: string | null; last_callback_result: string | null;
   last_text_at?: string | null; last_text_out_at?: string | null; last_auto_reply_at?: string | null; ai_paused?: boolean | null;
@@ -125,6 +125,7 @@ export const api = {
   settings: (office: string) => call<Settings>(`/api/offices/${office}/settings`),
   saveSettings: (office: string, body: unknown) => call<Settings>(`/api/offices/${office}/settings`, { method: 'PUT', body: JSON.stringify(body) }),
   usage: (days: number) => call<Usage>('/api/admin/usage' + qs({ days })),
+  sandboxCheck: (office_id: string) => post<{ summary: { checked: number; failed: number; errors?: string[] } }>('/api/verifications/sandbox', { office_id }),
   tryCheck: (body: Record<string, string>) => post<{ sheet_id: string; status: string; errors?: string[]; reasons?: string[] }>('/api/verifications/try', body)
 };
 

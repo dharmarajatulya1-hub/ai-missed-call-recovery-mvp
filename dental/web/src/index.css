@@ -27,26 +27,27 @@
   --secondary: color-mix(in srgb, var(--ink) 6%, transparent);
   --secondary-foreground: var(--ink);
   --muted: color-mix(in srgb, var(--ink) 6%, transparent);
-  --muted-foreground: color-mix(in srgb, var(--ink) 62%, transparent);
-  --faint: color-mix(in srgb, var(--ink) 44%, transparent);
+  /* Contrast (WCAG 2.2 AA): muted 5.2:1 on ground, faint 4.6:1 on ground; input border 3.07:1 (UI component). */
+  --muted-foreground: color-mix(in srgb, var(--ink) 68%, transparent);
+  --faint: color-mix(in srgb, var(--ink) 64%, transparent);
   --accent: color-mix(in srgb, var(--ink) 5%, transparent);
   --accent-foreground: var(--ink);
   --destructive: #b91c1c;
-  --border: color-mix(in srgb, var(--ink) 10%, transparent);
-  --input: color-mix(in srgb, var(--ink) 16%, transparent);
+  --border: color-mix(in srgb, var(--ink) 8%, transparent);
+  --input: color-mix(in srgb, var(--ink) 48%, transparent);
   --ring: var(--brand);
   --tile: color-mix(in srgb, var(--ground) 36%, var(--surface));
   --sel: color-mix(in srgb, var(--ink) 7%, transparent);
   --brand-soft: color-mix(in srgb, var(--brand) 11%, transparent);
 
   --red: #b91c1c;    --red-soft: #fee2e2;
-  --amber: #b45309;  --amber-soft: #fef3c7;
+  --amber: #92400e;  --amber-soft: #fef3c7;
   --green: #15803d;  --green-soft: #dcfce7;
   --blue: #1d4ed8;   --blue-soft: #dbeafe;
 
   --chart-1: var(--brand);
   --chart-2: var(--ink);
-  --chart-3: #b45309;
+  --chart-3: #92400e;
   --chart-4: #1d4ed8;
   --chart-5: color-mix(in srgb, var(--ink) 40%, transparent);
 
@@ -71,9 +72,12 @@
   --ink: #E7E3E0;
   --brand: #2dd4bf;
   --brand-ink: #5eead4;
-  --destructive: #f87171;
+  --destructive: #fca5a5;
+  --muted-foreground: color-mix(in srgb, var(--ink) 66%, transparent);
+  --faint: color-mix(in srgb, var(--ink) 60%, transparent);
+  --input: color-mix(in srgb, var(--ink) 40%, transparent);
   --tile: color-mix(in srgb, var(--ground) 45%, var(--surface));
-  --red: #f87171;    --red-soft: rgba(248, 113, 113, .16);
+  --red: #fca5a5;    --red-soft: rgba(252, 165, 165, .14);
   --amber: #fbbf24;  --amber-soft: rgba(251, 191, 36, .14);
   --green: #4ade80;  --green-soft: rgba(74, 222, 128, .14);
   --blue: #93c5fd;   --blue-soft: rgba(147, 197, 253, .16);
@@ -85,6 +89,9 @@
 }
 
 @theme inline {
+  /* Quieter type: bold = 600 (page titles, key numbers), semibold = 500 (emphasis); body stays 400. */
+  --font-weight-bold: 600;
+  --font-weight-semibold: 500;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", sans-serif;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -146,8 +153,8 @@
   html, body, #root { height: 100%; }
   body {
     @apply bg-ground text-foreground antialiased;
-    font-size: 14px;
-    line-height: 1.5;
+    font-size: 13.5px;
+    line-height: 1.55;
   }
   :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
   ::selection { background: color-mix(in srgb, var(--brand) 25%, transparent); }
