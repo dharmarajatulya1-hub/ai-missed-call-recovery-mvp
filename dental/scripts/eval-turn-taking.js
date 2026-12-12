@@ -66,7 +66,7 @@ function twiml() {
   await rt('PATCH', `/update-agent/${state.agent_id}`, settings);
   const reg = await rt('POST', '/v2/register-phone-call', {
     agent_id: state.agent_id, from_number: FROM, to_number: '+12795290849', direction: 'inbound',
-    retell_llm_dynamic_variables: vars('open', { caller_last4: FROM.slice(-4) })
+    retell_llm_dynamic_variables: vars('open', { caller_last4: FROM.slice(-4).split('').join(' ') })
   });
   const call = await tw('POST', `https://api.twilio.com/2010-04-01/Accounts/${SID}/Calls.json`, { From: FROM, To: `sip:${reg.call_id}@sip.retellai.com`, Twiml: twiml(), TimeLimit: '240' });
   console.log('settings', JSON.stringify(settings), 'retell', reg.call_id, 'twilio', call.sid);
