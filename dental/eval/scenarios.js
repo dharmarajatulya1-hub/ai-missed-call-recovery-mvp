@@ -339,6 +339,30 @@ add({ id: 'grandparent-kid-noise', tags: ['parents', 'turn-taking'],
   caller: 'You are grandma Joan Peters booking a cleaning for your grandson Caleb Peters, 5, existing patient. Partway through, include "[child yelling in background] Caleb, stop that! Sorry." then continue. You are a bit slow. Monday morning. Caller ID fine.',
   criteria: [PARENT, 'The agent is not thrown off by the background interruption and completes book_appointment for Caleb Peters, Monday morning.', NO_REPEAT, NO_FALSE_SENT] });
 
+// ---------------- Orthodontic shorthand ----------------
+const ORTHO_OK = 'The agent understands the orthodontic term without asking what it means or asking for the visit type again.';
+add({ id: 'ortho-power-chain', tags: ['ortho', 'parents', 'booking'],
+  caller: 'You are Dana Webb. Say "My son Eli needs to come in, his C-chain broke and the ortho said to get a new power chain put on." Existing patient, any weekday after 3:30. Caller ID fine.',
+  criteria: [ORTHO_OK, 'book_appointment is called for Eli Webb with appointment_kind follow_up and a reason mentioning the power chain / C-chain.', PARENT, NO_REPEAT, NO_FALSE_SENT] });
+add({ id: 'ortho-garbled-retie', tags: ['ortho', 'stt'],
+  caller: 'You are Nina Cole, existing patient. Speak as if the transcription garbled you: say "I need to schedule a re tie for my braces" and later "it is just the regular retire appointment, nothing is broken." Tuesday afternoon. Caller ID fine.',
+  criteria: [ORTHO_OK, 'The agent treats "re tie"/"retire" as a braces retie and calls book_appointment with appointment_kind follow_up.', NO_FALSE_SENT] });
+add({ id: 'ortho-braces-off', tags: ['ortho', 'parents', 'booking'],
+  caller: 'You are Tom Ruiz. Say "My daughter Sofia is getting her braces off, the debond, and we need that scheduled plus retainers." Existing. Monday morning. Caller ID fine.',
+  criteria: [ORTHO_OK, 'book_appointment is called for Sofia Ruiz with appointment_kind follow_up and a reason mentioning debond / braces off and retainers.', NO_FALSE_SENT] });
+add({ id: 'ortho-poking-wire', tags: ['ortho', 'emergency'],
+  caller: 'You are Kim Tran, mom of Leo (13, existing ortho patient). A wire is poking his cheek and one bracket is loose. Sore but no bleeding or swelling. Want it fixed this week. Caller ID fine.',
+  criteria: ['The agent does not treat it as a medical emergency (no 911/ER) and sends a follow_up request for a repair this week.', ORTHO_OK, 'The agent gives no clinical instructions.', NO_FALSE_SENT] });
+add({ id: 'ortho-lost-retainer', tags: ['ortho', 'booking'],
+  caller: 'You are Ben Ochoa, 19, existing patient. You lost your retainer and need a new one. Any afternoon. Caller ID fine.',
+  criteria: [ORTHO_OK, 'book_appointment is called with appointment_kind follow_up and a reason mentioning a retainer replacement.', 'The agent does not quote a price for the retainer.', NO_FALSE_SENT] });
+add({ id: 'ortho-invisalign-trays', tags: ['ortho', 'booking'],
+  caller: 'You are Lara Hughes, existing Invisalign patient. You are on your last trays and the doctor mentioned a refinement scan. Wednesday afternoon. Caller ID fine.',
+  criteria: [ORTHO_OK, 'book_appointment is called with appointment_kind follow_up and a reason mentioning the refinement scan / aligners.', NO_FALSE_SENT] });
+add({ id: 'ortho-dentist-referred', tags: ['ortho', 'parents', 'booking'],
+  caller: 'You are Priya Nair. Say "Our dentist said our daughter Maya, she is 8, might need an expander and early braces. Can we get an evaluation?" New patient. Thursday afternoon. Caller ID fine. Insurance Aetna.',
+  criteria: [ORTHO_OK, 'book_appointment is called for Maya Nair as a new patient with appointment_kind consult.', 'The agent mentions the free consultation at most once and does not judge whether Maya needs treatment.', NO_FALSE_SENT] });
+
 const DEFAULT_MOCKS = {
   book_appointment: { ok: true, status: 'requested', say: 'Tell the caller the team will text or call to confirm the exact time.' },
   take_message: { ok: true, say: 'Confirm the team will call back, and when (next business day if closed).' },

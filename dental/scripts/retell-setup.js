@@ -55,6 +55,10 @@ const agentBody = (llmId) => ({
   responsiveness: Number(process.env.RETELL_RESPONSIVENESS || 0.8),
   enable_dynamic_responsiveness: process.env.RETELL_DYNAMIC_RESPONSIVENESS !== "0",
   denoising_mode: process.env.RETELL_DENOISING || 'noise-cancellation',
+  // Help speech-to-text hear dental and orthodontic shorthand (Dec 11 demo: "retie").
+  boosted_keywords: ['retie', 're-tie', 'power chain', 'C-chain', 'E-chain', 'brackets', 'bracket', 'braces', 'debond', 'deband',
+    'Invisalign', 'aligners', 'ClearCorrect', 'retainer', 'expander', 'elastics', 'spacers', 'separators', 'archwire',
+    'orthodontist', 'orthodontic', 'cleaning', 'crown', 'filling', 'root canal', 'extraction', 'Denti-Cal', 'Delta Dental'],
   // Call limits. A receptionist call is 2-5 min; cap runaway calls (stuck line,
   // robocaller, someone who never hangs up) so they can't burn an hour of minutes.
   max_call_duration_ms: Number(process.env.RETELL_MAX_CALL_MS || 600000),          // 10 min
