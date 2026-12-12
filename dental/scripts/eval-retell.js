@@ -10,7 +10,7 @@
  *   node scripts/eval-retell.js --report eval/results/<file>.json      # reprint a saved report
  *
  * Writes eval/results/<timestamp>-<label>.json. Ids are kept in .eval-state.json (gitignored).
- * Cost: chat simulations bill per turn (a few cents per scenario run).
+ * Cost: billed at production rates, ~17¢ per run with a Sonnet caller (2026-12-11). Keep batches small: --only/--tag, --runs 1.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -81,7 +81,7 @@ function definition(s, llmId) {
     metrics: s.criteria,
     dynamic_variables: vars(s.variant),
     tool_mocks: Object.entries(mocks).map(([tool_name, out]) => ({ tool_name, input_match_rule: { type: 'any' }, output: JSON.stringify(out) })),
-    llm_model: arg('caller-model', 'claude-5.5-sonnet')
+    llm_model: arg('caller-model', 'gpt-6-luna') // cheapest caller; Sonnet was half of a $44 test bill on 2026-12-11
   };
 }
 
