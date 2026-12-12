@@ -251,7 +251,7 @@ function Detail({ id, go }: { id: string; go: (v: View, id?: string | null) => v
                   <div className="mb-3 flex flex-wrap items-center gap-2"><Pill tone={b.tone} dot>{b.label}</Pill><span className="text-xs text-muted-foreground">{b.detail}</span></div>
                   <KV rows={([
                     ['Patient', r.patient_name || '—'],
-                    ['Visit', (r.appointment_kind && KIND_LABEL[r.appointment_kind]) || r.reason || '—'],
+                    ['Visit', [r.reason && r.reason.charAt(0).toUpperCase() + r.reason.slice(1), r.appointment_kind && KIND_LABEL[r.appointment_kind]].filter(Boolean).join(' · ') || '—'],
                     r.start_time ? ['Time', new Date(r.start_time).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })] : ['Prefers', (r.preferred_times || []).join(', ') || '—'],
                     ['Patient type', r.is_new_patient ? 'New patient' : r.is_new_patient === false ? 'Existing patient' : '—'],
                     ['Insurance', r.insurance_carrier || '—'],
