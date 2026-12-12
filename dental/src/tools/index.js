@@ -151,14 +151,15 @@ const handlers = {
       }
       const isNew = args.is_new_patient === true || !!args.new_patient;
       const reason = args.reason ? String(args.reason).slice(0, 80) : null;
-      const label = `${isNew ? 'New patient' : 'Existing patient'}: ${KIND_LABEL[kind]}${reason ? ` (${reason})` : ''}`;
+      const rel = args.caller_relationship ? String(args.caller_relationship).slice(0, 30) : '';
+      const label = `${isNew ? 'New patient' : 'Existing patient'}: ${KIND_LABEL[kind]}${reason ? ` (${reason})` : ''}${rel ? `, booked by ${rel}` : ''}`.slice(0, 120);
       const b = await phi.saveBooking({
         office_id: office.id, retell_call_id: callId, appointment_kind: kind,
         preferred_times: [...(args.preferred_times || []).map((t) => String(t).slice(0, 60)).slice(0, 5),
           ...(args.preferred_provider ? [`With ${String(args.preferred_provider).slice(0, 40)}`] : [])],
         status: 'requested', nexhealth_patient_id: null,
         patient_name: patientName, callback_number: callback, is_new_patient: isNew,
-        insurance_carrier: np.insurance_carrier ? String(np.insurance_carrier).slice(0, 60) : null, reason
+        insurance_carrier: (args.insurance_carrier || np.insurance_carrier) ? String(args.insurance_carrier || np.insurance_carrier).slice(0, 60) : null, reason
       });
       await phi.addEvent(callId, 'tool.book_appointment', 'requested', { kind, booking_id: b.id });
       await phi.upsertCall(callId, {

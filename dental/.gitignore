@@ -7,3 +7,5 @@ src/dashboard/web-dist/
 web/node_modules/
 !web/package-lock.json
 *.tsbuildinfo
+.eval-state.json
+eval/results/

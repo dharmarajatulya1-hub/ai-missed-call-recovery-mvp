@@ -50,7 +50,15 @@ const agentBody = (llmId) => ({
   // default (1) a single echoed word cuts the greeting off. 0.6 needs a few real
   // words to interrupt, so callers can still barge in.
   interruption_sensitivity: Number(process.env.RETELL_INTERRUPTION_SENSITIVITY || 0.6),
+  // Wait a little longer before answering, and adapt to slow or hesitant callers (Dec 11 demo: Ava
+  // answered a caller thinking out loud after 0.7 s). 0.5 felt sluggish in phone tests (3.3 s median gap).
+  responsiveness: Number(process.env.RETELL_RESPONSIVENESS || 0.8),
+  enable_dynamic_responsiveness: process.env.RETELL_DYNAMIC_RESPONSIVENESS !== "0",
   denoising_mode: process.env.RETELL_DENOISING || 'noise-cancellation',
+  // Help speech-to-text hear dental and orthodontic shorthand (Dec 11 demo: "retie").
+  boosted_keywords: ['retie', 're-tie', 'power chain', 'C-chain', 'E-chain', 'brackets', 'bracket', 'braces', 'debond', 'deband',
+    'Invisalign', 'aligners', 'ClearCorrect', 'retainer', 'expander', 'elastics', 'spacers', 'separators', 'archwire',
+    'orthodontist', 'orthodontic', 'cleaning', 'crown', 'filling', 'root canal', 'extraction', 'Denti-Cal', 'Delta Dental'],
   // Call limits. A receptionist call is 2-5 min; cap runaway calls (stuck line,
   // robocaller, someone who never hangs up) so they can't burn an hour of minutes.
   max_call_duration_ms: Number(process.env.RETELL_MAX_CALL_MS || 600000),          // 10 min
