@@ -28,13 +28,14 @@ const BASE = {
   faq: 'Open Monday through Friday, 9am to 6pm. Braces or Invisalign from $2,999 with a free consultation and payment plans. Zoom whitening, two sessions in one visit, $299. Implant special: $999 for cash patients (surgical placement, bone graft, abutment and crown are extra). Diamond Plus Invisalign provider with over 10,000 Invisalign smiles. Technology includes digital X-rays, Cone Beam CT and iTero 3D scanning.',
   recording_disclosure: 'This call may be recorded.',
   recording_disclosure_es: 'Esta llamada puede ser grabada.',
-  caller_last4: '0 1 4 2'
+  caller_last4: '0 1 4 2',
+  callback_question: 'Is the number ending in 0, 1, 4, 2 the best one to reach you?'
 };
 
 const VARIANTS = {
   open: {},
   closed: { open_now: 'closed', current_datetime_local: 'Saturday, December 12, 2026 at 8:40 PM', suggested_times: 'Monday morning or Tuesday morning', other_times: 'Wednesday afternoon or Thursday afternoon' },
-  no_caller_id: { caller_last4: '' }
+  no_caller_id: { caller_last4: '', callback_question: 'What\'s the best number to reach you?' }
 };
 
 const vars = (variant = 'open', extra = {}) => ({ ...BASE, ...(VARIANTS[variant] || {}), ...extra });

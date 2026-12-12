@@ -22,6 +22,12 @@ function recordingLines(d) {
  * instead of collecting 10 digits. Empty for blocked/anonymous/non-US caller IDs.
  * The full number never goes into the prompt; tools fall back to call.from_number.
  */
+// The exact callback question Ava asks, built here so the model never has to decide whether
+// it has a caller ID or how to say the digits.
+function callbackQuestion(last4) {
+  return last4 ? `Is the number ending in ${last4.split(' ').join(', ')} the best one to reach you?` : 'What\'s the best number to reach you?';
+}
+
 function callerLast4(fromNumber) {
   const e164 = toE164(fromNumber);
   // Spaced so the voice reads digits ("3 5 2 4"), not "three thousand five hundred twenty-four".
@@ -71,12 +77,12 @@ async function handleInbound(payload, { officeStore, env }) {
   const office = to ? await officeStore.getByNumber(to) : null;
   if (!office || !office.active) {
     // Unknown number: let the default agent answer generically rather than reject.
-    return { call_inbound: { dynamic_variables: { office_name: 'our office', ai_name: 'Ava', open_now: 'closed', caller_last4: callerLast4(inbound.from_number) } } };
+    return { call_inbound: { dynamic_variables: { office_name: 'our office', ai_name: 'Ava', open_now: 'closed', caller_last4: callerLast4(inbound.from_number), callback_question: callbackQuestion(callerLast4(inbound.from_number)) } } };
   }
   const d = office.dental || {};
   const res = {
     call_inbound: {
-      dynamic_variables: { ...buildDynamicVariables(office), caller_last4: callerLast4(inbound.from_number) },
+      dynamic_variables: { ...buildDynamicVariables(office), caller_last4: callerLast4(inbound.from_number), callback_question: callbackQuestion(callerLast4(inbound.from_number)) },
       metadata: { office_id: office.id } // not PHI; echoed back on every event and tool call
     }
   };
@@ -84,4 +90,4 @@ async function handleInbound(payload, { officeStore, env }) {
   return res;
 }
 
-module.exports = { handleInbound, buildDynamicVariables, callerLast4 };
+module.exports = { handleInbound, buildDynamicVariables, callerLast4, callbackQuestion };

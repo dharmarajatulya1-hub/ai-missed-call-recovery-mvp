@@ -37,5 +37,8 @@ test('caller_last4: last 4 of a real US caller ID, empty when blocked or unknown
   assert.equal(callerLast4('5135921240'), '1 2 4 0');
   assert.equal(callerLast4('anonymous'), '');
   assert.equal(callerLast4(undefined), '');
+  const { callbackQuestion } = require('../src/retell/inbound');
+  assert.equal(callbackQuestion('3 5 2 4'), 'Is the number ending in 3, 5, 2, 4 the best one to reach you?');
+  assert.equal(callbackQuestion(''), "What's the best number to reach you?");
   assert.equal(callerLast4('+442071838750'), '', 'non-US numbers are collected verbally');
 });
