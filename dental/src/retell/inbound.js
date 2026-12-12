@@ -24,7 +24,8 @@ function recordingLines(d) {
  */
 function callerLast4(fromNumber) {
   const e164 = toE164(fromNumber);
-  return e164 && /^\+1\d{10}$/.test(e164) ? e164.slice(-4) : '';
+  // Spaced so the voice reads digits ("3 5 2 4"), not "three thousand five hundred twenty-four".
+  return e164 && /^\+1\d{10}$/.test(e164) ? e164.slice(-4).split('').join(' ') : '';
 }
 
 function buildDynamicVariables(office, now = new Date()) {
