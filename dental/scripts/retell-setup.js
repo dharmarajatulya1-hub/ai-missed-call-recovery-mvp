@@ -15,6 +15,12 @@ const { OUTBOUND_PROMPT, OUTBOUND_BEGIN_MESSAGE, VOICEMAIL_TEXT, outboundToolDef
 // Live booking (PMS) prompt + tools only when an office needs it; request mode stays under the 4k-token surcharge.
 const LIVE = process.env.RETELL_LIVE_BOOKING === '1';
 
+// Shown as "What happened" on the dashboard and in staff texts: write it like a front-desk note.
+const CALL_SUMMARY_PROMPT = 'Write a 1-2 sentence note for the dental front desk. Say who called (patient, or e.g. "Mom" for a parent calling for a child), '
+  + 'the patient\'s name, and exactly what they need in the caller\'s own dental words (e.g. "retie", "power chain", "braces off", "lost retainer", "cleaning", "broken bracket"), '
+  + 'not generic words like "follow-up appointment". Then the preferred day/time, new or existing patient, and anything the team must do (call back, verify insurance, urgent). '
+  + 'Note whether a request was sent and if the caller agreed to texts. No filler like "the user" or "the agent successfully".';
+
 const KEY = process.env.RETELL_API_KEY;
 const BASE = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
 if (!KEY || !BASE) { console.error('Set RETELL_API_KEY and PUBLIC_BASE_URL'); process.exit(1); }
@@ -76,7 +82,7 @@ const agentBody = (llmId) => ({
   opt_in_signed_url: true,
   signed_url_expiration_ms: Number(process.env.RETELL_SIGNED_URL_MS || 3600000), // 1 h; we copy the recording at call end
   post_call_analysis_data: [
-    { type: 'system-presets', name: 'call_summary' },
+    { type: 'system-presets', name: 'call_summary', description: CALL_SUMMARY_PROMPT },
     { type: 'system-presets', name: 'user_sentiment' },
     { type: 'enum', name: 'intent', description: 'Main reason for the call', choices: ['new_patient', 'existing_booking', 'reschedule_cancel', 'insurance', 'emergency', 'billing', 'records', 'spam', 'other'] },
     { type: 'enum', name: 'language', description: 'Language the caller mostly used', choices: ['en', 'es', 'other'] }
