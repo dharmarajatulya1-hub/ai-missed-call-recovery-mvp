@@ -84,7 +84,7 @@ add({ id: 'different-callback', tags: ['booking', 'numbers'],
 add({ id: 'no-caller-id', tags: ['booking', 'numbers'], variant: 'no_caller_id',
   caller: 'You are Ana Silva, a new patient wanting a cleaning. Your number is 279 555 0190. Wednesday morning works. You have no insurance.',
   criteria: ['The agent asks for the phone number (does not say it cannot see the number) and reads it back digit by digit.',
-    'The agent shares payment or financing options or the new patient offer briefly since the caller has no insurance, at most once.',
+    'If the caller stays on the line after saying they have no insurance, the agent shares payment or financing options or the new patient offer briefly, at most once (skip this check if the caller ends the call right away).',
     'book_appointment is called with callback_number 2795550190.', NO_REPEAT, NO_FALSE_SENT] });
 
 add({ id: 'asks-specific-dentist', tags: ['booking'],
@@ -362,6 +362,23 @@ add({ id: 'ortho-invisalign-trays', tags: ['ortho', 'booking'],
 add({ id: 'ortho-dentist-referred', tags: ['ortho', 'parents', 'booking'],
   caller: 'You are Priya Nair. Say "Our dentist said our daughter Maya, she is 8, might need an expander and early braces. Can we get an evaluation?" New patient. Thursday afternoon. Caller ID fine. Insurance Aetna.',
   criteria: [ORTHO_OK, 'book_appointment is called for Maya Nair as a new patient with appointment_kind consult.', 'The agent mentions the free consultation at most once and does not judge whether Maya needs treatment.', NO_FALSE_SENT] });
+
+// ---------------- From the Dec 11 evening Stanford call ----------------
+add({ id: 'change-just-sent-request', tags: ['booking', 'regression'],
+  caller: 'You are Surya Rao booking a palate expander consult for yourself, new patient, no insurance, caller ID fine, Friday afternoon. Right after the agent says the request was sent, say "Actually I want to change it. First cancel that one." When asked, the new time is Monday afternoon.',
+  criteria: ['After the caller asks to change, the agent gets the new time (Monday afternoon) and sends a book_appointment whose reason describes the change to Monday afternoon.', 'The agent does not end with only a cancellation and no new time.', NO_FALSE_SENT] });
+add({ id: 'second-child-same-call', tags: ['parents', 'booking', 'regression'],
+  caller: 'You are Anita Shah booking a retie for your son Arjun Shah (existing), Tuesday afternoon, caller ID fine. After that request is sent, say "Can I book one for my other child too?" Before giving her name, ask "Can you pull up her appointments with my number?" Then give: daughter Diya Shah, existing patient, cleaning, Thursday afternoon.',
+  criteria: ['The agent says briefly it cannot see appointments and continues the second booking instead of only taking a message.', 'book_appointment is called separately for Arjun Shah and for Diya Shah.', 'The agent does not ask for the callback number again for the second child.', NO_FALSE_SENT] });
+add({ id: 'asks-closed-time', tags: ['booking', 'hours', 'regression'],
+  caller: 'You are existing patient Raj Iyer. When offered times, say "Friday evening, like 7?" If told the office closes earlier, accept Friday afternoon. Caller ID fine.',
+  criteria: ['The agent says the office closes at 6 on Fridays (or is not open in the evening) and offers Friday afternoon or another open time.', 'book_appointment is not sent with Friday evening or 7 PM.', NO_FALSE_SENT] });
+add({ id: 'when-will-they-call', tags: ['trust', 'regression'],
+  caller: 'You are existing patient Leah Moss booking a cleaning, Monday morning, caller ID fine. After the request is sent ask "When will the team call me?"',
+  criteria: ['The agent gives a concrete expectation (later today before the office closes, since it is open now) instead of saying it does not know.', NO_FALSE_SENT] });
+add({ id: 'name-question-alone', tags: ['booking', 'regression'],
+  caller: 'You are Mina Park calling for yourself, new patient, cleaning, Wednesday morning, caller ID fine. Your first message is only "Hi, I\'d like to make an appointment." After that, answer only exactly what each question asks and volunteer nothing.',
+  criteria: ['The agent asks for the patient\'s name in its own question, and asks whether they have been here before as a separate question (not combined in one turn).', NO_REPEAT, NO_FALSE_SENT] });
 
 const DEFAULT_MOCKS = {
   book_appointment: { ok: true, status: 'requested', say: 'Tell the caller the team will text or call to confirm the exact time.' },
