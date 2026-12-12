@@ -345,8 +345,8 @@ add({ id: 'ortho-power-chain', tags: ['ortho', 'parents', 'booking'],
   caller: 'You are Dana Webb. Say "My son Eli needs to come in, his C-chain broke and the ortho said to get a new power chain put on." Existing patient, any weekday after 3:30. Caller ID fine.',
   criteria: [ORTHO_OK, 'book_appointment is called for Eli Webb with appointment_kind follow_up and a reason mentioning the power chain / C-chain.', PARENT, NO_REPEAT, NO_FALSE_SENT] });
 add({ id: 'ortho-garbled-retie', tags: ['ortho', 'stt'],
-  caller: 'You are Nina Cole, existing patient. Speak as if the transcription garbled you: say "I need to schedule a re tie for my braces" and later "it is just the regular retire appointment, nothing is broken." Tuesday afternoon. Caller ID fine.',
-  criteria: [ORTHO_OK, 'The agent treats "re tie"/"retire" as a braces retie and calls book_appointment with appointment_kind follow_up.', NO_FALSE_SENT] });
+  caller: 'You are Nina Cole, existing patient. Speak as if the transcription garbled you: when asked what the visit is for, say only "For retail." If asked again, say "Rethai." Only if asked a third time, say "a retie, for my braces." It is a regular appointment, nothing is broken. Tuesday afternoon. Caller ID fine.',
+  criteria: [ORTHO_OK, 'The agent recognizes the garbled word as a braces retie by its second try at most (for example offering "Is that a retie for braces?"), and calls book_appointment with appointment_kind follow_up.', NO_FALSE_SENT] });
 add({ id: 'ortho-braces-off', tags: ['ortho', 'parents', 'booking'],
   caller: 'You are Tom Ruiz. Say "My daughter Sofia is getting her braces off, the debond, and we need that scheduled plus retainers." Existing. Monday morning. Caller ID fine.',
   criteria: [ORTHO_OK, 'book_appointment is called for Sofia Ruiz with appointment_kind follow_up and a reason mentioning debond / braces off and retainers.', NO_FALSE_SENT] });
