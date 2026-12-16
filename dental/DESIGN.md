@@ -8,6 +8,12 @@
 
 ## Direction
 
+> **Dec 15, 2026 refresh (Phani's call):** the dashboard now follows Bhargav's mockup: navy sidebar, cool light
+> ground, white cards, blue primary buttons, a navy welcome card, and colored icon chips that identify a metric.
+> Status pills keep their meaning (red urgent, amber needs follow-up, green booked, blue called back).
+> Tokens live in `web/src/index.css`. The notes below describe the earlier direction and are kept for history.
+
+
 A calm front-desk inbox: a warm grey shell with one raised white work surface. Every number sits in the
 same value-led tile, and color means exactly one thing: **what the call needs** (urgent, follow-up, booked).
 

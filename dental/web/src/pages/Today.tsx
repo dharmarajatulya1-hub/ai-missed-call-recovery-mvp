@@ -4,7 +4,6 @@ import { ArrowRight, CheckCircle2, MessageSquare, Moon, PhoneCall, PhoneIncoming
 import { api, type CallRow, type Revenue } from '@/lib/api';
 import { useApp, type View } from '@/lib/store';
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Empty, Initials, Pill } from '@/components/bits';
@@ -20,8 +19,8 @@ function hello() {
 }
 
 export function TodayPage({ go }: { go: (v: View, id?: string | null) => void }) {
-  const { office, calls, callsLoaded, aiName, settings } = useApp();
-  const [range, setRange] = React.useState<Range>(7);
+  const { office, calls, callsLoaded, aiName, settings, range: rangeKey } = useApp();
+  const range: Range = rangeKey === '30d' ? 30 : rangeKey === '7d' ? 7 : 1;
   const [rev, setRev] = React.useState<{ now: Revenue; prev: Revenue } | null>(null);
 
   React.useEffect(() => {
@@ -88,9 +87,6 @@ export function TodayPage({ go }: { go: (v: View, id?: string | null) => void })
           <div className="text-xs font-semibold text-faint">How {aiName} did</div>
           <p className="mt-1 max-w-[640px] text-[17px] font-semibold leading-snug">{t ? headline(t, range, aiName) : <Skeleton className="h-6 w-80" />}</p>
         </div>
-        <ToggleGroup type="single" variant="outline" size="sm" value={String(range)} onValueChange={(v) => v && setRange(Number(v) as Range)}>
-          {Object.entries(RANGES).map(([k, l]) => <ToggleGroupItem key={k} value={k} className="px-3">{l}</ToggleGroupItem>)}
-        </ToggleGroup>
       </div>
 
       <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">

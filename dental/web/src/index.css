@@ -4,17 +4,18 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * Svaraa tokens (dental/DESIGN.md, same values as the classic page) mapped onto shadcn's theme variables.
- * Warm grey ground, one white work surface, black primary buttons. Teal is the brand: logo, charts and focus only.
- * Hue means consequence: red urgent, amber needs follow-up, green booked, blue called back, grey done.
- * Note: shadcn's "accent" is the hover fill; the brand teal is --brand.
+ * Svaraa tokens, Dec 2026 refresh (dental/DESIGN.md): navy sidebar, cool light ground, white cards,
+ * blue primary. Colored icon chips identify a metric; red / amber / green / blue pills still mean what a call needs.
+ * Note: shadcn's "accent" is the hover fill; the brand blue is --brand.
  */
 :root {
-  --ground: #E7E3E0;
+  --ground: #F3F5F9;
   --surface: #FFFFFF;
-  --ink: #1D1D1D;
-  --brand: #0d9488;
-  --brand-ink: #0f766e;
+  --ink: #0F172A;
+  --brand: #2563EB;
+  --brand-ink: #1D4ED8;
+  --navy: #0B1F3A;
+  --navy-2: #163463;
 
   --background: var(--surface);
   --foreground: var(--ink);
@@ -22,68 +23,83 @@
   --card-foreground: var(--ink);
   --popover: var(--surface);
   --popover-foreground: var(--ink);
-  --primary: var(--ink);
-  --primary-foreground: var(--surface);
+  --primary: var(--brand);
+  --primary-foreground: #FFFFFF;
   --secondary: color-mix(in srgb, var(--ink) 6%, transparent);
   --secondary-foreground: var(--ink);
   --muted: color-mix(in srgb, var(--ink) 6%, transparent);
-  /* Contrast (WCAG 2.2 AA): muted 5.2:1 on ground, faint 4.6:1 on ground; input border 3.07:1 (UI component). */
-  --muted-foreground: color-mix(in srgb, var(--ink) 68%, transparent);
-  --faint: color-mix(in srgb, var(--ink) 64%, transparent);
-  --accent: color-mix(in srgb, var(--ink) 5%, transparent);
+  /* Contrast (WCAG 2.2 AA): muted 5.6:1 and faint 4.7:1 on the ground. */
+  --muted-foreground: #556070;
+  --faint: #626C7C;
+  --accent: color-mix(in srgb, var(--brand) 6%, transparent);
   --accent-foreground: var(--ink);
   --destructive: #b91c1c;
-  --border: color-mix(in srgb, var(--ink) 8%, transparent);
-  --input: color-mix(in srgb, var(--ink) 48%, transparent);
+  --border: #E3E8EF;
+  --input: color-mix(in srgb, var(--ink) 40%, transparent);
   --ring: var(--brand);
-  --tile: color-mix(in srgb, var(--ground) 36%, var(--surface));
-  --sel: color-mix(in srgb, var(--ink) 7%, transparent);
+  --tile: #F6F8FB;
+  --sel: color-mix(in srgb, var(--brand) 9%, transparent);
   --brand-soft: color-mix(in srgb, var(--brand) 11%, transparent);
 
   --red: #b91c1c;    --red-soft: #fee2e2;
   --amber: #92400e;  --amber-soft: #fef3c7;
   --green: #15803d;  --green-soft: #dcfce7;
   --blue: #1d4ed8;   --blue-soft: #dbeafe;
+  --violet: #6d28d9; --violet-soft: #ede9fe;
+  --teal: #0f766e;   --teal-soft: #ccfbf1;
+  --rose: #be123c;   --rose-soft: #ffe4e6;
 
-  --chart-1: var(--brand);
-  --chart-2: var(--ink);
-  --chart-3: #92400e;
-  --chart-4: #1d4ed8;
-  --chart-5: color-mix(in srgb, var(--ink) 40%, transparent);
+  --chart-1: #2563EB;
+  --chart-2: #14B8A6;
+  --chart-3: #F59E0B;
+  --chart-4: #8B5CF6;
+  --chart-5: #94A3B8;
 
-  --sidebar: var(--ground);
-  --sidebar-foreground: var(--ink);
-  --sidebar-primary: var(--ink);
-  --sidebar-primary-foreground: var(--surface);
-  --sidebar-accent: color-mix(in srgb, var(--ink) 5%, transparent);
-  --sidebar-accent-foreground: var(--ink);
-  --sidebar-border: color-mix(in srgb, var(--ink) 10%, transparent);
+  --sidebar: var(--navy);
+  --sidebar-foreground: rgba(255, 255, 255, .74);
+  --sidebar-primary: var(--brand);
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: rgba(255, 255, 255, .08);
+  --sidebar-accent-foreground: #FFFFFF;
+  --sidebar-border: rgba(255, 255, 255, .1);
   --sidebar-ring: var(--brand);
 
-  --shadow-surface: 0 0 0 1px var(--border), 0 1px 2px rgba(29, 29, 29, .05);
-  --shadow-float: 0 24px 64px -16px rgba(29, 29, 29, .32);
+  --shadow-surface: 0 0 0 1px var(--border), 0 1px 2px rgba(15, 23, 42, .04);
+  --shadow-card: 0 0 0 1px var(--border), 0 1px 3px rgba(15, 23, 42, .06), 0 1px 2px rgba(15, 23, 42, .03);
+  --shadow-float: 0 24px 64px -16px rgba(15, 23, 42, .32);
   --radius: 0.625rem;
   color-scheme: light;
 }
 
 .dark {
-  --ground: #1D1D1D;
-  --surface: #2A2A2A;
-  --ink: #E7E3E0;
-  --brand: #2dd4bf;
-  --brand-ink: #5eead4;
+  --ground: #0A1120;
+  --surface: #111A2C;
+  --ink: #E2E8F0;
+  --brand: #60A5FA;
+  --brand-ink: #93C5FD;
+  --navy: #060D1A;
+  --navy-2: #12305C;
+  --primary-foreground: #0A1120;
   --destructive: #fca5a5;
-  --muted-foreground: color-mix(in srgb, var(--ink) 66%, transparent);
-  --faint: color-mix(in srgb, var(--ink) 60%, transparent);
-  --input: color-mix(in srgb, var(--ink) 40%, transparent);
-  --tile: color-mix(in srgb, var(--ground) 45%, var(--surface));
+  --muted-foreground: #A3AEC0;
+  --faint: #8D99AD;
+  --border: #22304A;
+  --input: color-mix(in srgb, var(--ink) 36%, transparent);
+  --tile: #162035;
   --red: #fca5a5;    --red-soft: rgba(252, 165, 165, .14);
   --amber: #fbbf24;  --amber-soft: rgba(251, 191, 36, .14);
   --green: #4ade80;  --green-soft: rgba(74, 222, 128, .14);
   --blue: #93c5fd;   --blue-soft: rgba(147, 197, 253, .16);
-  --chart-3: #fbbf24;
-  --chart-4: #93c5fd;
+  --violet: #c4b5fd; --violet-soft: rgba(196, 181, 253, .14);
+  --teal: #5eead4;   --teal-soft: rgba(94, 234, 212, .14);
+  --rose: #fda4af;   --rose-soft: rgba(253, 164, 175, .14);
+  --chart-1: #60A5FA;
+  --chart-2: #2DD4BF;
+  --chart-3: #FBBF24;
+  --chart-4: #A78BFA;
+  --chart-5: #64748B;
   --shadow-surface: 0 0 0 1px var(--border), 0 1px 2px rgba(0, 0, 0, .3);
+  --shadow-card: 0 0 0 1px var(--border), 0 1px 3px rgba(0, 0, 0, .35);
   --shadow-float: 0 24px 64px -16px rgba(0, 0, 0, .7);
   color-scheme: dark;
 }
@@ -127,6 +143,14 @@
   --color-green-soft: var(--green-soft);
   --color-blue: var(--blue);
   --color-blue-soft: var(--blue-soft);
+  --color-violet: var(--violet);
+  --color-violet-soft: var(--violet-soft);
+  --color-teal: var(--teal);
+  --color-teal-soft: var(--teal-soft);
+  --color-rose: var(--rose);
+  --color-rose-soft: var(--rose-soft);
+  --color-navy: var(--navy);
+  --color-navy-2: var(--navy-2);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
@@ -145,6 +169,7 @@
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   --shadow-surface: var(--shadow-surface);
+  --shadow-card: var(--shadow-card);
   --shadow-float: var(--shadow-float);
 }
 
@@ -168,6 +193,9 @@
   100% { box-shadow: 0 0 0 0 transparent; }
 }
 .pulse-dot { animation: svaraa-pulse 2.2s infinite; }
+
+/* The navy welcome card on the home page. */
+.hero-navy { background: radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--brand) 38%, transparent) 0%, transparent 55%), linear-gradient(135deg, var(--navy) 0%, var(--navy-2) 100%); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
