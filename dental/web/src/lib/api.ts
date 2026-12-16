@@ -92,7 +92,7 @@ export type Overview = {
 };
 export type ScheduleAppt = {
   id: string; start_time: string; end_time: string; patient_name: string | null; is_new_patient: boolean; kind: string | null;
-  provider_id: string | null; provider_name: string | null; operatory_id: string | null; confirmed: boolean; checked_in: boolean; booked_by_ai: boolean; booking_status: string | null;
+  provider_id: string | null; provider_name: string | null; operatory_id: string | null; confirmed: boolean; checked_in: boolean; no_show?: boolean; booked_by_ai: boolean; booking_status: string | null;
 };
 export type Schedule = { connected: boolean; source?: 'live' | 'sandbox' | 'mock'; timezone: string; from?: string; days?: number; appointments: ScheduleAppt[] };
 export type Settings = {

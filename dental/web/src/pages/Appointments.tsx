@@ -122,9 +122,10 @@ function Block({ a, onPick, active, compact }: { a: ScheduleAppt; onPick: (a: Sc
     <button onClick={() => onPick(a)} style={{ top: p.top, height: p.height }}
       className={cn('absolute inset-x-1 overflow-hidden rounded-md border-l-[3px] px-2 py-1 text-left text-[12px] leading-tight shadow-sm transition-shadow hover:shadow-md',
         a.booked_by_ai ? 'border-l-violet bg-violet-soft' : a.is_new_patient ? 'border-l-teal bg-teal-soft' : 'border-l-brand bg-blue-soft', active && 'ring-2 ring-brand')}>
-      <div className="flex items-center gap-1 font-semibold">{a.booked_by_ai && <Sparkles className="size-3 flex-none text-violet" />}<span className="truncate">{a.patient_name || 'Patient'}</span></div>
-      {!compact && <div className="truncate text-muted-foreground">{fmtT(a.start_time)} · {a.kind || 'Visit'}</div>}
-      {!compact && p.height > 52 && <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{a.confirmed ? 'Confirmed' : 'Not confirmed yet'}</div>}
+      <div className="flex items-center gap-1 font-semibold">{a.booked_by_ai && <Sparkles className="size-3 flex-none text-violet" />}<span className="truncate">{a.patient_name || a.kind || 'Visit'}</span>
+        {(compact || p.height < 40) && <span className="ml-auto flex-none font-normal text-muted-foreground">{fmtT(a.start_time)}</span>}</div>
+      {!compact && p.height >= 40 && <div className="truncate text-muted-foreground">{fmtT(a.start_time)} · {a.kind || 'Visit'}</div>}
+      {!compact && p.height > 52 && <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{a.no_show ? 'No-show' : a.confirmed ? 'Confirmed' : 'Not confirmed yet'}</div>}
     </button>
   );
 }
@@ -182,7 +183,7 @@ function Detail({ a, ai, onClose, demo }: { a: ScheduleAppt; ai: string; onClose
         <span>{new Date(a.start_time).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}, {fmtT(a.start_time)} to {fmtT(a.end_time)}</span>
         <span>{a.kind || 'Visit'}</span>
         {a.provider_name && <span className="text-muted-foreground">{a.provider_name}{a.operatory_id ? ` · ${a.operatory_id}` : ''}</span>}
-        <span className={a.confirmed ? 'text-green' : 'text-amber'}>{a.confirmed ? 'Confirmed' : 'Not confirmed yet'}</span>
+        <span className={a.no_show ? 'text-red' : a.confirmed ? 'text-green' : 'text-amber'}>{a.no_show ? 'No-show' : a.confirmed ? 'Confirmed' : 'Not confirmed yet'}</span>
         {a.is_new_patient && <span className="text-teal">New patient</span>}
         {a.booked_by_ai && <span className="inline-flex items-center gap-1 text-violet"><Sparkles className="size-3.5" />Booked by {ai}</span>}
         {demo && <DemoTag />}

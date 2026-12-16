@@ -484,8 +484,8 @@ function createDashboard(deps) {
           is_new_patient: !!(pt.new_patient ?? pt.is_new),
           kind: a.appointment_type?.name || a.appointment_type_name || null,
           provider_id: a.provider_id != null ? String(a.provider_id) : null, provider_name: a.provider_name || providers[String(a.provider_id)] || null,
-          operatory_id: a.operatory_id != null ? String(a.operatory_id) : null,
-          confirmed: !!a.confirmed, checked_in: !!a.checkin_at || !!a.checked_in,
+          operatory_id: a.operatory_name || (a.operatory_id != null ? String(a.operatory_id) : null),
+          confirmed: !!(a.confirmed || a.patient_confirmed), checked_in: !!a.checkin_at || !!a.checked_in, no_show: !!a.patient_missed,
           booked_by_ai: !!booking, booking_status: booking?.status || null
         });
       }
