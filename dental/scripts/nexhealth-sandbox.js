@@ -14,6 +14,10 @@
  *       cleaning, emergency, consult) and a Mon-Fri 8:00-17:00 schedule for up to two providers,
  *       each in its own operatory, then checks /available_slots returns openings.
  *       Writes the office's `nexhealth` block for `scripts/dental-office.js nexhealth`.
+ *   node scripts/nexhealth-sandbox.js check [--file nexhealth-office.json]
+ *       Onboarding check: every visit type in the office block is linked to a chair and shows
+ *       open times. An unlinked type returns no slots and no error, so Ava would quietly say
+ *       "no openings". Exits 1 if any type fails. `setup` runs it too.
  *   node scripts/nexhealth-sandbox.js smoke [--keep]
  *       Books one cleaning for a made-up patient ("Testy Svaraa"), reads it back, then cancels it
  *       (unless --keep). Proves the API path without a phone call.
@@ -24,6 +28,7 @@
  */
 const fs = require('node:fs');
 const { NexHealthClient } = require('../src/nexhealth/client');
+const { checkVisitTypes, formatCheck } = require('../src/nexhealth/visit-types');
 
 const VISIT_TYPES = [
   { kind: 'new_patient_exam', name: 'New Patient Exam', minutes: 60 },
@@ -106,7 +111,19 @@ async function setup(nex, args) {
   const cfg = { subdomain: c.inst.subdomain, location_id: c.loc.id, provider_ids: providers.map((p) => p.id), appointment_types: types, sandbox: true, pms_label: 'Dentrix (NexHealth demo practice)' };
   const out = opt(args, 'out', 'nexhealth-office.json');
   fs.writeFileSync(out, JSON.stringify(cfg, null, 2));
+  const rows = await checkVisitTypes(nex, cfg);
+  console.log(`\nvisit types:\n${formatCheck(rows)}`);
   console.log(`\nwrote ${out}. Next: node scripts/dental-office.js nexhealth <testOfficeId> --file ${out} --live`);
+}
+
+async function check(nex, args) {
+  const cfg = JSON.parse(fs.readFileSync(opt(args, 'file', 'nexhealth-office.json'), 'utf8'));
+  const rows = await checkVisitTypes(nex, cfg);
+  console.log(formatCheck(rows));
+  if (rows.some((r) => !r.ok)) {
+    console.log('\nFix in NexHealth (link the visit type to a chair, or map the kind to a type that is) before turning on live booking.');
+    process.exitCode = 1;
+  }
 }
 
 async function smoke(nex, args) {
@@ -141,8 +158,8 @@ async function webhook(nex, args) {
 
 (async () => {
   const [cmd, ...args] = process.argv.slice(2);
-  const cmds = { discover, setup, smoke, webhook };
-  if (!cmds[cmd]) { console.log('usage: nexhealth-sandbox.js discover | setup [--out F] | smoke [--file F] [--keep] | webhook <url>'); process.exit(2); }
+  const cmds = { discover, setup, check, smoke, webhook };
+  if (!cmds[cmd]) { console.log('usage: nexhealth-sandbox.js discover | setup [--out F] | check [--file F] | smoke [--file F] [--keep] | webhook <url>'); process.exit(2); }
   const nex = new NexHealthClient({ apiKey: process.env.NEXHEALTH_API_KEY, ...(process.env.NEXHEALTH_BASE_URL ? { baseUrl: process.env.NEXHEALTH_BASE_URL } : {}) });
   await cmds[cmd](nex, args);
 })().catch((e) => { console.error(`failed: ${e.message}${e.detail ? ` (${e.detail})` : ''}`); process.exit(1); });
