@@ -118,6 +118,9 @@ const handlers = {
         return args.time_of_day === 'morning' ? h < 12 : h >= 12;
       })
       .sort((a, b) => new Date(a.time) - new Date(b.time))
+      // Several providers free at the same time come back as separate slots. Offer each time once
+      // (the earliest-listed provider gets it), so the caller never hears "12:00, 12:00 or 12:00".
+      .filter((s, i, arr) => arr.findIndex((x) => new Date(x.time).getTime() === new Date(s.time).getTime()) === i)
       .slice(0, 3);
     const slots = [];
     for (const s of all) {

@@ -16,6 +16,8 @@
  *       Set ai_config.dental.nexhealth (subdomain, location_id, provider_ids, appointment_types, sandbox)
  *       from the JSON that `scripts/nexhealth-sandbox.js setup` writes. --live turns on real booking
  *       (booking_mode 'live'); --request puts the office back to taking requests.
+ *       --live first runs the visit-type check (src/nexhealth/visit-types.js) with NEXHEALTH_API_KEY
+ *       and refuses if any visit type has no chair or no open times. --skip-check overrides.
  *   node scripts/dental-office.js list
  *
  * Env: AWS_REGION (us-east-1), PREFIX (svaraa-dental).
@@ -102,11 +104,22 @@ function add(args) {
   console.log(`added ${name}  id=${id}  number=${phone}`);
 }
 
-function nexhealth(args) {
+async function liveGate(cfg, args) {
+  if (args.includes('--skip-check')) { console.log('visit-type check skipped (--skip-check)'); return; }
+  if (!process.env.NEXHEALTH_API_KEY) throw new Error('--live needs NEXHEALTH_API_KEY to check the visit types first (or pass --skip-check)');
+  const { NexHealthClient } = require('../src/nexhealth/client');
+  const { checkVisitTypes, formatCheck } = require('../src/nexhealth/visit-types');
+  const rows = await checkVisitTypes(new NexHealthClient({ apiKey: process.env.NEXHEALTH_API_KEY }), cfg);
+  console.log(formatCheck(rows));
+  if (rows.some((r) => !r.ok)) throw new Error('not turning on live booking: fix the visit types above in NexHealth first (or pass --skip-check)');
+}
+
+async function nexhealth(args) {
   const id = args[0]; const opt = (k) => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[i + 1] : undefined; };
   if (!id || !opt('file')) throw new Error('need <officeId> --file nexhealth-office.json');
   const cfg = JSON.parse(fs.readFileSync(opt('file'), 'utf8'));
   if (!cfg.subdomain || !cfg.location_id) throw new Error('file needs subdomain and location_id');
+  if (args.includes('--live')) await liveGate(cfg, args);
   const item = getItem({ pk: `OFFICE#${id}`, sk: 'PROFILE' });
   if (!item) throw new Error(`office ${id} not found`);
   const o = fromAttr({ M: item });
@@ -128,6 +141,6 @@ function list() {
   if (cmd === 'migrate') await migrate(rest.includes('--force'));
   else if (cmd === 'add') add(rest);
   else if (cmd === 'list') list();
-  else if (cmd === 'nexhealth') nexhealth(rest);
-  else { console.log('usage: dental-office.js migrate [--force] | add --name N --phone +1... --email E [--timezone TZ] [--copy-from ID] | nexhealth ID --file F [--live|--request] | list'); process.exit(2); }
+  else if (cmd === 'nexhealth') await nexhealth(rest);
+  else { console.log('usage: dental-office.js migrate [--force] | add --name N --phone +1... --email E [--timezone TZ] [--copy-from ID] | nexhealth ID --file F [--live [--skip-check]|--request] | list'); process.exit(2); }
 })().catch((e) => { console.error(e.message); process.exit(1); });
