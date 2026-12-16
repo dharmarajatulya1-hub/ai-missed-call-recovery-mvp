@@ -69,12 +69,21 @@ export type Campaign = {
   id: string; office_id: string; name: string; status: string; created_at: string; created_by: string; started_at?: string | null;
   sources?: { file: string; vendor?: string; report?: string; rows: number; added: number }[]; target_count: number; channel: string; max_attempts?: number;
   summary: { total: number; queued: number; dialing: number; called: number; reached: number; requested: number; callback: number; voicemail: number;
-    no_answer: number; retrying: number; opted_out: number; failed: number; blocked: number };
+    no_answer: number; retrying: number; opted_out: number; failed: number; blocked: number; blocked_reasons?: Record<string, number>; by_status?: Record<string, number> };
+  consent_attested?: boolean; attested_by?: string | null;
 };
 export type OutreachInfo = {
   status: { enabled: boolean; live: boolean; test_numbers: number; agent_configured: boolean; per_tick: number };
-  can_manage: string[]; channels: Record<string, { voice: boolean; sms: boolean }>; campaigns: Campaign[];
+  can_manage: string[]; channels: Record<string, { voice: boolean; sms: boolean }>; campaigns: Campaign[]; attestation_text?: string; max_rows?: number;
 };
+export type CampaignTarget = {
+  id: string; first_name: string; last_name: string | null; phone: string; campaign: string; due_date: string | null; pms_ref: string | null; status: string;
+  attempts: number; last_result: string | null; block_reason: string | null; next_attempt_at: string | null; last_attempt_at: string | null; has_dob: boolean;
+};
+export type CampaignDetail = { campaign: Campaign; summary: Campaign['summary']; can_manage: boolean; targets: CampaignTarget[] };
+export type ImportFile = { file: string; error?: string; vendor?: string; report?: string; kind?: string; rows?: number; added?: number;
+  skipped?: Record<string, number>; columns?: string[] };
+export type ImportResult = { campaign: Campaign; files: ImportFile[]; added: number; warning: string | null };
 export type Totals = { calls: number; answered_by_ai: number; to_team: number; hung_up: number; booked: number; moved: number; cancelled: number; value: number };
 type Bucket = { n: number; value: number };
 export type Overview = {
@@ -143,6 +152,8 @@ export const api = {
   review: (office: string, id: string, status: 'verified' | 'needs_attention' | 'called_payer') =>
     post<{ review: Sheet['review'] }>(`/api/verifications/${office}/${encodeURIComponent(id)}/review`, { status }),
   outreach: (office_id: string) => call<OutreachInfo>('/api/outreach' + qs({ office_id })),
+  campaign: (id: string) => call<CampaignDetail>(`/api/campaigns/${id}`),
+  createCampaign: (b: { office_id: string; name: string; attest: boolean; channel: 'sms' | 'voice'; files: { name: string; text: string }[] }) => post<ImportResult>('/api/campaigns', b),
   campaignStatus: (id: string, status: 'running' | 'paused' | 'cancelled') => post<{ campaign: Campaign }>(`/api/campaigns/${id}/status`, { status }),
   settings: (office: string) => call<Settings>(`/api/offices/${office}/settings`),
   saveSettings: (office: string, body: unknown) => call<Settings>(`/api/offices/${office}/settings`, { method: 'PUT', body: JSON.stringify(body) }),
