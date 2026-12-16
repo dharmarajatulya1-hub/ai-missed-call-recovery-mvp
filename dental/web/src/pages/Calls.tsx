@@ -11,6 +11,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Box, Empty, Initials, Kbd, KV, Pill, Section } from '@/components/bits';
 import { ago, bookingState, callerName, fmtDur, fmtPhone, fmtTime, fmtWhen, historyText, isOpen, isUrgent, KIND_LABEL, kindOf, money, parseTranscript, reasonText, STATUS, urgentNote, who, dayLabel, downloadCallsCsv } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { CallLog } from './CallLog';
+import { handledBy, OUTCOME, outcomeOf, topicOf } from '@/lib/calls';
+import { TOPIC_LABEL } from '@/components/dash';
 
 type Tab = 'todo' | 'mine' | 'texts' | 'handled' | 'all';
 const TABS: Record<Tab, string> = { todo: 'To do', mine: 'Mine', texts: 'Texts', handled: 'Handled', all: 'All' };
@@ -27,7 +30,24 @@ export function channels(c: CallRow) {
   };
 }
 
+type Mode = 'log' | 'inbox';
 export function CallsPage({ id, go }: { id: string | null; go: (v: View, id?: string | null) => void }) {
+  const [mode, setModeState] = React.useState<Mode>(() => (localStorage.getItem('svaraa_calls_mode') === 'inbox' ? 'inbox' : 'log'));
+  const setMode = (m: Mode) => { localStorage.setItem('svaraa_calls_mode', m); setModeState(m); };
+  const toggle = (
+    <div className="flex flex-none gap-0.5 rounded-lg bg-tile p-0.5" role="tablist" aria-label="How to show calls">
+      {(['log', 'inbox'] as Mode[]).map((m) => (
+        <button key={m} role="tab" aria-selected={mode === m} onClick={() => setMode(m)}
+          className={cn('h-7 rounded-md px-3 text-[13px] font-medium', mode === m ? 'bg-background shadow-surface' : 'text-muted-foreground hover:text-foreground')}>
+          {m === 'log' ? 'Call log' : 'Inbox'}
+        </button>
+      ))}
+    </div>
+  );
+  return mode === 'log' ? <CallLog id={id} go={go} modeSwitch={toggle} /> : <Inbox id={id} go={go} modeSwitch={toggle} />;
+}
+
+function Inbox({ id, go, modeSwitch }: { id: string | null; go: (v: View, id?: string | null) => void; modeSwitch: React.ReactNode }) {
   const { calls, callsLoaded, me, offices, office } = useApp();
   const toast = useToast();
   const [tab, setTab] = React.useState<Tab>('todo');
@@ -75,6 +95,7 @@ export function CallsPage({ id, go }: { id: string | null; go: (v: View, id?: st
     <div className="flex h-full min-h-0">
       <div className={cn('flex w-full flex-col border-r md:w-[376px] md:flex-none', id && 'hidden md:flex')}>
         <div className="flex-none space-y-2.5 border-b p-3">
+          <div className="flex items-center justify-between gap-2"><span className="text-[15px] font-bold tracking-tight">Inbox</span>{modeSwitch}</div>
           <div className="flex gap-1 overflow-x-auto">
             {(Object.keys(TABS) as Tab[]).map((t) => (
               <button key={t} onClick={() => setTab(t)} className={cn('flex h-7 flex-none items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[13px] font-medium', tab === t ? 'bg-sel text-foreground' : 'text-muted-foreground hover:text-foreground')}>
@@ -142,7 +163,7 @@ function Row({ c, active, onClick, me }: { c: CallRow; active: boolean; onClick:
   );
 }
 
-function Detail({ id, go }: { id: string; go: (v: View, id?: string | null) => void }) {
+export function Detail({ id, go, compact }: { id: string; go: (v: View, id?: string | null) => void; compact?: boolean }) {
   const { calls, patchCall, me, settings } = useApp();
   const toast = useToast();
   const [d, setD] = React.useState<CallDetail | null>(null);
@@ -187,9 +208,9 @@ function Detail({ id, go }: { id: string; go: (v: View, id?: string | null) => v
   const turns = parseTranscript(c.transcript);
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto grid max-w-[1100px] gap-6 px-4 py-5 md:px-7 xl:grid-cols-[minmax(0,1fr)_280px]">
+      <div className={cn('mx-auto grid max-w-[1100px] gap-6 px-4 py-5 md:px-7', compact ? 'pr-12' : 'xl:grid-cols-[minmax(0,1fr)_280px]')}>
         <div className="min-w-0">
-          <button className="mb-3 flex items-center gap-1 text-[13px] text-muted-foreground md:hidden" onClick={() => go('calls')}><ArrowLeft className="size-4" />All calls</button>
+          <button className={cn('mb-3 flex items-center gap-1 text-[13px] text-muted-foreground md:hidden', compact && 'hidden')} onClick={() => go('calls')}><ArrowLeft className="size-4" />All calls</button>
           <div className="flex items-start gap-3">
             <Initials name={callerName(c)} urgent={isUrgent(c)} size="lg" />
             <div className="min-w-0 flex-1">
@@ -243,6 +264,19 @@ function Detail({ id, go }: { id: string; go: (v: View, id?: string | null) => v
             </Box>
           </Section>
 
+          <Section title="Call details">
+            <Box><KV rows={([
+              ['Called about', TOPIC_LABEL[topicOf(c)]],
+              ['Outcome', OUTCOME[outcomeOf(c)].label],
+              ['Handled by', handledBy(c, settings?.dental?.ai_name || 'AI')],
+              ['Direction', c.direction === 'sms' ? 'Text' : c.direction === 'outbound' ? 'Outbound' : 'Inbound'],
+              ['Mood', c.sentiment ? c.sentiment.charAt(0).toUpperCase() + c.sentiment.slice(1) : '—'],
+              ['Language', c.language === 'es' ? 'Spanish' : c.language && c.language !== 'en' ? c.language : 'English'],
+              ['Length', fmtDur(c.duration_seconds) || '—'],
+              ['Assigned to', assigned ? who(assigned, me.email) : 'Nobody yet']
+            ] as [string, React.ReactNode][])} /></Box>
+          </Section>
+
           {d.requests.map((r) => {
             const b = bookingState(r);
             return (
@@ -290,7 +324,7 @@ function Detail({ id, go }: { id: string; go: (v: View, id?: string | null) => v
         </div>
 
         {/* Right rail */}
-        <div className="space-y-1 xl:border-l xl:pl-6">
+        <div className={cn('space-y-1', !compact && 'xl:border-l xl:pl-6')}>
           <Notes id={id} notes={d.notes} reload={load} />
           <Section title="Activity">
             {d.history.length ? (
