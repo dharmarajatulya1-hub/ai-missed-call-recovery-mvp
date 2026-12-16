@@ -5,6 +5,12 @@
  *   RETELL_API_KEY=... PUBLIC_BASE_URL=https://<lambda url> node scripts/retell-setup.js
  *   ... BUY_NUMBER_AREA_CODE=919 node scripts/retell-setup.js     # buys one US number (~$2/mo)
  *
+ * A second, live-booking agent for ONE number (e.g. the sandbox demo line), leaving every other
+ * number on the request-mode agent:
+ *   RETELL_LIVE_BOOKING=1 RETELL_STATE_FILE=.retell-state-live.json RETELL_PHONE_NUMBER=+17077020520 \
+ *   RETELL_AGENT_NAME="Svaraa Dental Inbound (live demo)" RETELL_SKIP_OUTBOUND=1 node scripts/retell-setup.js
+ *   Undo: re-run the plain command (default state file), which points that number back.
+ *
  * Also creates/updates the outbound reactivation agent (state.outbound_agent_id); RETELL_SKIP_OUTBOUND=1 skips it.
  * Needs network access to api.retellai.com (run it on your machine).
  */
@@ -24,8 +30,10 @@ const CALL_SUMMARY_PROMPT = 'Write a 1-2 sentence note for the dental front desk
 const KEY = process.env.RETELL_API_KEY;
 const BASE = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
 if (!KEY || !BASE) { console.error('Set RETELL_API_KEY and PUBLIC_BASE_URL'); process.exit(1); }
-const STATE = path.join(__dirname, '..', '.retell-state.json');
+const STATE = path.resolve(path.join(__dirname, '..'), process.env.RETELL_STATE_FILE || '.retell-state.json');
 const state = fs.existsSync(STATE) ? JSON.parse(fs.readFileSync(STATE, 'utf8')) : {};
+// Bind this one existing number (it must already be in Retell). Never buys a number.
+if (process.env.RETELL_PHONE_NUMBER) state.phone_number = process.env.RETELL_PHONE_NUMBER;
 const save = () => fs.writeFileSync(STATE, JSON.stringify(state, null, 2));
 
 async function api(method, route, body) {
@@ -48,7 +56,7 @@ const llmBody = {
 };
 
 const agentBody = (llmId) => ({
-  agent_name: 'Svaraa Dental Inbound (test)',
+  agent_name: process.env.RETELL_AGENT_NAME || 'Svaraa Dental Inbound (test)',
   response_engine: { type: 'retell-llm', llm_id: llmId },
   voice_id: process.env.RETELL_VOICE_ID || 'retell-Cimo',
   language: 'en-US', // English only: STT stays English so names (e.g. Rooprai, Cheema) aren't heard as Spanish
@@ -126,7 +134,7 @@ const outboundAgentBody = (llmId) => {
   else { state.agent_id = (await api('POST', '/create-agent', agentBody(state.llm_id))).agent_id; save(); }
   console.log('Agent', state.agent_id);
 
-  const phoneBody = { inbound_agents: [{ agent_id: state.agent_id, weight: 1 }], inbound_webhook_url: `${BASE}/retell/inbound`, nickname: 'Svaraa Dental test' };
+  const phoneBody = { inbound_agents: [{ agent_id: state.agent_id, weight: 1 }], inbound_webhook_url: `${BASE}/retell/inbound`, nickname: process.env.RETELL_PHONE_NICKNAME || 'Svaraa Dental test' };
   if (state.phone_number) {
     await api('PATCH', `/update-phone-number/${encodeURIComponent(state.phone_number)}`, phoneBody);
   } else if (process.env.BUY_NUMBER_AREA_CODE) {
