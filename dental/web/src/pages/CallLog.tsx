@@ -9,7 +9,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { Empty, Pill } from '@/components/bits';
-import { IconChip, pct, TOPIC_LABEL } from '@/components/dash';
+import { HeadIcon, IconChip, pct, TOPIC_LABEL } from '@/components/dash';
 import { callerName, downloadCallsCsv, fmtDur, fmtPhone, fmtWhen, isOpen, isUrgent } from '@/lib/format';
 import { handledBy, inRange, inSegment, OUTCOME, outcomeOf, rangeWindow, SEGMENTS, topicOf, type Outcome, type Segment } from '@/lib/calls';
 import { cn } from '@/lib/utils';
@@ -75,8 +75,9 @@ export function CallLog({ id, go, modeSwitch }: { id: string | null; go: (v: Vie
   const SortIcon = ({ by }: { by: 'time' | 'length' }) => sort.by !== by ? null : sort.desc ? <ArrowDown className="size-3" /> : <ArrowUp className="size-3" />;
 
   return (
-    <div className="min-h-full bg-ground"><div className="mx-auto max-w-[1320px] px-4 py-5 md:px-7">
+    <div className="min-h-full bg-ground"><div className="mx-auto max-w-[1400px] px-4 py-5 md:px-7">
       <div className="flex flex-wrap items-start gap-3">
+        <HeadIcon><PhoneIncoming /></HeadIcon>
         <div className="min-w-0 flex-1">
           <h1 className="text-[22px] font-bold tracking-tight">Calls</h1>
           <p className="mt-0.5 text-muted-foreground">Every call and text with its summary, transcript and next step. {RANGE_LABEL[range]}.</p>

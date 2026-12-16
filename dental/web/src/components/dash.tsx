@@ -95,9 +95,10 @@ export function DemoTag({ children = 'Demo' }: { children?: React.ReactNode }) {
 }
 
 /** Page title row used by every page: big title, one line under it, actions on the right. */
-export function PageHead({ title, sub, tag, children }: { title: React.ReactNode; sub?: React.ReactNode; tag?: React.ReactNode; children?: React.ReactNode }) {
+export function PageHead({ title, sub, tag, icon, children }: { title: React.ReactNode; sub?: React.ReactNode; tag?: React.ReactNode; icon?: React.ReactNode; children?: React.ReactNode }) {
   return (
     <div className="flex flex-wrap items-start gap-3">
+      {icon && <HeadIcon>{icon}</HeadIcon>}
       <div className="min-w-0 flex-1">
         <h1 className="flex flex-wrap items-center gap-2 text-[22px] font-bold tracking-tight">{title}{tag}</h1>
         {sub && <p className="mt-0.5 text-muted-foreground">{sub}</p>}
@@ -133,4 +134,9 @@ export function SegTabs<T extends string>({ value, onChange, items }: { value: T
       ))}
     </div>
   );
+}
+
+/** The blue icon tile beside a page title, as in the prototype. */
+export function HeadIcon({ children }: { children: React.ReactNode }) {
+  return <div className="grid size-11 flex-none place-items-center rounded-xl bg-brand-soft text-brand [&_svg]:size-5">{children}</div>;
 }

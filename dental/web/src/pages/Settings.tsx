@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AlertTriangle, BarChart3, Save, Undo2 } from 'lucide-react';
+import { AlertTriangle, BarChart3, Save, Settings as SettingsIcon, Undo2 } from 'lucide-react';
 import { api, ApiError, type Settings } from '@/lib/api';
 import { useApp } from '@/lib/store';
 import { useToast } from '@/components/toast';
@@ -38,11 +38,13 @@ const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
 
 export function SettingsPage({ sub }: { sub?: string | null }) {
   const { office, me } = useApp();
-  const [tab, setTab] = React.useState<'office' | 'team' | 'usage'>(sub === 'usage' ? 'usage' : sub === 'team' ? 'team' : 'office');
+  const pick = (x?: string | null) => (x === 'usage' && me.is_admin ? 'usage' : x === 'team' ? 'team' : 'office') as 'office' | 'team' | 'usage';
+  const [tab, setTab] = React.useState(pick(sub));
+  React.useEffect(() => { setTab(pick(sub)); }, [sub]);
   const canEdit = me.editable_offices.some((o) => o.id === office.id);
   return (
-    <div className="mx-auto max-w-[1000px] space-y-4 px-4 py-6 md:px-8">
-      <PageHead title="Settings" sub={`Practice details, how the AI answers, people and security · ${office.name}`} />
+    <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-5 md:px-6">
+      <PageHead icon={<SettingsIcon />} title="Settings" sub={`Practice details, how the AI answers, people and security · ${office.name}`} />
       <SegTabs value={tab} onChange={setTab} items={(me.is_admin
         ? [['office', 'Practice and AI'], ['team', 'Team & security'], ['usage', <span key="u" className="flex items-center gap-1"><BarChart3 className="size-3.5" />Usage</span>]]
         : [['office', 'Practice and AI'], ['team', 'Team & security']]) as ['office' | 'team' | 'usage', React.ReactNode][]} />

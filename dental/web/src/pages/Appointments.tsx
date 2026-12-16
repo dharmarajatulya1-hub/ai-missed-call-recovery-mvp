@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Skeleton } from '@/components/ui/skeleton';
-import { DemoTag, IconChip } from '@/components/dash';
+import { DemoTag, HeadIcon, IconChip } from '@/components/dash';
 import { sampleSchedule } from '@/lib/sample';
 import { cn } from '@/lib/utils';
 
@@ -56,8 +56,9 @@ export function AppointmentsPage() {
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex-none space-y-4 border-b px-4 py-4 md:px-6">
         <div className="flex flex-wrap items-center gap-2">
+          <HeadIcon><CalendarCheck /></HeadIcon>
           <div>
-            <div className="flex items-center gap-2"><h2 className="text-[20px] font-bold tracking-tight">Appointments</h2>{demo && <DemoTag />}{data?.connected && data.source !== 'live' && <DemoTag>Test schedule</DemoTag>}</div>
+            <div className="flex items-center gap-2"><h1 className="text-[22px] font-bold tracking-tight">Appointments</h1>{demo && <DemoTag />}{data?.connected && data.source !== 'live' && <DemoTag>Test schedule</DemoTag>}</div>
             <p className="text-[13px] text-muted-foreground">
               {!data ? 'Loading the schedule…' : demo ? 'Sample schedule. Your real schedule shows here once your practice system is linked.' : data.source === 'live' ? 'Live from your practice system. It refreshes every 10 to 15 minutes on its side.' : 'Read through the practice system test connection.'}
             </p>

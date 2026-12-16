@@ -3,7 +3,7 @@ import { Search, UserPlus, Users, CalendarClock, BellRing } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Pill } from '@/components/bits';
-import { DemoTag, IconChip } from '@/components/dash';
+import { DemoTag, HeadIcon, IconChip } from '@/components/dash';
 import { samplePatients } from '@/lib/sample';
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric', year: new Date(iso).getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined }) : '–');
@@ -15,11 +15,11 @@ export function PatientsPage() {
   const [q, setQ] = React.useState(''); const [status, setStatus] = React.useState('any'); const [kind, setKind] = React.useState('any');
   const list = all.filter((p) => (!q || `${p.name} ${p.id}`.toLowerCase().includes(q.toLowerCase())) && (status === 'any' || p.status === status) && (kind === 'any' || (kind === 'new') === p.isNew));
   return (
-    <div className="mx-auto max-w-[1300px] space-y-4 px-4 py-5 md:px-6">
-      <div>
-        <div className="flex items-center gap-2"><h2 className="text-[20px] font-bold tracking-tight">Patients</h2><DemoTag /></div>
+    <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-5 md:px-6">
+      <div className="flex items-start gap-3"><HeadIcon><Users /></HeadIcon><div>
+        <div className="flex items-center gap-2"><h1 className="text-[22px] font-bold tracking-tight">Patients</h1><DemoTag /></div>
         <p className="text-[13px] text-muted-foreground">Sample patients. Your patient list, visits and call history show here once your practice system is linked.</p>
-      </div>
+      </div></div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {([[<Users />, 'blue', 'Patients', all.length], [<BellRing />, 'amber', 'Recall due', all.filter((p) => p.status === 'Recall due').length],
           [<UserPlus />, 'teal', 'New inquiries', all.filter((p) => p.isNew).length], [<CalendarClock />, 'green', 'With a visit booked', all.filter((p) => p.nextVisit).length]] as const)

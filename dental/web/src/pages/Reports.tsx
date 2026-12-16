@@ -1,13 +1,13 @@
 import * as React from 'react';
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
-import { Download, ThumbsUp, Eye } from 'lucide-react';
+import { BarChart3, Download, ThumbsUp, Eye } from 'lucide-react';
 import { api, type Overview } from '@/lib/api';
 import { useApp } from '@/lib/store';
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { BarRow, Card, TOPIC_LABEL, hourLabel, money, pct, prevSpanText, spanText } from '@/components/dash';
+import { BarRow, Card, HeadIcon, TOPIC_LABEL, hourLabel, money, pct, prevSpanText, spanText } from '@/components/dash';
 import { Legend } from '@/pages/Today';
 import { cn } from '@/lib/utils';
 
@@ -95,10 +95,10 @@ export function ReportsPage() {
   return (
     <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-5 md:px-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-[20px] font-bold tracking-tight">Reports</h2>
+        <div className="flex items-start gap-3"><HeadIcon><BarChart3 /></HeadIcon><div>
+          <h1 className="text-[22px] font-bold tracking-tight">Reports</h1>
           <p className="mt-0.5 text-[13px] text-muted-foreground">{o ? `${spanText(o)}, compared with ${prevSpanText(o)}.` : 'Loading…'} Numbers come from your calls.</p>
-        </div>
+        </div></div>
         <Button variant="outline" size="sm" className="gap-1.5" disabled={!o} onClick={exportSummary}><Download className="size-4" /> Export summary</Button>
       </div>
       {err && <div className="rounded-xl bg-amber-soft px-4 py-3 text-[13px] text-amber">Could not load the report. Reload the page to try again.</div>}
@@ -194,7 +194,7 @@ function MoveRow({ f, good }: { f: Fig; good?: boolean }) {
 
 function WhoAnswered({ o, aiName }: { o: Overview | null; aiName: string }) {
   const r = o?.resolution; const total = r ? r.ai + r.team + r.needs_call_back + r.hung_up : 0;
-  const rows = r ? [[`${aiName}, start to finish`, r.ai, 'var(--chart-4)'], ['Your team', r.team + r.needs_call_back, 'var(--chart-2)'], ['Hung up early', r.hung_up, 'var(--chart-5)']] as [string, number, string][] : [];
+  const rows = r ? [[`${aiName}, start to finish`, r.ai, 'var(--chart-4)'], ['Your team finished it', r.team, 'var(--chart-2)'], ['Waiting on your team', r.needs_call_back, 'var(--chart-3)'], ['Hung up early', r.hung_up, 'var(--chart-5)']] as [string, number, string][] : [];
   return (
     <Card title="Who handled the calls">
       {!o ? <Skeleton className="h-24" /> : <>

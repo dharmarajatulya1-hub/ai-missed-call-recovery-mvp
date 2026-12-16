@@ -36,8 +36,8 @@ export function OutreachPage() {
   const upload = () => setNewOpen(true);
 
   return (
-    <div className="mx-auto max-w-[1200px] space-y-4 px-4 py-6 md:px-8">
-      <PageHead title="Campaigns" sub={`Recall and reactivation calls. ${aiName} calls overdue patients; you approve every list.`}
+    <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-6 md:px-8">
+      <PageHead icon={<Megaphone />} title="Campaigns" sub={`Recall and reactivation calls. ${aiName} calls overdue patients; you approve every list.`}
         tag={info && <Pill tone={info.status.live ? 'green' : info.status.enabled ? 'amber' : 'grey'} dot>{info.status.live ? 'Live' : info.status.enabled ? `Test mode · ${info.status.test_numbers} test number${info.status.test_numbers === 1 ? '' : 's'}` : 'Off'}</Pill>}>
         <Button size="sm" onClick={upload} disabled={!canManage} title={canManage ? undefined : 'Only the office owner can add a list'}><Upload /> Upload a list</Button>
       </PageHead>
