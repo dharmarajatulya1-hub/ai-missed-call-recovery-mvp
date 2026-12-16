@@ -13,6 +13,7 @@ import { Empty, Pill } from '@/components/bits';
 import { KIND_LABEL } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { UsagePanel } from './Usage';
+import { TeamPanel } from './Team';
 
 /*
  * Office settings, worded as questions. Saves through PUT /api/offices/:id/settings (the same endpoint and
@@ -36,19 +37,17 @@ const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
 
 export function SettingsPage({ sub }: { sub?: string | null }) {
   const { office, me } = useApp();
-  const [tab, setTab] = React.useState<'office' | 'usage'>(sub === 'usage' ? 'usage' : 'office');
+  const [tab, setTab] = React.useState<'office' | 'team' | 'usage'>(sub === 'usage' ? 'usage' : sub === 'team' ? 'team' : 'office');
   const canEdit = me.editable_offices.some((o) => o.id === office.id);
   return (
     <div className="mx-auto max-w-[860px] px-4 py-6 md:px-8">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div><h1 className="text-[20px] font-bold tracking-tight">Settings</h1><p className="mt-0.5 text-muted-foreground">{office.name}</p></div>
-        {me.is_admin && (
-          <div className="flex gap-1 rounded-lg bg-tile p-1">
-            {(['office', 'usage'] as const).map((t) => <button key={t} onClick={() => setTab(t)} className={cn('h-7 rounded-md px-3 text-[13px] font-medium', tab === t ? 'bg-background shadow-surface' : 'text-muted-foreground')}>{t === 'office' ? 'Office' : <span className="flex items-center gap-1"><BarChart3 className="size-3.5" />Usage</span>}</button>)}
-          </div>
-        )}
+        <div className="flex gap-1 rounded-lg bg-tile p-1">
+          {((me.is_admin ? ['office', 'team', 'usage'] : ['office', 'team']) as ('office' | 'team' | 'usage')[]).map((t) => <button key={t} onClick={() => setTab(t)} className={cn('h-7 rounded-md px-3 text-[13px] font-medium', tab === t ? 'bg-background shadow-surface' : 'text-muted-foreground')}>{t === 'office' ? 'Office' : t === 'team' ? 'Team & security' : <span className="flex items-center gap-1"><BarChart3 className="size-3.5" />Usage</span>}</button>)}
+        </div>
       </div>
-      {tab === 'usage' && me.is_admin ? <UsagePanel /> : canEdit ? <OfficeSettings key={office.id} /> : <Empty title="Only the office owner can change settings">Ask your office owner if something needs to change.</Empty>}
+      {tab === 'team' ? <TeamPanel /> : tab === 'usage' && me.is_admin ? <UsagePanel /> : canEdit ? <OfficeSettings key={office.id} /> : <Empty title="Only the office owner can change settings">Ask your office owner if something needs to change.</Empty>}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { BarChart3, Bell, CalendarDays, Plug, Users, Workflow, Command as CommandIcon, LayoutDashboard, LogOut, MapPin, Megaphone, Moon, Phone, PhoneCall, Plus, Search, Settings as SettingsIcon, ShieldCheck, Sun, Undo2 } from 'lucide-react';
+import { BarChart3, Bell, Bot, ListChecks, CalendarDays, Plug, Users, Workflow, Command as CommandIcon, LayoutDashboard, LogOut, MapPin, Megaphone, Moon, Phone, PhoneCall, Plus, Search, Settings as SettingsIcon, ShieldCheck, Sun, Undo2 } from 'lucide-react';
 import { api, type Me } from '@/lib/api';
 import { DEV, onSignInProblem, signOut, startIdleLogoff } from '@/lib/auth';
 import { AppProvider, RANGE_LABEL, useApp, useRoute, VIEWS, type RangeKey, type View } from '@/lib/store';
@@ -22,6 +22,8 @@ import { WorkflowsPage } from '@/pages/Workflows';
 import { IntegrationsPage } from '@/pages/Integrations';
 import { InsurancePage } from '@/pages/Insurance';
 import { SettingsPage } from '@/pages/Settings';
+import { TasksPage } from '@/pages/Tasks';
+import { AgentPage } from '@/pages/Agent';
 
 export function Root() {
   const [me, setMe] = React.useState<Me | null>(null);
@@ -56,7 +58,7 @@ function Logo({ small, onDark }: { small?: boolean; onDark?: boolean }) {
 }
 
 const NAV: { view: View; icon: React.ElementType; demo?: boolean }[] = [
-  { view: 'today', icon: LayoutDashboard }, { view: 'calls', icon: Phone }, { view: 'appointments', icon: CalendarDays }, { view: 'patients', icon: Users, demo: true }, { view: 'reports', icon: BarChart3 }, { view: 'outreach', icon: Megaphone }, { view: 'insurance', icon: ShieldCheck }
+  { view: 'today', icon: LayoutDashboard }, { view: 'calls', icon: Phone }, { view: 'tasks', icon: ListChecks }, { view: 'appointments', icon: CalendarDays }, { view: 'patients', icon: Users, demo: true }, { view: 'reports', icon: BarChart3 }, { view: 'outreach', icon: Megaphone }, { view: 'insurance', icon: ShieldCheck }
 ];
 
 function Shell() {
@@ -64,7 +66,7 @@ function Shell() {
   const [view, id, go] = useRoute();
   const [palette, setPalette] = React.useState(false);
   const openCount = calls.filter(isOpen).length;
-  const counts: Partial<Record<View, number>> = { calls: openCount };
+  const counts: Partial<Record<View, number>> = { calls: openCount, tasks: openCount };
   const isOwner = office.role === 'owner' || me.is_admin;
 
   React.useEffect(() => {
@@ -75,6 +77,8 @@ function Shell() {
 
   const lastCall = calls[0]?.started_at;
   const page = view === 'calls' ? <CallsPage id={id} go={go} />
+    : view === 'tasks' ? <TasksPage go={go} />
+    : view === 'agent' ? <AgentPage go={go} />
     : view === 'reports' ? <ReportsPage />
     : view === 'appointments' ? <AppointmentsPage />
     : view === 'patients' ? <PatientsPage />
@@ -85,7 +89,7 @@ function Shell() {
     : view === 'settings' ? <SettingsPage sub={id} />
     : <TodayPage go={go} />;
   // The home page sits on the grey ground with white cards; work pages keep one white surface.
-  const onGround = ['today', 'reports', 'patients', 'workflows', 'integrations'].includes(view);
+  const onGround = ['today', 'tasks', 'agent', 'reports', 'patients', 'workflows', 'integrations'].includes(view);
 
   return (
     <div className="flex h-full">
@@ -97,6 +101,7 @@ function Shell() {
             <NavItem key={v} active={view === v} onClick={() => go(v)} icon={<Icon className="size-4" />} label={VIEWS[v]} count={counts[v]} demo={demo} />
           ))}
           <div className="mt-4 px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-white/45">Manage</div>
+          <NavItem active={view === 'agent'} onClick={() => go('agent')} icon={<Bot className="size-4" />} label="AI voice agent" />
           <NavItem active={view === 'workflows'} onClick={() => go('workflows')} icon={<Workflow className="size-4" />} label="Workflows" demo />
           <NavItem active={view === 'integrations'} onClick={() => go('integrations')} icon={<Plug className="size-4" />} label="Integrations" />
           <NavItem active={view === 'settings'} onClick={() => go('settings')} icon={<SettingsIcon className="size-4" />} label="Settings" />
@@ -251,7 +256,7 @@ function Palette({ open, setOpen, go, isOwner }: { open: boolean; setOpen: (o: b
       <CommandList>
         <CommandEmpty>Nothing found.</CommandEmpty>
         <CommandGroup heading="Go to">
-          {(['today', 'calls', 'appointments', 'patients', 'reports', 'outreach', 'insurance', 'workflows', 'integrations', 'settings'] as View[]).map((v) => <CommandItem key={v} onSelect={() => run(() => go(v))}>{VIEWS[v]}</CommandItem>)}
+          {(['today', 'calls', 'tasks', 'agent', 'appointments', 'patients', 'reports', 'outreach', 'insurance', 'workflows', 'integrations', 'settings'] as View[]).map((v) => <CommandItem key={v} onSelect={() => run(() => go(v))}>{VIEWS[v]}</CommandItem>)}
         </CommandGroup>
         {todo.length > 0 && (
           <CommandGroup heading="Waiting on you">

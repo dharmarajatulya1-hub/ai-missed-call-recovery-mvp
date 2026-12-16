@@ -35,7 +35,7 @@ export function OutreachPage() {
     <div className="mx-auto max-w-[1000px] px-4 py-6 md:px-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[20px] font-bold tracking-tight">Outreach</h1>
+          <h1 className="text-[20px] font-bold tracking-tight">Campaigns</h1>
           <p className="mt-0.5 text-muted-foreground">{aiName} calls overdue patients. You approve every list.</p>
         </div>
         <Button variant="outline" size="sm" onClick={() => location.assign('/app/classic#outreach')}>Upload a list <ExternalLink /></Button>
