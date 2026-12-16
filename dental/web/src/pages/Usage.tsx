@@ -28,9 +28,9 @@ export function UsagePanel() {
           {[['Calls', String(u.totals.calls)], ['Minutes', String(u.totals.minutes)], ['Retell cost', usd(u.totals.cost_usd)], ['Per call', usd(u.totals.cost_per_call_usd)],
             ['Per minute', usd(u.totals.cost_per_minute_usd)], ['Avg length', `${Math.floor(u.totals.avg_duration_seconds / 60)}:${String(u.totals.avg_duration_seconds % 60).padStart(2, '0')}`],
             ['Tokens / call', u.totals.avg_tokens_per_call == null ? '—' : u.totals.avg_tokens_per_call.toLocaleString('en-US')], ['Latency p50', u.totals.latency_p50_ms == null ? '—' : `${u.totals.latency_p50_ms} ms`]]
-            .map(([k, v]) => <div key={k} className="rounded-xl p-3 shadow-surface"><div className="text-xs text-muted-foreground">{k}</div><div className="text-[20px] font-bold tabular">{v}</div></div>)}
+            .map(([k, v]) => <div key={k} className="rounded-xl bg-surface p-3 shadow-card"><div className="text-xs text-muted-foreground">{k}</div><div className="text-[20px] font-bold tabular">{v}</div></div>)}
         </div>
-        <div className="rounded-xl p-4 shadow-surface">
+        <div className="rounded-xl bg-surface p-4 shadow-card">
           <div className="text-xs font-semibold text-faint">Calls per day</div>
           <ChartContainer config={cfg} className="mt-2 aspect-auto h-[180px] w-full">
             <BarChart data={u.by_day} margin={{ left: -12, right: 4, top: 8 }}>
@@ -42,7 +42,7 @@ export function UsagePanel() {
             </BarChart>
           </ChartContainer>
         </div>
-        <div className="overflow-x-auto rounded-xl shadow-surface">
+        <div className="overflow-x-auto rounded-xl bg-surface shadow-card">
           <table className="w-full text-[13px]">
             <thead className="bg-tile text-left text-xs text-faint"><tr>{['Office', 'Calls', 'Minutes', 'Cost', 'Follow-ups', 'Urgent'].map((h) => <th key={h} className="px-3 py-2 font-semibold">{h}</th>)}</tr></thead>
             <tbody className="divide-y">{u.by_office.map((o) => <tr key={o.office_id}><td className="px-3 py-2 font-medium">{o.name}</td><td className="px-3 py-2 tabular">{o.calls}</td><td className="px-3 py-2 tabular">{o.minutes}</td><td className="px-3 py-2 tabular">{usd(o.cost_usd)}</td><td className="px-3 py-2 tabular">{o.follow_ups}</td><td className="px-3 py-2 tabular">{o.urgent}</td></tr>)}</tbody>

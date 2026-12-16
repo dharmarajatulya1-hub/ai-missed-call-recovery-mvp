@@ -93,3 +93,44 @@ export const TOPIC_LABEL: Record<string, string> = {
 export function DemoTag({ children = 'Demo' }: { children?: React.ReactNode }) {
   return <span className="inline-flex h-5 items-center rounded-md border border-dashed border-amber/60 bg-amber-soft px-1.5 text-[11px] font-semibold uppercase tracking-wide text-amber">{children}</span>;
 }
+
+/** Page title row used by every page: big title, one line under it, actions on the right. */
+export function PageHead({ title, sub, tag, children }: { title: React.ReactNode; sub?: React.ReactNode; tag?: React.ReactNode; children?: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-start gap-3">
+      <div className="min-w-0 flex-1">
+        <h1 className="flex flex-wrap items-center gap-2 text-[22px] font-bold tracking-tight">{title}{tag}</h1>
+        {sub && <p className="mt-0.5 text-muted-foreground">{sub}</p>}
+      </div>
+      {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
+    </div>
+  );
+}
+
+/** Number card with a colored icon: the stat row on most pages. */
+export function StatCard({ tone, icon, label, value, sub, onClick, active }: { tone: ChipTone; icon: React.ReactNode; label: React.ReactNode; value: React.ReactNode; sub?: React.ReactNode; onClick?: () => void; active?: boolean }) {
+  const body = <>
+    <IconChip tone={tone}>{icon}</IconChip>
+    <div className="min-w-0">
+      <div className="text-[12.5px] text-muted-foreground">{label}</div>
+      <div className="text-[24px] font-bold leading-tight tracking-tight tabular">{value}</div>
+      {sub && <div className="text-xs text-faint">{sub}</div>}
+    </div>
+  </>;
+  const cls = cn('flex items-start gap-3 rounded-xl bg-surface p-4 text-left shadow-card', active && 'ring-2 ring-brand/40');
+  return onClick ? <button onClick={onClick} className={cn(cls, 'transition-shadow hover:ring-1 hover:ring-brand/30')}>{body}</button> : <div className={cls}>{body}</div>;
+}
+
+/** The blue pill tab bar. */
+export function SegTabs<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: [T, React.ReactNode, number?][] }) {
+  return (
+    <div className="flex gap-1 overflow-x-auto rounded-xl bg-surface p-1 shadow-card" role="tablist">
+      {items.map(([k, label, n]) => (
+        <button key={k} role="tab" aria-selected={value === k} onClick={() => onChange(k)} className={cn('flex h-8 flex-none items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] font-medium',
+          value === k ? 'bg-brand text-white' : 'text-muted-foreground hover:bg-accent hover:text-foreground')}>
+          {label}{n != null && <span className={cn('rounded-full px-1.5 text-[11px] tabular', value === k ? 'bg-white/20' : 'bg-sel')}>{n}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
