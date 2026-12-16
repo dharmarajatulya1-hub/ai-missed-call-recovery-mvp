@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { CalendarDays, Command as CommandIcon, LayoutDashboard, LogOut, MapPin, Megaphone, Moon, Phone, PhoneCall, Plus, Search, Settings as SettingsIcon, ShieldCheck, Sun, Undo2 } from 'lucide-react';
+import { BarChart3, CalendarDays, Command as CommandIcon, LayoutDashboard, LogOut, MapPin, Megaphone, Moon, Phone, PhoneCall, Plus, Search, Settings as SettingsIcon, ShieldCheck, Sun, Undo2 } from 'lucide-react';
 import { api, type Me } from '@/lib/api';
 import { DEV, onSignInProblem, signOut, startIdleLogoff } from '@/lib/auth';
 import { AppProvider, RANGE_LABEL, useApp, useRoute, VIEWS, type RangeKey, type View } from '@/lib/store';
@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils';
 import { TodayPage } from '@/pages/Today';
 import { CallsPage } from '@/pages/Calls';
 import { OutreachPage } from '@/pages/Outreach';
+import { ReportsPage } from '@/pages/Reports';
 import { InsurancePage } from '@/pages/Insurance';
 import { SettingsPage } from '@/pages/Settings';
 
@@ -51,7 +52,7 @@ function Logo({ small, onDark }: { small?: boolean; onDark?: boolean }) {
 }
 
 const NAV: { view: View; icon: React.ElementType }[] = [
-  { view: 'today', icon: LayoutDashboard }, { view: 'calls', icon: Phone }, { view: 'outreach', icon: Megaphone }, { view: 'insurance', icon: ShieldCheck }
+  { view: 'today', icon: LayoutDashboard }, { view: 'calls', icon: Phone }, { view: 'reports', icon: BarChart3 }, { view: 'outreach', icon: Megaphone }, { view: 'insurance', icon: ShieldCheck }
 ];
 
 function Shell() {
@@ -70,12 +71,13 @@ function Shell() {
 
   const lastCall = calls[0]?.started_at;
   const page = view === 'calls' ? <CallsPage id={id} go={go} />
+    : view === 'reports' ? <ReportsPage />
     : view === 'outreach' ? <OutreachPage />
     : view === 'insurance' ? <InsurancePage />
     : view === 'settings' ? <SettingsPage sub={id} />
     : <TodayPage go={go} />;
   // The home page sits on the grey ground with white cards; work pages keep one white surface.
-  const onGround = view === 'today';
+  const onGround = view === 'today' || view === 'reports';
 
   return (
     <div className="flex h-full">
@@ -205,7 +207,7 @@ function Palette({ open, setOpen, go, isOwner }: { open: boolean; setOpen: (o: b
       <CommandList>
         <CommandEmpty>Nothing found.</CommandEmpty>
         <CommandGroup heading="Go to">
-          {(['today', 'calls', 'outreach', 'insurance', 'settings'] as View[]).map((v) => <CommandItem key={v} onSelect={() => run(() => go(v))}>{VIEWS[v]}</CommandItem>)}
+          {(['today', 'calls', 'reports', 'outreach', 'insurance', 'settings'] as View[]).map((v) => <CommandItem key={v} onSelect={() => run(() => go(v))}>{VIEWS[v]}</CommandItem>)}
         </CommandGroup>
         {todo.length > 0 && (
           <CommandGroup heading="Waiting on you">
