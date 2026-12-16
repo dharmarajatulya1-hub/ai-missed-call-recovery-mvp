@@ -22,7 +22,7 @@ export type CallRow = {
   id: string; office_id: string; retell_call_id: string; direction: 'inbound' | 'outbound' | 'sms'; from_number: string | null; started_at: string;
   duration_seconds: number | null; caller_name: string | null; reason: string | null; intent: string | null; outcome: string | null;
   emergency_tier: number | null; office_emailed?: boolean; summary: string | null; follow_up_status: FollowUp | null; follow_up_at: string | null; language: string | null;
-  campaign_name: string | null; campaign_type: string | null;
+  sentiment?: 'positive' | 'neutral' | 'negative' | null; campaign_name: string | null; campaign_type: string | null;
   assigned_to: string | null; assigned_at: string | null; callback_count: number | null; last_callback_at: string | null; last_callback_result: string | null;
   last_text_at?: string | null; last_text_out_at?: string | null; last_auto_reply_at?: string | null; ai_paused?: boolean | null;
 };
@@ -75,6 +75,21 @@ export type OutreachInfo = {
   status: { enabled: boolean; live: boolean; test_numbers: number; agent_configured: boolean; per_tick: number };
   can_manage: string[]; channels: Record<string, { voice: boolean; sms: boolean }>; campaigns: Campaign[];
 };
+export type Totals = { calls: number; answered_by_ai: number; to_team: number; hung_up: number; booked: number; moved: number; cancelled: number; value: number };
+type Bucket = { n: number; value: number };
+export type Overview = {
+  range: string; bucket: 'hour' | 'day'; labels: (number | string)[]; from: string; to: string; prev_from: string; prev_to: string;
+  now: Totals; prev: Totals; series: Record<keyof Totals, number[]>; prev_calls: number[];
+  by_hour: { hour: number; inbound: number; outbound: number; ai: number; team: number; hung_up: number }[];
+  resolution: { ai: number; team: number; needs_call_back: number; hung_up: number }; prev_resolution: Overview['resolution'];
+  topics: Record<string, number>;
+  visits: { booked: number; requested_open: number; moved: number; cancelled: number; booked_by_ai: number; booked_by_team: number };
+  value: { total: number; after_hours: Bucket; by_ava_open_hours: Bucket; by_team: Bucket; from_outreach: Bucket; waiting: Bucket };
+  funnel: { calls: number; answered: number; ai_alone: number; visit: number };
+  heat: { days: string[]; bands: [number, number][]; grid: number[][] };
+  quality: { avg_seconds: number | null; languages: Record<string, number>; sentiment: { positive: number; neutral: number; negative: number }; after_hours: number; urgent: number; new_patients: number };
+  values: Record<string, number>; estimate: true; timezone: string;
+};
 export type Settings = {
   id: string; name: string; timezone: string; booking_mode: string;
   business_hours: Record<string, { start?: string; end?: string; closed?: boolean }>;
@@ -115,6 +130,7 @@ export const api = {
     post<{ callback_count: number; last_callback_at: string; last_callback_result: string }>(`/api/calls/${id}/callback`, { result }),
   text: (id: string, text: string) => post<{ message: TextMessage }>(`/api/calls/${id}/text`, { text }),
   textSummary: (office_id: string) => call<{ today: { received: number; sent: number; auto: number; failed: number }; auto_reply: boolean; sending: boolean }>('/api/texts/summary' + qs({ office_id })),
+  overview: (office_id: string, range: string) => call<Overview>('/api/overview' + qs({ office_id, range })),
   revenue: (office_id: string, days: number) => call<Revenue>('/api/revenue' + qs({ office_id, days })),
   verifications: (office_id: string) => call<{ from: string; to: string; enabled: boolean; sheets: SheetRow[] }>('/api/verifications' + qs({ office_id })),
   sheet: (office: string, id: string) => call<{ sheet: Sheet }>(`/api/verifications/${office}/${encodeURIComponent(id)}`),
