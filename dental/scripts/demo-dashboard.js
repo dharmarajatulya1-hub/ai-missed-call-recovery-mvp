@@ -83,7 +83,42 @@ async function seedOutreach() {
   }
 }
 
-seed().then(seedOutreach).then(() => {
+// A month of made-up call history at Maple Grove so the Command Center and Reports have shape. Fictional people only.
+async function seedHistory() {
+  let x = 7; const rnd = () => ((x = (x * 16807) % 2147483647) / 2147483647);
+  const pick = (a) => a[Math.floor(rnd() * a.length)];
+  const FIRST = ['Ava', 'Ben', 'Chloe', 'Dev', 'Elena', 'Femi', 'Grace', 'Hiro', 'Isla', 'Jonah', 'Kira', 'Liam', 'Maya', 'Noah', 'Omar', 'Pia', 'Quinn', 'Rosa', 'Sam', 'Tara'];
+  const LAST = ['Adler', 'Brooks', 'Chen', 'Diaz', 'Evans', 'Fox', 'Gill', 'Hart', 'Ito', 'Jones', 'Khan', 'Lowe', 'Moss', 'Nash', 'Ortiz', 'Park', 'Reed', 'Stone', 'Tran', 'Vale'];
+  const KINDS = [
+    [24, { outcome: 'booked', follow_up_status: 'none', reason: 'Existing patient: Cleaning / checkup', intent: 'book' }],
+    [12, { outcome: 'booked', follow_up_status: 'none', reason: 'New patient: New patient exam', intent: 'new_patient' }],
+    [14, { outcome: 'requested', follow_up_status: 'booked', reason: 'Existing patient: Consultation', intent: 'book' }],
+    [6, { outcome: 'requested', follow_up_status: 'open', reason: 'New patient: New patient exam', intent: 'new_patient' }],
+    [8, { outcome: 'rescheduled', follow_up_status: 'none', reason: 'Moved a cleaning', intent: 'reschedule_cancel' }],
+    [4, { outcome: 'cancelled', follow_up_status: 'none', reason: 'Cancelled a visit', intent: 'reschedule_cancel' }],
+    [16, { outcome: 'info_only', follow_up_status: 'none', reason: 'Hours and parking', intent: 'question' }],
+    [9, { outcome: 'info_only', follow_up_status: 'none', reason: 'Insurance question', intent: 'insurance' }],
+    [6, { outcome: 'transferred', follow_up_status: 'none', reason: 'Billing question', intent: 'billing' }],
+    [5, { outcome: 'message_taken', follow_up_status: 'called_back', reason: 'Message: records request', intent: 'message' }],
+    [7, { outcome: 'abandoned', follow_up_status: 'none', reason: null, intent: null }],
+    [3, { outcome: 'needs_review', follow_up_status: 'closed', reason: 'Tooth pain', intent: 'emergency', emergency_tier: 3 }]
+  ];
+  const total = KINDS.reduce((s, k) => s + k[0], 0);
+  const HOURS = [7, 8, 8, 9, 9, 9, 10, 10, 10, 11, 11, 12, 13, 14, 14, 15, 15, 16, 16, 17, 18, 19, 20, 21];
+  for (let i = 0; i < 150; i++) {
+    let r = rnd() * total; const kind = KINDS.find((k) => (r -= k[0]) < 0)[1];
+    const d = new Date(); d.setDate(d.getDate() - 1 - Math.floor(rnd() * 29)); d.setHours(pick(HOURS), Math.floor(rnd() * 60), 0, 0);
+    await deps.phi.upsertCall(`hist_${i}`, {
+      office_id: MAPLE, direction: rnd() < 0.12 && kind.outcome === 'booked' ? 'outbound' : 'inbound', started_at: d.toISOString(),
+      duration_seconds: kind.outcome === 'abandoned' ? 8 + Math.floor(rnd() * 20) : 60 + Math.floor(rnd() * 260),
+      caller_name: `${pick(FIRST)} ${pick(LAST)}`, from_number: `+1555555${String(1000 + i).slice(-4)}`,
+      sentiment: pick(['positive', 'positive', 'neutral', 'neutral', 'negative']), language: rnd() < 0.1 ? 'es' : 'en',
+      summary: 'Made-up demo call.', ...kind
+    });
+  }
+}
+
+seed().then(seedOutreach).then(seedHistory).then(() => {
   const port = Number(process.env.PORT || 8787);
   http.createServer((req, res) => {
     const chunks = [];

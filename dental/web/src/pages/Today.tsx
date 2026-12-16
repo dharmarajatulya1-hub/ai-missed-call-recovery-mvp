@@ -1,274 +1,318 @@
 import * as React from 'react';
-import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts';
-import { ArrowRight, CheckCircle2, MessageSquare, Moon, PhoneCall, PhoneIncoming, UserPlus, CalendarCheck } from 'lucide-react';
-import { api, type CallRow, type Revenue } from '@/lib/api';
-import { useApp, type View } from '@/lib/store';
+import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, XAxis, YAxis } from 'recharts';
+import {
+  AlertTriangle, ArrowRight, CalendarCheck, CalendarClock, CalendarX, CheckCircle2, DollarSign, Headset, PhoneIncoming, PhoneOff, PhoneForwarded, Siren, UserCheck
+} from 'lucide-react';
+import { api, type CallRow, type Overview, type Totals } from '@/lib/api';
+import { useApp, RANGE_LABEL, type View } from '@/lib/store';
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart';
-import { Button } from '@/components/ui/button';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Empty, Initials, Pill } from '@/components/bits';
-import { afterHours, ago, callerName, isOpen, isUrgent, kindOf, money, outcomeGroup, reasonText } from '@/lib/format';
+import { BarRow, Card, Delta, IconChip, Spark, TOPIC_LABEL, hourLabel, money, pct, spanText, type ChipTone } from '@/components/dash';
+import { ago, callerName, fmtTime, isOpen, isUrgent, kindOf, reasonText, dayLabel } from '@/lib/format';
 import { cn } from '@/lib/utils';
-
-const RANGES = { 1: 'Yesterday', 7: '7 days', 30: '30 days' } as const;
-type Range = keyof typeof RANGES;
 
 function hello() {
   const h = new Date().getHours();
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 }
 
+/** The Command Center: how the office is doing right now, from the office's real calls. */
 export function TodayPage({ go }: { go: (v: View, id?: string | null) => void }) {
-  const { office, calls, callsLoaded, aiName, settings, range: rangeKey } = useApp();
-  const range: Range = rangeKey === '30d' ? 30 : rangeKey === '7d' ? 7 : 1;
-  const [rev, setRev] = React.useState<{ now: Revenue; prev: Revenue } | null>(null);
+  const { office, calls, callsLoaded, aiName, range, me } = useApp();
+  const [o, setO] = React.useState<Overview | null>(null);
+  const [err, setErr] = React.useState(false);
 
   React.useEffect(() => {
-    setRev(null);
-    Promise.all([api.revenue(office.id, range), api.revenue(office.id, range * 2)])
-      .then(([now, both]) => setRev({ now, prev: { ...both, totals: Object.fromEntries(Object.entries(both.totals).map(([k, v]) => [k, v - (now.totals as Record<string, number>)[k]])) as Revenue['totals'] } }))
-      .catch(() => {});
+    setO(null); setErr(false);
+    const load = () => api.overview(office.id, range).then((r) => { setO(r); setErr(false); }).catch(() => setErr(true));
+    load();
+    const t = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 60000);
+    return () => clearInterval(t);
   }, [office.id, range]);
 
-  const [texts, setTexts] = React.useState<{ received: number; sent: number; auto: number; sending: boolean; auto_reply: boolean } | null>(null);
-  React.useEffect(() => { setTexts(null); api.textSummary(office.id).then((r) => setTexts({ ...r.today, sending: r.sending, auto_reply: r.auto_reply })).catch(() => {}); }, [office.id]);
+  const open = React.useMemo(() => calls.filter(isOpen).sort((a, b) => Number(isUrgent(b)) - Number(isUrgent(a)) || b.started_at.localeCompare(a.started_at)), [calls]);
+  const urgent = open.filter(isUrgent);
+  const mine = open.filter((c) => c.assigned_to === me.email);
 
-  const values = rev?.now.values || settings?.dental?.visit_values || {};
-  const queue = React.useMemo(() => calls.filter(isOpen).sort((a, b) => Number(isUrgent(b)) - Number(isUrgent(a)) || b.started_at.localeCompare(a.started_at)), [calls]);
-  const queueValue = queue.reduce((s, c) => s + (values[kindOf(c)] || 0), 0);
-  const since = Date.now() - range * 864e5;
-  // Answered calls only: outreach (outbound) calls have their own page and are not counted here, same as /api/revenue.
-  const inbound = React.useMemo(() => calls.filter((c) => c.direction !== 'outbound' && c.direction !== 'sms'), [calls]);
-  const inRange = inbound.filter((c) => new Date(c.started_at).getTime() >= since);
-
-  const t = rev?.now.totals; const p = rev?.prev.totals;
   return (
-    <div className="mx-auto max-w-[1180px] px-4 py-6 md:px-8">
-      <h1 className="text-[20px] font-bold tracking-tight">{hello()}</h1>
-      <p className="mt-0.5 text-muted-foreground">{new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })} · {office.name}</p>
-
-      {/* Next step: the call-back queue */}
-      <div className="mt-5 grid overflow-hidden rounded-2xl shadow-surface md:grid-cols-[300px_minmax(0,1fr)]">
-        <div className="flex flex-col justify-between gap-4 bg-tile p-5">
-          <div>
-            <div className="text-xs font-semibold text-faint">Your next step</div>
-            {!callsLoaded ? <Skeleton className="mt-2 h-12 w-24" /> : (
-              <div className="mt-1 flex items-baseline gap-2"><span className="text-[44px] font-bold leading-none tracking-tight tabular">{queue.length}</span>
-                <span className="text-[15px] font-semibold">{queue.length === 1 ? 'call-back needed' : 'call-backs needed'}</span></div>
-            )}
-            <p className="mt-2 text-[13px] text-muted-foreground">
-              {queue.length ? <>About <b className="text-foreground">{money(queueValue)}</b> in visits waiting, at your visit values.</> : 'Nothing is waiting on your team. Nice.'}
+    <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-5 md:px-6">
+      {/* Welcome card */}
+      <section className="hero-navy overflow-hidden rounded-2xl p-5 text-white shadow-card md:p-7">
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-center">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.12em] text-white/75"><i className="pulse-dot size-2 rounded-full bg-[#4ade80]" />{aiName} is answering calls</div>
+            <h2 className="mt-2 text-[26px] font-bold leading-tight tracking-tight md:text-[30px]">{hello()}</h2>
+            <p className="mt-1 text-[15px] font-semibold text-white/90">{office.name} at a glance</p>
+            <p className="mt-1 max-w-[520px] text-[13px] text-white/70">
+              How the office is doing. {o ? <>Showing {spanText(o)}, compared with the period before.</> : RANGE_LABEL[range] + '.'}
             </p>
           </div>
-          <Button className="w-full justify-between" disabled={!queue.length} onClick={() => go('calls', queue[0]?.id)}>Start calling back <ArrowRight /></Button>
+          <div className="grid grid-cols-3 gap-2.5 lg:w-[480px]">
+            <HeroCount n={callsLoaded ? open.length : null} label="Need a call back" icon={<PhoneIncoming />} onClick={() => go('calls', open[0]?.id)} />
+            <HeroCount n={callsLoaded ? urgent.length : null} label="Urgent" icon={<Siren />} onClick={() => go('calls', urgent[0]?.id)} warn={urgent.length > 0} />
+            <HeroCount n={callsLoaded ? mine.length : null} label="Assigned to you" icon={<UserCheck />} onClick={() => go('calls', mine[0]?.id)} />
+          </div>
         </div>
-        <div className="divide-y">
-          {!callsLoaded && [0, 1, 2].map((i) => <div key={i} className="p-4"><Skeleton className="h-9 w-full" /></div>)}
-          {callsLoaded && !queue.length && <Empty icon={<CheckCircle2 className="size-5" />} title="All caught up">{aiName} handled everything else start to finish.</Empty>}
-          {queue.slice(0, 4).map((c) => <QueueRow key={c.id} c={c} value={values[kindOf(c)]} onClick={() => go('calls', c.id)} />)}
-          {queue.length > 4 && <button className="w-full px-4 py-2.5 text-left text-[13px] font-medium text-muted-foreground hover:bg-accent" onClick={() => go('calls')}>{queue.length - 4} more in Calls →</button>}
+      </section>
+
+      {err && <div className="rounded-xl bg-amber-soft px-4 py-3 text-[13px] text-amber">Could not load the numbers. They will try again in a minute.</div>}
+
+      {/* Eight numbers */}
+      <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-4">
+        {TILES.map((t) => <Tile key={t.key} t={t} o={o} aiName={aiName} />)}
+      </div>
+
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="min-w-0 space-y-4">
+          <NeedsYou open={open} go={go} loaded={callsLoaded} values={o?.values} />
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+            <CallsByHour o={o} aiName={aiName} />
+            <Resolution o={o} aiName={aiName} />
+          </div>
+          <div className="grid gap-4 lg:grid-cols-3">
+            <Visits o={o} />
+            <Topics o={o} />
+            <Value o={o} aiName={aiName} />
+          </div>
         </div>
+        <LiveFeed calls={calls} loaded={callsLoaded} go={go} aiName={aiName} />
       </div>
-
-      {/* Texts: their own small figure, never counted as calls, revenue or usage minutes */}
-      {texts && (texts.sending || texts.received + texts.sent > 0) && (
-        <button onClick={() => go('calls')} className="mt-3 flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-tile px-4 py-2.5 text-left text-[13px] hover:bg-accent">
-          <MessageSquare className="size-4 text-faint" />
-          <span className="font-semibold">Texts today</span>
-          <span><b className="tabular">{texts.received}</b> <span className="text-muted-foreground">received</span></span>
-          <span><b className="tabular">{texts.sent}</b> <span className="text-muted-foreground">sent{texts.auto ? ` (${texts.auto} automatic)` : ''}</span></span>
-          <span className="ml-auto text-xs text-faint">{texts.sending ? (texts.auto_reply ? 'Auto replies on' : 'Auto replies off') : 'Texting is off'} · not counted as calls</span>
-        </button>
-      )}
-
-      {/* Headline + range */}
-      <div className="mt-8 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <div className="text-xs font-semibold text-faint">How {aiName} did</div>
-          <p className="mt-1 max-w-[640px] text-[17px] font-semibold leading-snug">{t ? headline(t, range, aiName) : <Skeleton className="h-6 w-80" />}</p>
-        </div>
-      </div>
-
-      <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat icon={<PhoneIncoming />} label="Calls answered" now={t?.calls} prev={p?.calls} spark={daily(inbound, range, () => true)} />
-        <Stat icon={<Moon />} label="After hours" now={t?.after_hours} prev={p?.after_hours} spark={daily(inbound, range, (c) => afterHours(c.started_at))} sub="while the office was closed" />
-        <Stat icon={<CalendarCheck />} label="Visits booked" now={t?.won} prev={p?.won} spark={daily(inbound, range, (c) => c.follow_up_status === 'booked' || c.outcome === 'booked')} sub={t ? `≈ ${money(t.estimated_value)} estimated` : undefined} />
-        <Stat icon={<UserPlus />} label="New patients" now={t?.new_patients} prev={p?.new_patients} spark={daily(inbound, range, (c) => c.intent === 'new_patient' || /^new patient/i.test(c.reason || ''))} />
-      </div>
-
-      <div className="mt-3 grid gap-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <TrendCard calls={inbound} />
-        <OutcomesCard calls={inRange} range={range} />
-      </div>
-
-      <div className="mt-3 grid gap-3 lg:grid-cols-2">
-        <OvernightCard calls={inbound} go={go} />
-        <HeatCard calls={inbound} />
-      </div>
-      <p className="mt-6 text-xs text-faint">Dollar amounts are estimates from your visit values in Settings, not your practice system's production numbers.</p>
+      <p className="pb-4 text-xs text-faint">Dollar amounts are estimates from your visit values in Settings, not collected revenue or your practice system's production numbers.</p>
     </div>
   );
 }
 
-function headline(t: Revenue['totals'], range: Range, ai: string) {
-  const when = range === 1 ? 'Yesterday' : `In the last ${range} days`;
-  if (!t.calls) return `${when}, no calls came in.`;
-  const parts = [`${when}, ${ai} answered ${t.calls} call${t.calls === 1 ? '' : 's'}`];
-  if (t.after_hours) parts.push(`${t.after_hours} after hours`);
-  let s = parts.join(', ');
-  s += t.won ? ` and booked ${t.won} visit${t.won === 1 ? '' : 's'} worth about ${money(t.estimated_value)}.` : '.';
-  return s;
-}
-
-function QueueRow({ c, value, onClick }: { c: CallRow; value?: number; onClick: () => void }) {
+function HeroCount({ n, label, icon, onClick, warn }: { n: number | null; label: string; icon: React.ReactNode; onClick: () => void; warn?: boolean }) {
   return (
-    <button onClick={onClick} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-accent">
-      <Initials name={callerName(c)} urgent={isUrgent(c)} />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2"><span className="truncate font-semibold">{callerName(c)}</span>{isUrgent(c) && <Pill tone="red">Urgent</Pill>}</div>
-        <div className="truncate text-[13px] text-muted-foreground">{reasonText(c)}</div>
-      </div>
-      <div className="hidden flex-none text-right text-xs text-muted-foreground sm:block">
-        <div>{c.callback_count ? `${c.callback_count} ${c.callback_count === 1 ? 'try' : 'tries'} · last ${c.last_callback_result === 'texted' ? 'by text' : 'by call'} ${ago(c.last_callback_at!)}` : c.direction === 'sms' ? `Texted ${ago(c.last_text_at || c.started_at)}` : `Called ${ago(c.started_at)}`}</div>
-        {!!value && <div className="font-semibold text-foreground tabular">~{money(value)}</div>}
-      </div>
+    <button onClick={onClick} disabled={!n} className={cn('group flex flex-col gap-2 rounded-xl border border-white/15 bg-white/[0.07] p-3 text-left transition-colors enabled:hover:bg-white/[0.13] disabled:cursor-default',
+      warn && 'border-[#fca5a5]/50 bg-[#fca5a5]/10')}>
+      <span className={cn('text-white/70 [&_svg]:size-4', warn && 'text-[#fca5a5]')}>{icon}</span>
+      <span className="text-[28px] font-bold leading-none tabular">{n == null ? '–' : n}</span>
+      <span className="flex items-center gap-1 text-[12px] text-white/75">{label}{!!n && <ArrowRight className="size-3 opacity-0 transition-opacity group-hover:opacity-100" />}</span>
     </button>
   );
 }
 
-function daily(calls: CallRow[], range: Range, f: (c: CallRow) => boolean) {
-  const n = range === 1 ? 7 : range; // a sparkline needs more than one point
-  const out = Array.from({ length: n }, () => 0);
-  const start = new Date(); start.setHours(0, 0, 0, 0);
-  for (const c of calls) {
-    const d = Math.floor((start.getTime() - new Date(c.started_at).setHours(0, 0, 0, 0)) / 864e5);
-    if (d >= 0 && d < n && f(c)) out[n - 1 - d]++;
-  }
-  return out;
-}
+type TileDef = { key: keyof Totals; label: (ai: string) => string; icon: React.ReactNode; tone: ChipTone; goodUp?: boolean; money?: boolean; color: string };
+const TILES: TileDef[] = [
+  { key: 'calls', label: () => 'Total calls', icon: <PhoneIncoming />, tone: 'blue', color: 'var(--chart-1)' },
+  { key: 'answered_by_ai', label: (ai) => `Answered by ${ai}`, icon: <Headset />, tone: 'violet', color: 'var(--chart-4)' },
+  { key: 'to_team', label: () => 'Passed to your team', icon: <PhoneForwarded />, tone: 'teal', color: 'var(--chart-2)' },
+  { key: 'hung_up', label: () => 'Hung up early', icon: <PhoneOff />, tone: 'rose', goodUp: false, color: 'var(--rose)' },
+  { key: 'booked', label: () => 'Visits booked', icon: <CalendarCheck />, tone: 'green', color: 'var(--green)' },
+  { key: 'moved', label: () => 'Visits moved', icon: <CalendarClock />, tone: 'blue', color: 'var(--chart-1)' },
+  { key: 'cancelled', label: () => 'Visits cancelled', icon: <CalendarX />, tone: 'amber', goodUp: false, color: 'var(--chart-3)' },
+  { key: 'value', label: () => 'Estimated value booked', icon: <DollarSign />, tone: 'green', money: true, color: 'var(--green)' }
+];
 
-function Spark({ data }: { data: number[] }) {
-  const max = Math.max(1, ...data);
-  const pts = data.map((v, i) => `${(i / Math.max(1, data.length - 1)) * 100},${28 - (v / max) * 24}`).join(' ');
-  return <svg viewBox="0 0 100 30" preserveAspectRatio="none" className="h-8 w-full text-brand" aria-hidden><polyline points={pts} fill="none" stroke="currentColor" strokeWidth="1.6" vectorEffect="non-scaling-stroke" /></svg>;
-}
-
-function Stat({ icon, label, now, prev, spark, sub }: { icon: React.ReactElement; label: string; now?: number; prev?: number; spark: number[]; sub?: string }) {
-  const diff = now != null && prev != null ? now - prev : null;
+function Tile({ t, o, aiName }: { t: TileDef; o: Overview | null; aiName: string }) {
   return (
-    <div className="rounded-xl p-4 shadow-surface">
-      <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-muted-foreground [&_svg]:size-3.5">{icon}{label}</div>
-      <div className="mt-1.5 flex items-baseline gap-2">
-        {now == null ? <Skeleton className="h-8 w-14" /> : <span className="text-[28px] font-bold leading-none tracking-tight tabular">{now}</span>}
-        {diff != null && diff !== 0 && <span className={cn('text-xs font-semibold tabular', diff > 0 ? 'text-green' : 'text-muted-foreground')}>{diff > 0 ? '+' : ''}{diff} vs before</span>}
+    <div className="flex flex-col rounded-xl bg-surface p-4 shadow-card">
+      <div className="flex items-center gap-2.5">
+        <IconChip tone={t.tone}>{t.icon}</IconChip>
+        <span className="text-[13px] font-medium text-muted-foreground">{t.label(aiName)}</span>
       </div>
-      {sub && <div className="mt-0.5 truncate text-xs text-muted-foreground">{sub}</div>}
-      <div className="mt-2"><Spark data={spark} /></div>
+      <div className="mt-3 flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          {o ? <div className="text-[28px] font-bold leading-none tracking-tight tabular">{t.money ? money(o.now[t.key]) : o.now[t.key]}</div> : <Skeleton className="h-7 w-16" />}
+          <div className="mt-2 min-h-5">{o && <Delta now={o.now[t.key]} prev={o.prev[t.key]} goodUp={t.goodUp !== false} money={t.money} />}</div>
+        </div>
+        <div className="w-[42%] max-w-[120px]">{o && <Spark data={o.series[t.key]} tone={t.color} />}</div>
+      </div>
     </div>
   );
 }
 
-const trendConfig = { calls: { label: 'Calls', color: 'var(--chart-1)' }, booked: { label: 'Booked', color: 'var(--chart-2)' } } satisfies ChartConfig;
+/** Urgent calls first, then call-backs: what still needs a person. */
+function NeedsYou({ open, go, loaded, values }: { open: CallRow[]; go: (v: View, id?: string | null) => void; loaded: boolean; values?: Record<string, number> }) {
+  const waiting = open.reduce((s, c) => s + ((values || {})[kindOf(c)] || 0), 0);
+  const urgent = open.filter(isUrgent).length;
+  return (
+    <Card title={<span className="flex items-center gap-2"><AlertTriangle className={cn('size-4', urgent ? 'text-red' : 'text-faint')} />Urgent calls and call-backs</span>}
+      sub={!loaded ? 'Loading…' : open.length ? <>{urgent ? `${urgent} urgent, ` : ''}{open.length} waiting on your team{waiting ? <>, about <b className="text-foreground">{money(waiting)}</b> in visits</> : ''}.</> : 'Nothing is waiting on your team.'}
+      action={open.length > 0 && <button onClick={() => go('calls', open[0].id)} className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-3 text-[13px] font-medium text-primary-foreground hover:opacity-90">Start calling back <ArrowRight className="size-3.5" /></button>}>
+      {loaded && !open.length && <Empty icon={<CheckCircle2 className="size-5" />} title="All caught up">No open urgent calls or call-backs.</Empty>}
+      {open.length > 0 && (
+        <div className="-mx-2 divide-y">
+          {open.slice(0, 5).map((c) => (
+            <button key={c.id} onClick={() => go('calls', c.id)} className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left hover:bg-accent">
+              <Initials name={callerName(c)} urgent={isUrgent(c)} />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2"><span className="truncate font-semibold">{callerName(c)}</span>{isUrgent(c) && <Pill tone="red">Urgent</Pill>}{c.assigned_to && <Pill outline>{c.assigned_to.split('@')[0]}</Pill>}</div>
+                <div className="truncate text-[13px] text-muted-foreground">{reasonText(c)}</div>
+              </div>
+              <div className="hidden flex-none text-right text-xs text-muted-foreground sm:block">
+                <div>{c.callback_count ? `${c.callback_count} ${c.callback_count === 1 ? 'try' : 'tries'} · last ${ago(c.last_callback_at!)}` : `Called ${ago(c.started_at)}`}</div>
+                {!!values?.[kindOf(c)] && <div className="font-semibold text-foreground tabular">~{money(values[kindOf(c)])}</div>}
+              </div>
+            </button>
+          ))}
+          {open.length > 5 && <button onClick={() => go('calls')} className="w-full px-2 pt-2.5 text-left text-[13px] font-medium text-brand hover:underline">{open.length - 5} more in Calls</button>}
+        </div>
+      )}
+    </Card>
+  );
+}
 
-function TrendCard({ calls }: { calls: CallRow[] }) {
+function CallsByHour({ o, aiName }: { o: Overview | null; aiName: string }) {
+  const [by, setBy] = React.useState<'direction' | 'handler'>('direction');
+  const cfg: ChartConfig = by === 'direction'
+    ? { inbound: { label: 'Inbound', color: 'var(--chart-1)' }, outbound: { label: 'Outbound', color: 'var(--chart-2)' } }
+    : { ai: { label: aiName, color: 'var(--chart-4)' }, team: { label: 'Your team', color: 'var(--chart-2)' }, hung_up: { label: 'Hung up', color: 'var(--chart-5)' } };
   const data = React.useMemo(() => {
-    const all = daily(calls, 30, () => true); const booked = daily(calls, 30, (c) => c.follow_up_status === 'booked' || c.outcome === 'booked');
-    return all.map((v, i) => { const d = new Date(Date.now() - (29 - i) * 864e5); return { day: d.toLocaleDateString([], { month: 'short', day: 'numeric' }), calls: v, booked: booked[i] }; });
-  }, [calls]);
-  const total = data.reduce((s, d) => s + d.calls, 0); const booked = data.reduce((s, d) => s + d.booked, 0);
-  const busiest = data.reduce((a, b) => (b.calls > a.calls ? b : a), data[0]);
+    if (!o) return [];
+    const used = o.by_hour.filter((h) => h.inbound + h.outbound > 0).map((h) => h.hour);
+    const lo = Math.min(7, ...used); const hi = Math.max(20, ...used);
+    return o.by_hour.filter((h) => h.hour >= lo && h.hour <= hi).map((h) => ({ ...h, label: hourLabel(h.hour) }));
+  }, [o]);
+  const busiest = data.reduce<{ label: string; n: number } | null>((b, h) => (h.inbound + h.outbound > (b?.n || 0) ? { label: h.label, n: h.inbound + h.outbound } : b), null);
   return (
-    <div className="rounded-xl p-4 shadow-surface">
-      <div className="text-xs font-semibold text-faint">Last 30 days</div>
-      <p className="mt-0.5 font-semibold">{total ? `${total} calls, ${booked} booked. Busiest day was ${busiest.day} with ${busiest.calls}.` : 'No calls in the last 30 days yet.'}</p>
-      <ChartContainer config={trendConfig} className="mt-3 aspect-auto h-[200px] w-full">
-        <AreaChart data={data} margin={{ left: 0, right: 4, top: 4 }}>
-          <CartesianGrid vertical={false} strokeDasharray="3 3" />
-          <XAxis dataKey="day" tickLine={false} axisLine={false} interval={6} fontSize={11} />
-          <YAxis allowDecimals={false} tickLine={false} axisLine={false} fontSize={11} width={32} />
-          <ChartTooltip content={<ChartTooltipContent indicator="line" />} />
-          <Area dataKey="calls" type="monotone" stroke="var(--color-calls)" fill="var(--color-calls)" fillOpacity={0.14} strokeWidth={2} isAnimationActive={false} />
-          <Area dataKey="booked" type="monotone" stroke="var(--color-booked)" fill="var(--color-booked)" fillOpacity={0.06} strokeWidth={1.6} isAnimationActive={false} />
-        </AreaChart>
-      </ChartContainer>
-    </div>
+    <Card title="Calls by hour" sub={o ? (busiest ? `Busiest hour: ${busiest.label} (${busiest.n} call${busiest.n === 1 ? '' : 's'}).` : 'No calls in this range.') : 'Calls by hour of the day.'}
+      action={<ToggleGroup type="single" variant="outline" size="sm" value={by} onValueChange={(v) => v && setBy(v as typeof by)}>
+        <ToggleGroupItem value="direction" className="px-2.5 text-xs">By direction</ToggleGroupItem><ToggleGroupItem value="handler" className="px-2.5 text-xs">By who handled</ToggleGroupItem>
+      </ToggleGroup>}>
+      {!o ? <Skeleton className="h-[220px] w-full" /> : (
+        <ChartContainer config={cfg} className="aspect-auto h-[220px] w-full">
+          <BarChart data={data} margin={{ left: -18, right: 4, top: 6 }}>
+            <CartesianGrid vertical={false} strokeDasharray="3 3" />
+            <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={11} interval={0} />
+            <YAxis allowDecimals={false} tickLine={false} axisLine={false} fontSize={11} width={36} />
+            <ChartTooltip content={<ChartTooltipContent />} />
+            {Object.keys(cfg).map((k, i, arr) => <Bar key={k} dataKey={k} stackId="a" fill={`var(--color-${k})`} radius={i === arr.length - 1 ? [3, 3, 0, 0] : 0} isAnimationActive={false} />)}
+          </BarChart>
+        </ChartContainer>
+      )}
+      <Legend items={Object.values(cfg).map((c) => [String(c.label), String(c.color)])} />
+    </Card>
   );
 }
 
-function OutcomesCard({ calls, range }: { calls: CallRow[]; range: Range }) {
-  const groups = React.useMemo(() => {
-    const m = new Map<string, number>(); for (const c of calls) m.set(outcomeGroup(c), (m.get(outcomeGroup(c)) || 0) + 1);
-    return [...m.entries()].sort((a, b) => b[1] - a[1]);
-  }, [calls]);
-  const handled = calls.filter((c) => !isOpen(c)).length;
-  const pct = calls.length ? Math.round((handled / calls.length) * 100) : 0;
-  const max = Math.max(1, ...groups.map((g) => g[1]));
+export function Legend({ items }: { items: [string, string][] }) {
+  return <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 text-[12px] text-muted-foreground">{items.map(([l, c]) => <span key={l} className="inline-flex items-center gap-1.5"><i className="size-2.5 rounded-sm" style={{ background: c }} />{l}</span>)}</div>;
+}
+
+function Resolution({ o, aiName }: { o: Overview | null; aiName: string }) {
+  const rows = o ? [
+    { key: 'ai', label: `Handled by ${aiName}`, n: o.resolution.ai, color: 'var(--chart-4)' },
+    { key: 'team', label: 'Your team took over', n: o.resolution.team, color: 'var(--chart-2)' },
+    { key: 'open', label: 'Still needs a call back', n: o.resolution.needs_call_back, color: 'var(--chart-3)' },
+    { key: 'hung', label: 'Hung up early', n: o.resolution.hung_up, color: 'var(--chart-5)' }
+  ] : [];
+  const total = rows.reduce((s, r) => s + r.n, 0);
   return (
-    <div className="rounded-xl p-4 shadow-surface">
-      <div className="text-xs font-semibold text-faint">How calls ended · {RANGES[range].toLowerCase()}</div>
-      <p className="mt-0.5 font-semibold">{calls.length ? `${pct}% needed nothing more from your team.` : 'No calls in this range.'}</p>
-      <div className="mt-3 space-y-2">
-        {groups.map(([label, n]) => (
-          <div key={label} className="grid grid-cols-[minmax(0,1fr)_32px] items-center gap-2 text-[13px]">
-            <div className="relative h-7 overflow-hidden rounded-md bg-tile">
-              <div className="absolute inset-y-0 left-0 rounded-md bg-brand-soft" style={{ width: `${(n / max) * 100}%` }} />
-              <span className="relative flex h-full items-center px-2 font-medium">{label}</span>
-            </div>
-            <span className="text-right font-semibold tabular">{n}</span>
+    <Card title="How calls were resolved" sub={o ? (total ? `${pct(o.resolution.ai, total)}% needed nothing more from your team.` : 'No calls in this range.') : ' '}>
+      {!o ? <Skeleton className="h-[220px] w-full" /> : (
+        <div className="flex flex-col items-center gap-4 sm:flex-row lg:flex-col 2xl:flex-row">
+          <div className="relative size-[150px] flex-none">
+            <PieChart width={150} height={150}>
+              <Pie data={total ? rows : [{ key: 'none', n: 1, color: 'var(--tile)' }]} dataKey="n" innerRadius={48} outerRadius={70} paddingAngle={total ? 2 : 0} stroke="none" isAnimationActive={false}>
+                {(total ? rows : [{ color: 'var(--tile)' }]).map((r, i) => <Cell key={i} fill={r.color} />)}
+              </Pie>
+            </PieChart>
+            <div className="pointer-events-none absolute inset-0 grid place-items-center text-center"><div><div className="text-[22px] font-bold leading-none tabular">{total}</div><div className="text-[11px] text-muted-foreground">calls</div></div></div>
           </div>
-        ))}
-      </div>
-    </div>
+          <div className="w-full space-y-2">
+            {rows.map((r) => (
+              <div key={r.key} className="flex items-center gap-2 text-[13px]"><i className="size-2.5 flex-none rounded-full" style={{ background: r.color }} /><span className="flex-1">{r.label}</span><span className="font-semibold tabular">{r.n}</span></div>
+            ))}
+          </div>
+        </div>
+      )}
+    </Card>
   );
 }
 
-function OvernightCard({ calls, go }: { calls: CallRow[]; go: (v: View, id?: string | null) => void }) {
-  // Calls since 6 pm yesterday, before 8 am today, or on the weekend: the "while you were closed" feed.
-  const start = new Date(); start.setDate(start.getDate() - 1); start.setHours(18, 0, 0, 0);
-  const list = calls.filter((c) => new Date(c.started_at) >= start && (new Date(c.started_at).getHours() >= 18 || new Date(c.started_at).getHours() < 8)).slice(0, 6);
+function Visits({ o }: { o: Overview | null }) {
+  const rows: [string, number, string][] = o ? [
+    ['Booked', o.visits.booked, 'var(--green)'], ['Requests waiting for your team', o.visits.requested_open, 'var(--chart-3)'],
+    ['Moved to a new time', o.visits.moved, 'var(--chart-1)'], ['Cancelled', o.visits.cancelled, 'var(--rose)']
+  ] : [];
+  const max = Math.max(1, ...rows.map((r) => r[1]));
   return (
-    <div className="rounded-xl p-4 shadow-surface">
-      <div className="flex items-center gap-1.5 text-xs font-semibold text-faint"><Moon className="size-3.5" />While the office was closed</div>
-      <p className="mt-0.5 font-semibold">{list.length ? `${list.length} call${list.length === 1 ? '' : 's'} overnight.` : 'A quiet night: no calls after 6 pm.'}</p>
-      <div className="mt-2 divide-y">
-        {list.map((c) => (
-          <button key={c.id} onClick={() => go('calls', c.id)} className="flex w-full items-center gap-3 py-2.5 text-left text-[13px] hover:bg-accent">
-            <span className="w-16 flex-none text-muted-foreground tabular">{new Date(c.started_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
-            <span className="min-w-0 flex-1 truncate"><b className="font-semibold">{callerName(c)}</b> · {reasonText(c)}</span>
-            {isOpen(c) ? <Pill tone="amber">Needs you</Pill> : <Pill tone="grey">Handled</Pill>}
-          </button>
-        ))}
-      </div>
-    </div>
+    <Card title="Visits" sub={o ? `${o.visits.booked_by_ai} booked on the call, ${o.visits.booked_by_team} by your team after a call back.` : ' '}>
+      {!o ? <Skeleton className="h-36 w-full" /> : <div className="space-y-3">{rows.map(([l, n, c]) => <BarRow key={l} label={l} n={n} max={max} tone={c} />)}</div>}
+    </Card>
   );
 }
 
-function HeatCard({ calls }: { calls: CallRow[] }) {
-  const HOURS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
-  const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  const grid = DAYS.map(() => HOURS.map(() => 0));
-  for (const c of calls) {
-    const d = new Date(c.started_at); const hi = HOURS.indexOf(d.getHours());
-    if (hi >= 0) grid[(d.getDay() + 6) % 7][hi]++;
-  }
-  const max = Math.max(1, ...grid.flat());
-  let best = { d: 0, h: 0, n: 0 }; grid.forEach((r, d) => r.forEach((n, h) => { if (n > best.n) best = { d, h, n }; }));
-  const hourLabel = (h: number) => new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric' });
+function Topics({ o }: { o: Overview | null }) {
+  const rows = o ? Object.entries(o.topics).sort((a, b) => b[1] - a[1]).slice(0, 6) : [];
+  const max = Math.max(1, ...rows.map((r) => r[1]));
   return (
-    <div className="rounded-xl p-4 shadow-surface">
-      <div className="flex items-center gap-1.5 text-xs font-semibold text-faint"><PhoneCall className="size-3.5" />When patients call · 30 days</div>
-      <p className="mt-0.5 font-semibold">{best.n ? `Busiest: ${DAYS[best.d]} around ${hourLabel(HOURS[best.h])}.` : 'Not enough calls yet to show a pattern.'}</p>
-      <div className="mt-3 grid grid-cols-[32px_repeat(14,minmax(0,1fr))] gap-[3px] text-[10px] text-faint">
-        <span />{HOURS.map((h, i) => <span key={h} className="text-center">{i % 3 === 0 ? hourLabel(h).replace(' ', '').toLowerCase() : ''}</span>)}
-        {grid.map((row, d) => (
-          <React.Fragment key={d}>
-            <span className="self-center">{DAYS[d]}</span>
-            {row.map((n, h) => <span key={h} title={`${DAYS[d]} ${hourLabel(HOURS[h])}: ${n}`} className="aspect-square rounded-[3px] bg-tile"
-              style={n ? { background: `color-mix(in srgb, var(--brand) ${15 + (n / max) * 75}%, transparent)` } : undefined} />)}
-          </React.Fragment>
-        ))}
-      </div>
-    </div>
+    <Card title="What patients called about" sub={o ? `${o.quality.new_patients} new patient call${o.quality.new_patients === 1 ? '' : 's'}, ${o.quality.after_hours} after hours.` : ' '}>
+      {!o ? <Skeleton className="h-36 w-full" /> : rows.length ? <div className="space-y-3">{rows.map(([k, n]) => <BarRow key={k} label={TOPIC_LABEL[k] || k} n={n} max={max} tone={k === 'urgent' ? 'var(--red)' : 'var(--chart-1)'} />)}</div>
+        : <p className="text-[13px] text-muted-foreground">No calls in this range.</p>}
+    </Card>
   );
 }
 
+function Value({ o, aiName }: { o: Overview | null; aiName: string }) {
+  const rows: [string, { n: number; value: number }][] = o ? [
+    ['Booked after hours', o.value.after_hours], [`Booked by ${aiName} in office hours`, o.value.by_ava_open_hours],
+    ['Booked by your team after a call back', o.value.by_team], ['Booked from outreach calls', o.value.from_outreach]
+  ] : [];
+  return (
+    <Card title="Value of visits booked" sub="Estimated value only. Not collected revenue.">
+      {!o ? <Skeleton className="h-36 w-full" /> : <>
+        <div className="text-[28px] font-bold leading-none tracking-tight tabular">{money(o.value.total)}</div>
+        <div className="mt-3 divide-y text-[13px]">
+          {rows.map(([l, b]) => <div key={l} className="flex items-center justify-between gap-2 py-1.5"><span className="text-muted-foreground">{l} ({b.n})</span><span className="font-semibold tabular">{money(b.value)}</span></div>)}
+          {o.value.waiting.n > 0 && <div className="flex items-center justify-between gap-2 py-1.5"><span className="text-amber">Still waiting on your team ({o.value.waiting.n})</span><span className="font-semibold tabular text-amber">{money(o.value.waiting.value)}</span></div>}
+        </div>
+      </>}
+    </Card>
+  );
+}
+
+/** What a call turned into, as a feed line. */
+function event(c: CallRow, ai: string): { text: string; tone: 'green' | 'red' | 'amber' | 'blue' | 'grey' } {
+  if (c.direction === 'sms') return { text: 'Text conversation', tone: 'blue' };
+  if (isUrgent(c)) return { text: 'Urgent call flagged', tone: 'red' };
+  if (c.outcome === 'booked') return { text: c.direction === 'outbound' ? 'Outreach call booked a visit' : 'New visit booked', tone: 'green' };
+  if (c.follow_up_status === 'booked') return { text: 'Your team booked a visit', tone: 'green' };
+  if (c.outcome === 'rescheduled') return { text: 'Visit moved', tone: 'blue' };
+  if (c.outcome === 'cancelled') return { text: 'Visit cancelled', tone: 'amber' };
+  if (c.outcome === 'transferred' || c.outcome === 'warm_transfer') return { text: 'Passed to your team', tone: 'blue' };
+  if (c.outcome === 'abandoned') return { text: 'Caller hung up early', tone: 'grey' };
+  if (['requested', 'pending_confirmation', 'needs_review', 'callback_requested'].includes(c.outcome || '')) return { text: 'Visit request taken', tone: 'amber' };
+  if (c.outcome === 'message_taken') return { text: 'Message taken for the team', tone: 'amber' };
+  if (c.direction === 'outbound') return { text: 'Outreach call', tone: 'grey' };
+  return { text: `${ai} answered a question`, tone: 'grey' };
+}
+
+/** What just happened, newest first, from the real call list (it refreshes every minute). */
+function LiveFeed({ calls, loaded, go, aiName }: { calls: CallRow[]; loaded: boolean; go: (v: View, id?: string | null) => void; aiName: string }) {
+  const list = calls.slice(0, 14);
+  let lastDay = '';
+  return (
+    <Card className="xl:sticky xl:top-4 xl:self-start" title="Live activity" sub="Newest first. Updates every minute."
+      action={<span className="inline-flex items-center gap-1.5 rounded-md bg-green-soft px-2 py-0.5 text-[11.5px] font-semibold text-green"><i className="pulse-dot size-1.5 rounded-full bg-green" />Live</span>}>
+      {!loaded && <div className="space-y-3">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-10 w-full" />)}</div>}
+      {loaded && !list.length && <p className="text-[13px] text-muted-foreground">No calls in the last 30 days.</p>}
+      <ol>
+        {list.map((c) => {
+          const e = event(c, aiName); const d = dayLabel(c.started_at); const showDay = d !== lastDay; lastDay = d;
+          return (
+            <React.Fragment key={c.id}>
+              {showDay && <li className="pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-faint first:pt-0">{d}</li>}
+              <li>
+                <button onClick={() => go('calls', c.id)} className="flex w-full gap-3 rounded-lg py-2 pr-1 text-left hover:bg-accent">
+                  <span className="w-[58px] flex-none pt-0.5 text-right text-[12px] text-muted-foreground tabular">{fmtTime(c.started_at)}</span>
+                  <span className={cn('mt-1.5 size-2 flex-none rounded-full', { green: 'bg-green', red: 'bg-red', amber: 'bg-amber', blue: 'bg-blue', grey: 'bg-faint/50' }[e.tone])} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[13px] font-semibold">{e.text}</span>
+                    <span className="block truncate text-[12.5px] text-muted-foreground">{callerName(c)} · {reasonText(c)}</span>
+                    <span className="mt-1 inline-block">{isOpen(c) ? <Pill tone="amber">Needs you</Pill> : <Pill tone="grey">Done</Pill>}</span>
+                  </span>
+                </button>
+              </li>
+            </React.Fragment>
+          );
+        })}
+      </ol>
+      {calls.length > list.length && <button onClick={() => go('calls')} className="mt-1 text-[13px] font-medium text-brand hover:underline">See all calls</button>}
+    </Card>
+  );
+}

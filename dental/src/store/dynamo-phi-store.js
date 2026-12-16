@@ -27,7 +27,7 @@ const USAGE_COLUMNS = ['id', 'office_id', 'started_at', 'duration_seconds', 'dir
   'language', 'emergency_tier', 'follow_up_status', 'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms',
   'latency_p90_ms', 'retell_call_id'];
 const LIST_COLUMNS = ['id', 'office_id', 'retell_call_id', 'direction', 'from_number', 'started_at', 'duration_seconds', 'caller_name',
-  'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language', 'campaign_name', 'campaign_type',
+  'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language', 'sentiment', 'campaign_name', 'campaign_type',
   'assigned_to', 'assigned_at', 'callback_count', 'last_callback_at', 'last_callback_result', 'last_text_at',
   'last_text_out_at', 'last_auto_reply_at', 'ai_paused'];
 const CALLBACK_RESULTS = ['reached', 'no_answer', 'voicemail', 'texted'];

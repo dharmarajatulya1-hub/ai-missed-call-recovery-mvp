@@ -39,6 +39,7 @@
  * to phi.access_log (HIPAA access audit).
  */
 const { computeRevenue, visitValues } = require('./revenue');
+const { computeOverview, windows, RANGES } = require('./overview');
 const { dashboardPage } = require('./page');
 const { nextPage, nextAsset, hasBuild } = require('./next');
 const { usageFrom } = require('../retell/events');
@@ -427,6 +428,27 @@ function createDashboard(deps) {
       const out = computeRevenue(calls, offices, { now, days });
       const values = ids.length === 1 && offices[ids[0]] ? visitValues(offices[ids[0]]) : null;
       return json(200, { ...out, values, estimate: true });
+    }
+
+    // Command Center + Reports numbers for one office and range, with the period before (PHI-free; see overview.js).
+    if (req.method === 'GET' && path === '/api/overview') {
+      const q = parseQuery(req.path);
+      const officeId = q.office_id || officeIds[0];
+      if (!officeId || !officeIds.includes(officeId)) return json(403, { error: 'forbidden' });
+      const range = RANGES.includes(q.range) ? q.range : '7d';
+      const office = await deps.officeStore.getById(officeId);
+      if (!office) return json(404, { error: 'not_found' });
+      const now = deps.now ? deps.now() : new Date();
+      const since = new Date(windows(range, now, office.timezone || 'America/New_York').prevStart).toISOString();
+      const calls = [];
+      let before;
+      for (let page = 0; page < 10; page++) {
+        const got = await phi.listCalls([officeId], { limit: 500, before });
+        calls.push(...got.filter((c) => (c.started_at || '') >= since));
+        if (got.length < 500 || (got.at(-1)?.started_at || '') < since) break;
+        before = got.at(-1).started_at;
+      }
+      return json(200, computeOverview(calls, office, { now, range }));
     }
 
     if (req.method === 'GET' && path === '/api/texts/summary') {
