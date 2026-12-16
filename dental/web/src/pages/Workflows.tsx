@@ -1,7 +1,7 @@
 import * as React from 'react';
-import { ArrowDown } from 'lucide-react';
+import { ArrowDown, Workflow } from 'lucide-react';
 import { Pill } from '@/components/bits';
-import { Card, DemoTag } from '@/components/dash';
+import { Card, DemoTag, HeadIcon } from '@/components/dash';
 import { useApp } from '@/lib/store';
 import { cn } from '@/lib/utils';
 
@@ -35,11 +35,11 @@ export function WorkflowsPage() {
   const [pick, setPick] = React.useState(0);
   const f = flows[pick];
   return (
-    <div className="mx-auto max-w-[1300px] space-y-4 px-4 py-5 md:px-6">
-      <div>
-        <div className="flex items-center gap-2"><h2 className="text-[20px] font-bold tracking-tight">Workflows</h2><DemoTag /></div>
+    <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-5 md:px-6">
+      <div className="flex items-start gap-3"><HeadIcon><Workflow /></HeadIcon><div>
+        <div className="flex items-center gap-2"><h1 className="text-[22px] font-bold tracking-tight">Workflows</h1><DemoTag /></div>
         <p className="text-[13px] text-muted-foreground">What happens automatically: trigger, condition, actions, result. Sample runs; the switches are not live yet. Most of these already run behind the scenes and are set up by Svaraa today.</p>
-      </div>
+      </div></div>
       <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
         <div className="space-y-1.5 rounded-xl bg-surface p-2 shadow-card">
           {flows.map((w, i) => (

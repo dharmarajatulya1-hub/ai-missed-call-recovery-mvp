@@ -158,7 +158,7 @@ function TopBar({ view, openPalette, go }: { view: View; openPalette: () => void
             <DropdownMenuContent align="end" className="w-[230px]">
               <DropdownMenuItem disabled={!next} onSelect={() => next && go('calls', next.id)}><PhoneCall /> Call back the next patient</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => go('insurance')}><ShieldCheck /> Check a patient's insurance</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => go('outreach')}><Megaphone /> Start an outreach list</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => go('outreach')}><Megaphone /> Upload a recall list</DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={openPalette}><CommandIcon /> Search everything</DropdownMenuItem>
             </DropdownMenuContent>
@@ -191,6 +191,7 @@ function Bell_({ go }: { go: (v: View, id?: string | null) => void }) {
     return calls.filter((c) => isOpen(c) && (isUrgent(c) || new Date(c.started_at).getTime() >= day))
       .sort((a, b) => Number(isUrgent(b)) - Number(isUrgent(a)) || b.started_at.localeCompare(a.started_at)).slice(0, 8);
   }, [calls]);
+  const older = calls.filter(isOpen).length - items.length;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -201,7 +202,7 @@ function Bell_({ go }: { go: (v: View, id?: string | null) => void }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-[340px]">
         <DropdownMenuLabel>Waiting on your team</DropdownMenuLabel>
-        {!items.length && <div className="px-2 py-3 text-[13px] text-muted-foreground">Nothing new. Urgent calls and new call-backs show here.</div>}
+        {!items.length && <div className="px-2 py-3 text-[13px] text-muted-foreground">Nothing new today. Urgent calls and new call-backs show here.</div>}
         {items.map((c) => (
           <DropdownMenuItem key={c.id} onSelect={() => go('calls', c.id)} className="items-start">
             <i className={cn('mt-1.5 size-2 flex-none rounded-full', isUrgent(c) ? 'bg-red' : 'bg-amber')} />
@@ -209,7 +210,8 @@ function Bell_({ go }: { go: (v: View, id?: string | null) => void }) {
             <span className="flex-none text-xs text-faint">{new Date(c.started_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
           </DropdownMenuItem>
         ))}
-        {items.length > 0 && <><DropdownMenuSeparator /><DropdownMenuItem onSelect={() => go('calls')}>Open Calls</DropdownMenuItem></>}
+        {older > 0 && <><DropdownMenuSeparator /><DropdownMenuItem onSelect={() => go('tasks')}>{older} older follow-up{older === 1 ? '' : 's'} in Tasks</DropdownMenuItem></>}
+        {items.length > 0 && <>{!older && <DropdownMenuSeparator />}<DropdownMenuItem onSelect={() => go('calls')}>Open Calls</DropdownMenuItem></>}
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -32,7 +32,7 @@ export function InsurancePage() {
   React.useEffect(() => { setData(null); setErr(false); load(); }, [load]);
 
   if (err) return <div className="p-8"><Empty title="Could not load insurance checks" /></div>;
-  if (!data) return <div className="mx-auto max-w-[1000px] space-y-3 px-4 py-6 md:px-8"><Skeleton className="h-8 w-48" /><Skeleton className="h-16 w-full" /><Skeleton className="h-60 w-full" /></div>;
+  if (!data) return <div className="mx-auto max-w-[1400px] space-y-3 px-4 py-6 md:px-8"><Skeleton className="h-8 w-48" /><Skeleton className="h-16 w-full" /><Skeleton className="h-60 w-full" /></div>;
   // The test office has no practice system, so nightly checks are off, but its Stedi test tools still work (as in classic).
   const testTools = !!(office.verify_try && me.try_options) || !!office.verify_sandbox;
   const runSandbox = async () => {
@@ -45,7 +45,7 @@ export function InsurancePage() {
     setSandboxing(false);
   };
   if (!data.enabled && !testTools) return (
-    <div className="mx-auto max-w-[1200px] space-y-4 px-4 py-6 md:px-8"><PageHead title="Insurance" sub="Coverage checks for upcoming visits." />
+    <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-6 md:px-8"><PageHead icon={<ShieldCheck />} title="Insurance" sub="Coverage checks for upcoming visits." />
       <Card><Empty icon={<ShieldCheck className="size-5" />} title="Insurance checks are not turned on for this office">Svaraa checks coverage for tomorrow's patients each evening. Ask your Svaraa contact to turn it on.</Empty></Card></div>
   );
   const counts = { green: 0, yellow: 0, red: 0 } as Record<string, number>;
@@ -53,8 +53,8 @@ export function InsurancePage() {
   const days = [...new Set(data.sheets.map((s) => s.visit_date))].sort();
 
   return (
-    <div className="mx-auto max-w-[1200px] space-y-4 px-4 py-6 md:px-8">
-      <PageHead title="Insurance" sub={data.enabled ? 'Coverage checked automatically for the next week of visits.'
+    <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-6 md:px-8">
+      <PageHead icon={<ShieldCheck />} title="Insurance" sub={data.enabled ? 'Coverage checked automatically for the next week of visits.'
             : 'Test office: no practice system is connected, so nightly checks are off. Try the test patients (fictional people) here.'}>
           {office.verify_sandbox && <Button variant="outline" size="sm" disabled={sandboxing} onClick={runSandbox}
             title="Svaraa admins, test office only: run the 5 Stedi test members with the Stedi test key">{sandboxing ? 'Checking…' : 'Run sandbox check'}</Button>}

@@ -4,7 +4,7 @@ import { useApp, type View } from '@/lib/store';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Empty, Pill } from '@/components/bits';
-import { Card, DemoTag } from '@/components/dash';
+import { Card, DemoTag, HeadIcon } from '@/components/dash';
 import { KIND_LABEL } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -33,8 +33,9 @@ export function AgentPage({ go }: { go: (v: View, id?: string | null) => void })
   const active = !!lastCall && Date.now() - Date.parse(lastCall.started_at) < 7 * 864e5;
 
   return (
-    <div className="mx-auto max-w-[1000px] px-4 py-6 md:px-8">
+    <div className="mx-auto max-w-[1400px] px-4 py-5 md:px-6">
       <div className="flex flex-wrap items-start gap-3">
+        <HeadIcon><Bot /></HeadIcon>
         <div className="min-w-0 flex-1">
           <h1 className="text-[22px] font-bold tracking-tight">AI voice agent</h1>
           <p className="mt-0.5 text-muted-foreground">How {aiName} answers, what it may say and when it hands a call to your team.</p>
