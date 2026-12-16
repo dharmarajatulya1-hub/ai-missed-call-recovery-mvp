@@ -2,7 +2,7 @@ import * as React from 'react';
 import { api, recentCalls, type CallRow, type Me, type Office, type Settings } from './api';
 
 export type View = 'today' | 'calls' | 'outreach' | 'insurance' | 'settings';
-export const VIEWS: Record<View, string> = { today: 'Today', calls: 'Calls', outreach: 'Outreach', insurance: 'Insurance', settings: 'Settings' };
+export const VIEWS: Record<View, string> = { today: 'Command Center', calls: 'Calls', outreach: 'Outreach', insurance: 'Insurance', settings: 'Settings' };
 
 /** Hash routes: #today, #calls, #calls/<id>, #outreach, #insurance, #settings */
 export function useRoute(): [View, string | null, (v: View, id?: string | null) => void] {
@@ -20,11 +20,16 @@ export function useRoute(): [View, string | null, (v: View, id?: string | null) 
   return [r[0], r[1], go];
 }
 
+/** The date range in the top bar. Pages that show numbers read it from here. */
+export type RangeKey = 'today' | 'yesterday' | '7d' | '30d';
+export const RANGE_LABEL: Record<RangeKey, string> = { today: 'Today', yesterday: 'Yesterday', '7d': 'Last 7 days', '30d': 'Last 30 days' };
+
 type App = {
   me: Me; office: Office; offices: Office[]; setOffice: (id: string) => void;
   settings: Settings | null; aiName: string;
   calls: CallRow[]; callsLoaded: boolean; reloadCalls: () => Promise<void>; patchCall: (id: string, p: Partial<CallRow>) => void;
   dark: boolean; setDark: (d: boolean) => void;
+  range: RangeKey; setRange: (r: RangeKey) => void;
 };
 const Ctx = React.createContext<App | null>(null);
 export const useApp = () => { const c = React.useContext(Ctx); if (!c) throw new Error('no app'); return c; };
@@ -48,6 +53,10 @@ export function AppProvider({ me, children }: { me: Me; children: React.ReactNod
     localStorage.setItem('svaraa_theme', d ? 'dark' : 'light');
     setDarkState(d);
   };
+  const [range, setRangeState] = React.useState<RangeKey>(() => {
+    const r = localStorage.getItem('svaraa_range'); return (r && r in RANGE_LABEL ? r : '7d') as RangeKey;
+  });
+  const setRange = (r: RangeKey) => { localStorage.setItem('svaraa_range', r); setRangeState(r); };
   const setOffice = (id: string) => { localStorage.setItem('svaraa_office', id); setOfficeId(id); };
 
   const reloadCalls = React.useCallback(async () => {
@@ -69,5 +78,5 @@ export function AppProvider({ me, children }: { me: Me; children: React.ReactNod
   const aiName = settings?.dental?.ai_name || 'Your AI';
 
   if (!office) return <div className="p-10 text-center text-muted-foreground">Your account is not linked to an office yet. Ask your Svaraa contact to add you.</div>;
-  return <Ctx.Provider value={{ me, office, offices, setOffice, settings, aiName, calls, callsLoaded, reloadCalls, patchCall, dark, setDark }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ me, office, offices, setOffice, settings, aiName, calls, callsLoaded, reloadCalls, patchCall, dark, setDark, range, setRange }}>{children}</Ctx.Provider>;
 }
