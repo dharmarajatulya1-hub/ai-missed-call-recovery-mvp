@@ -1,8 +1,8 @@
 import * as React from 'react';
-import { CalendarCheck, ExternalLink, Megaphone, Pause, PhoneOutgoing, ShieldCheck, Upload, Users } from 'lucide-react';
-import { api, type Campaign, type OutreachInfo } from '@/lib/api';
+import { CalendarCheck, Megaphone, PhoneOutgoing, ShieldCheck, Upload, Users } from 'lucide-react';
+import { api, type OutreachInfo } from '@/lib/api';
 import { useApp } from '@/lib/store';
-import { useToast } from '@/components/toast';
+import { CAMP_LABEL, CAMP_TONE, CampaignReview, NewCampaign } from './CampaignFlow';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Empty, Pill } from '@/components/bits';
@@ -12,39 +12,34 @@ import { cn } from '@/lib/utils';
 
 /*
  * Outreach (recall calls). Real: the office's lists and their progress, and Pause.
- * Starting or resuming a list stays in the classic view for now (its upload, consent and review steps are there).
+ * Upload, review, start, pause, resume and cancel live in CampaignFlow.tsx (same API and checks as the classic tab).
  * "Suggested lists" and the recall funnel are SAMPLE DATA until the practice-system recall feed is connected.
  */
 export function OutreachPage() {
   const { office, aiName } = useApp();
-  const toast = useToast();
   const [info, setInfo] = React.useState<OutreachInfo | null>(null);
   const [pick, setPick] = React.useState<string | null>(null);
+  const [newOpen, setNewOpen] = React.useState(false);
   const [err, setErr] = React.useState(false);
   const load = React.useCallback(() => api.outreach(office.id).then(setInfo).catch(() => setErr(true)), [office.id]);
   React.useEffect(() => { setInfo(null); load(); }, [load]);
 
   const mine = info?.campaigns.filter((c) => c.office_id === office.id) || [];
-  const active = mine.filter((c) => c.status === 'running' || c.status === 'paused' || c.status === 'scheduled');
+  const active = mine.filter((c) => ['running', 'paused', 'scheduled', 'draft'].includes(c.status));
   const done = mine.filter((c) => !active.includes(c));
   const canManage = !!info?.can_manage.includes(office.id);
 
-  const pause = async (c: Campaign) => {
-    try { await api.campaignStatus(c.id, 'paused'); toast(`Paused “${c.name}”`); load(); } catch { toast('Could not pause. Try again.', { error: true }); }
-  };
 
   const all = [...active, ...done];
   const sel = all.find((c) => c.id === pick) || active[0] || done[0] || null;
-  const sum = (k: keyof Campaign['summary']) => mine.reduce((n, c) => n + (c.summary[k] || 0), 0);
-  const upload = () => location.assign('/app/classic#outreach');
-  const STATUS_TONE: Record<string, 'green' | 'amber' | 'grey' | 'blue'> = { running: 'green', paused: 'amber', scheduled: 'blue' };
-  const STATUS_LABEL: Record<string, string> = { running: 'Calling', paused: 'Paused', scheduled: 'Scheduled', completed: 'Finished', done: 'Finished', cancelled: 'Stopped', draft: 'Draft' };
+  const sum = (k: 'total' | 'queued' | 'called' | 'reached' | 'requested') => mine.reduce((n, c) => n + (c.summary[k] || 0), 0);
+  const upload = () => setNewOpen(true);
 
   return (
     <div className="mx-auto max-w-[1200px] space-y-4 px-4 py-6 md:px-8">
       <PageHead title="Campaigns" sub={`Recall and reactivation calls. ${aiName} calls overdue patients; you approve every list.`}
         tag={info && <Pill tone={info.status.live ? 'green' : info.status.enabled ? 'amber' : 'grey'} dot>{info.status.live ? 'Live' : info.status.enabled ? `Test mode · ${info.status.test_numbers} test number${info.status.test_numbers === 1 ? '' : 's'}` : 'Off'}</Pill>}>
-        <Button size="sm" onClick={upload}><Upload /> Upload a list</Button>
+        <Button size="sm" onClick={upload} disabled={!canManage} title={canManage ? undefined : 'Only the office owner can add a list'}><Upload /> Upload a list</Button>
       </PageHead>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -60,7 +55,7 @@ export function OutreachPage() {
         {info && !all.length && (
           <Empty icon={<Megaphone className="size-5" />} title="No lists yet">
             <span className="block">Upload a recall list to start. {aiName} only calls patients who agreed to be contacted.</span>
-            <Button size="sm" className="mt-3" onClick={upload}><Upload /> Upload a list</Button>
+            {canManage && <Button size="sm" className="mt-3" onClick={upload}><Upload /> Upload a list</Button>}
           </Empty>
         )}
         {all.length > 0 && (
@@ -75,7 +70,7 @@ export function OutreachPage() {
                   <tr key={c.id} onClick={() => setPick(c.id)} className={cn('cursor-pointer border-b last:border-0 hover:bg-accent/60', sel?.id === c.id && 'bg-sel')}>
                     <td className="px-4 py-2.5 font-semibold">{c.name}</td>
                     <td className="px-3 py-2.5 text-muted-foreground">{c.channel === 'sms' ? 'Text' : 'AI voice call'}</td>
-                    <td className="px-3 py-2.5"><Pill tone={STATUS_TONE[c.status] || 'grey'} dot>{STATUS_LABEL[c.status] || c.status}</Pill></td>
+                    <td className="px-3 py-2.5"><Pill tone={CAMP_TONE[c.status] || 'grey'} dot>{CAMP_LABEL[c.status] || c.status}</Pill></td>
                     <td className="px-3 py-2.5 text-muted-foreground">{ago(c.started_at || c.created_at)}</td>
                     <td className="px-3 py-2.5 text-right tabular">{c.summary.total}</td>
                     <td className="px-3 py-2.5 text-right tabular">{c.summary.reached}</td>
@@ -89,7 +84,8 @@ export function OutreachPage() {
         )}
       </Card>
 
-      {sel && <CampaignCard c={sel} canPause={canManage && sel.status === 'running'} onPause={() => pause(sel)} />}
+      {sel && <CampaignReview id={sel.id} onChanged={load} />}
+      {info && <NewCampaign open={newOpen} onOpenChange={setNewOpen} info={info} onCreated={(c) => { setPick(c.id); load(); }} />}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <Card title={<span className="flex items-center gap-2">Suggested lists <DemoTag /></span>} sub="Once your practice system is linked, Svaraa suggests who is due. Made-up patients and numbers.">
@@ -120,35 +116,6 @@ export function OutreachPage() {
 }
 
 const pctOf = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 0);
-
-function CampaignCard({ c, canPause, onPause }: { c: Campaign; canPause: boolean; onPause: () => void }) {
-  const s = c.summary;
-  const steps: [string, number][] = [['Patients', s.total], ['Called', s.called], ['Reached', s.reached], ['Want a visit', s.requested]];
-  return (
-    <div className="rounded-xl bg-surface p-5 shadow-card">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[14.5px] font-bold">Results: {c.name}</span>
-        <Pill tone={c.status === 'running' ? 'green' : 'amber'} dot>{c.status === 'running' ? 'Calling' : c.status === 'paused' ? 'Paused' : c.status}</Pill>
-        <span className="text-xs text-muted-foreground">started {ago(c.started_at || c.created_at)} by {c.created_by.split('@')[0]}</span>
-        <div className="ml-auto flex gap-2">
-          {canPause && <Button size="sm" variant="outline" onClick={onPause}><Pause /> Pause</Button>}
-          {c.status === 'paused' && <Button size="sm" variant="ghost" onClick={() => location.assign('/app/classic#outreach')}>Resume <ExternalLink /></Button>}
-        </div>
-      </div>
-      <div className="mt-4 grid grid-cols-4 gap-2">
-        {steps.map(([l, n]) => (
-          <div key={l}>
-            <div className="h-1.5 overflow-hidden rounded-full bg-tile"><div className="h-full rounded-full bg-brand" style={{ width: `${s.total ? (n / s.total) * 100 : 0}%` }} /></div>
-            <div className="mt-1.5 text-[18px] font-medium leading-tight tabular">{n}</div><div className="text-xs text-muted-foreground">{l}</div>
-          </div>
-        ))}
-      </div>
-      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        <span>{s.queued} waiting</span><span>{s.voicemail} voicemail</span><span>{s.no_answer} no answer</span><span>{s.opted_out} opted out</span>{!!s.blocked && <span>{s.blocked} skipped</span>}
-      </div>
-    </div>
-  );
-}
 
 function Proposal({ title, count, note, left }: { title: string; count: number; note: string; left: string }) {
   return (
