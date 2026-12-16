@@ -7,9 +7,9 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Sheet as Drawer, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Empty, KV, Pill, Section } from '@/components/bits';
+import { Card, PageHead, StatCard } from '@/components/dash';
 import { ago, dayLabel, fmtTime, money, type Tone } from '@/lib/format';
 
-const TONE_TEXT: Record<Tone, string> = { green: 'text-green', amber: 'text-amber', red: 'text-red', blue: 'text-blue', grey: 'text-muted-foreground' };
 import { cn } from '@/lib/utils';
 import { CheckPatient } from './CheckPatient';
 
@@ -45,37 +45,31 @@ export function InsurancePage() {
     setSandboxing(false);
   };
   if (!data.enabled && !testTools) return (
-    <div className="mx-auto max-w-[1000px] px-4 py-6 md:px-8"><h1 className="text-[20px] font-bold tracking-tight">Insurance</h1>
-      <Empty title="Insurance checks are not turned on for this office">Svaraa checks coverage for tomorrow's patients each evening. Ask your Svaraa contact to turn it on.</Empty></div>
+    <div className="mx-auto max-w-[1200px] space-y-4 px-4 py-6 md:px-8"><PageHead title="Insurance" sub="Coverage checks for upcoming visits." />
+      <Card><Empty icon={<ShieldCheck className="size-5" />} title="Insurance checks are not turned on for this office">Svaraa checks coverage for tomorrow's patients each evening. Ask your Svaraa contact to turn it on.</Empty></Card></div>
   );
   const counts = { green: 0, yellow: 0, red: 0 } as Record<string, number>;
   for (const s of data.sheets) counts[s.status] = (counts[s.status] || 0) + 1;
   const days = [...new Set(data.sheets.map((s) => s.visit_date))].sort();
 
   return (
-    <div className="mx-auto max-w-[1000px] px-4 py-6 md:px-8">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><h1 className="text-[20px] font-bold tracking-tight">Insurance</h1>
-          <p className="mt-0.5 text-muted-foreground">{data.enabled ? 'Coverage checked automatically for the next week of visits.'
-            : 'Test office: no practice system is connected, so nightly checks are off. Try the Stedi test patients (fictional people) here.'}</p></div>
-        <div className="flex flex-wrap gap-2">
+    <div className="mx-auto max-w-[1200px] space-y-4 px-4 py-6 md:px-8">
+      <PageHead title="Insurance" sub={data.enabled ? 'Coverage checked automatically for the next week of visits.'
+            : 'Test office: no practice system is connected, so nightly checks are off. Try the test patients (fictional people) here.'}>
           {office.verify_sandbox && <Button variant="outline" size="sm" disabled={sandboxing} onClick={runSandbox}
             title="Svaraa admins, test office only: run the 5 Stedi test members with the Stedi test key">{sandboxing ? 'Checking…' : 'Run sandbox check'}</Button>}
-          {office.verify_try && me.try_options && <Button variant="outline" size="sm" onClick={() => setChecking(true)}>Check a patient now</Button>}
-        </div>
-      </div>
-      <div className="mt-5 grid grid-cols-3 gap-3">
+          {office.verify_try && me.try_options && <Button size="sm" onClick={() => setChecking(true)}>Check a patient now</Button>}
+      </PageHead>
+      <div className="grid gap-3 sm:grid-cols-3">
         {(['green', 'yellow', 'red'] as const).map((k) => { const I = ST[k].icon; return (
-          <div key={k} className="rounded-xl p-4 shadow-surface">
-            <div className={cn('flex items-center gap-1.5 text-[12.5px] font-medium', TONE_TEXT[ST[k].tone])}><I className="size-3.5" />{ST[k].label}</div>
-            <div className="mt-1 text-[28px] font-bold leading-none tabular">{counts[k] || 0}</div>
-          </div>
+          <StatCard key={k} tone={k === 'green' ? 'green' : k === 'yellow' ? 'amber' : 'rose'} icon={<I />} label={ST[k].label} value={counts[k] || 0}
+            sub={k === 'green' ? 'Coverage confirmed' : k === 'yellow' ? 'Something to confirm' : 'Plan inactive or not found'} />
         ); })}
       </div>
-      {!data.sheets.length && <Empty icon={<CheckCircle2 className="size-5" />} title="No visits to check this week" />}
+      {!data.sheets.length && <Card><Empty icon={<CheckCircle2 className="size-5" />} title="No visits to check this week">Checks show here the evening before each visit.</Empty></Card>}
       {days.map((d) => (
-        <Section key={d} title={dayLabel(d + 'T12:00:00')}>
-          <div className="divide-y overflow-hidden rounded-xl shadow-surface">
+        <Card key={d} title={dayLabel(d + 'T12:00:00')}>
+          <div className="-mx-4 -mb-4 divide-y border-t md:-mx-5 md:-mb-5">
             {data.sheets.filter((s) => s.visit_date === d).sort((a, b) => (a.visit_start || '').localeCompare(b.visit_start || '')).map((s) => {
               const st = ST[s.status] || ST.yellow;
               const badge = s.review_status ? <Pill tone="grey">{REVIEW[s.review_status] || s.review_status}</Pill> : <Pill tone={st.tone} dot>{st.label}</Pill>;
@@ -92,7 +86,7 @@ export function InsurancePage() {
               );
             })}
           </div>
-        </Section>
+        </Card>
       ))}
       <SheetDrawer id={open} onClose={() => setOpen(null)} onReviewed={load} />
       {office.verify_try && me.try_options && <CheckPatient open={checking} onOpenChange={setChecking} officeId={office.id} options={me.try_options}

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AlertTriangle, BarChart3, ExternalLink, Save, Undo2 } from 'lucide-react';
+import { AlertTriangle, BarChart3, Save, Undo2 } from 'lucide-react';
 import { api, ApiError, type Settings } from '@/lib/api';
 import { useApp } from '@/lib/store';
 import { useToast } from '@/components/toast';
@@ -13,6 +13,7 @@ import { Empty, Pill } from '@/components/bits';
 import { KIND_LABEL } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { UsagePanel } from './Usage';
+import { Card, PageHead, SegTabs } from '@/components/dash';
 import { TeamPanel } from './Team';
 
 /*
@@ -40,14 +41,12 @@ export function SettingsPage({ sub }: { sub?: string | null }) {
   const [tab, setTab] = React.useState<'office' | 'team' | 'usage'>(sub === 'usage' ? 'usage' : sub === 'team' ? 'team' : 'office');
   const canEdit = me.editable_offices.some((o) => o.id === office.id);
   return (
-    <div className="mx-auto max-w-[860px] px-4 py-6 md:px-8">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><h1 className="text-[20px] font-bold tracking-tight">Settings</h1><p className="mt-0.5 text-muted-foreground">{office.name}</p></div>
-        <div className="flex gap-1 rounded-lg bg-tile p-1">
-          {((me.is_admin ? ['office', 'team', 'usage'] : ['office', 'team']) as ('office' | 'team' | 'usage')[]).map((t) => <button key={t} onClick={() => setTab(t)} className={cn('h-7 rounded-md px-3 text-[13px] font-medium', tab === t ? 'bg-background shadow-surface' : 'text-muted-foreground')}>{t === 'office' ? 'Office' : t === 'team' ? 'Team & security' : <span className="flex items-center gap-1"><BarChart3 className="size-3.5" />Usage</span>}</button>)}
-        </div>
-      </div>
-      {tab === 'team' ? <TeamPanel /> : tab === 'usage' && me.is_admin ? <UsagePanel /> : canEdit ? <OfficeSettings key={office.id} /> : <Empty title="Only the office owner can change settings">Ask your office owner if something needs to change.</Empty>}
+    <div className="mx-auto max-w-[1000px] space-y-4 px-4 py-6 md:px-8">
+      <PageHead title="Settings" sub={`Practice details, how the AI answers, people and security · ${office.name}`} />
+      <SegTabs value={tab} onChange={setTab} items={(me.is_admin
+        ? [['office', 'Practice and AI'], ['team', 'Team & security'], ['usage', <span key="u" className="flex items-center gap-1"><BarChart3 className="size-3.5" />Usage</span>]]
+        : [['office', 'Practice and AI'], ['team', 'Team & security']]) as ['office' | 'team' | 'usage', React.ReactNode][]} />
+      {tab === 'team' ? <TeamPanel /> : tab === 'usage' && me.is_admin ? <UsagePanel /> : canEdit ? <OfficeSettings key={office.id} /> : <Card><Empty title="Only the office owner can change settings">Ask your office owner if something needs to change.</Empty></Card>}
     </div>
   );
 }
@@ -90,7 +89,7 @@ function OfficeSettings() {
 
   return (
     <>
-      <Accordion type="multiple" value={openSecs} onValueChange={setOpenSecs} className="mt-6 rounded-xl px-4 shadow-surface">
+      <Accordion type="multiple" value={openSecs} onValueChange={setOpenSecs} className="space-y-3">
       <Group id="name" title="What is your office called, and what should the AI call itself?" summary={`${dn.ai_name || 'Ava'} · ${lang} · recording ${dn.recording_enabled !== false ? 'on' : 'off'}`}>
         <Field label="AI receptionist's name"><Input value={dn.ai_name || ''} maxLength={40} onChange={(e) => set((x) => { x.dental.ai_name = e.target.value; })} /></Field>
         <Field label="Main language"><select className="h-9 rounded-md border border-input bg-background px-2 text-sm" value={dn.default_language || 'en'} onChange={(e) => set((x) => { x.dental.default_language = e.target.value; })}><option value="en">English</option><option value="es">Spanish</option></select></Field>
@@ -187,15 +186,14 @@ function OfficeSettings() {
         <Button size="sm" variant="ghost" className="ml-auto" onClick={() => { setD(clone(saved)); setErrors([]); }}><Undo2 /> Discard</Button>
         <Button size="sm" onClick={save} disabled={busy}><Save /> {busy ? 'Saving…' : 'Save changes'}</Button>
       </div>
-      <p className="mt-6 text-xs text-faint">Everything here is also in the <a className="underline" href="/app/classic">classic view <ExternalLink className="inline size-3" /></a>.</p>
     </>
   );
 }
 
 function Group({ id, title, summary, warn, children }: { id: string; title: string; summary: string; warn?: boolean; children: React.ReactNode }) {
   return (
-    <AccordionItem value={id}>
-      <AccordionTrigger className="py-3.5 hover:no-underline">
+    <AccordionItem value={id} className="rounded-xl border-0 bg-surface px-5 shadow-card last:border-0">
+      <AccordionTrigger className="py-4 hover:no-underline">
         <span className="min-w-0"><span className="block font-medium">{title}</span>
           <span className={cn('mt-0.5 flex items-center gap-1 text-[12.5px] font-normal', warn ? 'text-amber' : 'text-muted-foreground')}>{warn && <AlertTriangle className="size-3.5" />}{summary}</span></span>
       </AccordionTrigger>

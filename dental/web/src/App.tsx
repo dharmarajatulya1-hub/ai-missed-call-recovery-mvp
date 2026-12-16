@@ -89,7 +89,7 @@ function Shell() {
     : view === 'settings' ? <SettingsPage sub={id} />
     : <TodayPage go={go} />;
   // The home page sits on the grey ground with white cards; work pages keep one white surface.
-  const onGround = ['today', 'tasks', 'agent', 'reports', 'patients', 'workflows', 'integrations'].includes(view);
+  const onGround = ['today', 'tasks', 'agent', 'outreach', 'insurance', 'settings', 'reports', 'patients', 'workflows', 'integrations'].includes(view);
 
   return (
     <div className="flex h-full">
@@ -105,7 +105,6 @@ function Shell() {
           <NavItem active={view === 'workflows'} onClick={() => go('workflows')} icon={<Workflow className="size-4" />} label="Workflows" demo />
           <NavItem active={view === 'integrations'} onClick={() => go('integrations')} icon={<Plug className="size-4" />} label="Integrations" />
           <NavItem active={view === 'settings'} onClick={() => go('settings')} icon={<SettingsIcon className="size-4" />} label="Settings" />
-          <NavItem active={false} onClick={() => location.assign('/app/classic')} icon={<Undo2 className="size-4" />} label="Classic view" />
         </nav>
         <div className="mt-auto space-y-2 border-t border-sidebar-border pt-3">
           <div className="px-2">
