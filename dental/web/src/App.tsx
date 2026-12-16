@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { BarChart3, CalendarDays, Command as CommandIcon, LayoutDashboard, LogOut, MapPin, Megaphone, Moon, Phone, PhoneCall, Plus, Search, Settings as SettingsIcon, ShieldCheck, Sun, Undo2 } from 'lucide-react';
+import { BarChart3, Bell, CalendarDays, Plug, Users, Workflow, Command as CommandIcon, LayoutDashboard, LogOut, MapPin, Megaphone, Moon, Phone, PhoneCall, Plus, Search, Settings as SettingsIcon, ShieldCheck, Sun, Undo2 } from 'lucide-react';
 import { api, type Me } from '@/lib/api';
 import { DEV, onSignInProblem, signOut, startIdleLogoff } from '@/lib/auth';
 import { AppProvider, RANGE_LABEL, useApp, useRoute, VIEWS, type RangeKey, type View } from '@/lib/store';
@@ -16,6 +16,10 @@ import { TodayPage } from '@/pages/Today';
 import { CallsPage } from '@/pages/Calls';
 import { OutreachPage } from '@/pages/Outreach';
 import { ReportsPage } from '@/pages/Reports';
+import { AppointmentsPage } from '@/pages/Appointments';
+import { PatientsPage } from '@/pages/Patients';
+import { WorkflowsPage } from '@/pages/Workflows';
+import { IntegrationsPage } from '@/pages/Integrations';
 import { InsurancePage } from '@/pages/Insurance';
 import { SettingsPage } from '@/pages/Settings';
 
@@ -51,8 +55,8 @@ function Logo({ small, onDark }: { small?: boolean; onDark?: boolean }) {
   );
 }
 
-const NAV: { view: View; icon: React.ElementType }[] = [
-  { view: 'today', icon: LayoutDashboard }, { view: 'calls', icon: Phone }, { view: 'reports', icon: BarChart3 }, { view: 'outreach', icon: Megaphone }, { view: 'insurance', icon: ShieldCheck }
+const NAV: { view: View; icon: React.ElementType; demo?: boolean }[] = [
+  { view: 'today', icon: LayoutDashboard }, { view: 'calls', icon: Phone }, { view: 'appointments', icon: CalendarDays }, { view: 'patients', icon: Users, demo: true }, { view: 'reports', icon: BarChart3 }, { view: 'outreach', icon: Megaphone }, { view: 'insurance', icon: ShieldCheck }
 ];
 
 function Shell() {
@@ -72,12 +76,16 @@ function Shell() {
   const lastCall = calls[0]?.started_at;
   const page = view === 'calls' ? <CallsPage id={id} go={go} />
     : view === 'reports' ? <ReportsPage />
+    : view === 'appointments' ? <AppointmentsPage />
+    : view === 'patients' ? <PatientsPage />
+    : view === 'workflows' ? <WorkflowsPage />
+    : view === 'integrations' ? <IntegrationsPage />
     : view === 'outreach' ? <OutreachPage />
     : view === 'insurance' ? <InsurancePage />
     : view === 'settings' ? <SettingsPage sub={id} />
     : <TodayPage go={go} />;
   // The home page sits on the grey ground with white cards; work pages keep one white surface.
-  const onGround = view === 'today' || view === 'reports';
+  const onGround = ['today', 'reports', 'patients', 'workflows', 'integrations'].includes(view);
 
   return (
     <div className="flex h-full">
@@ -85,10 +93,12 @@ function Shell() {
       <aside className="hidden w-[248px] flex-none flex-col bg-sidebar px-3 py-4 text-sidebar-foreground md:flex">
         <div className="mb-4 flex items-center justify-between px-2"><Logo onDark /><span className="rounded-md bg-white/10 px-1.5 text-[11px] font-semibold text-white/80">Dental</span></div>
         <nav className="flex flex-col gap-0.5" aria-label="Dashboard sections">
-          {NAV.map(({ view: v, icon: Icon }) => (
-            <NavItem key={v} active={view === v} onClick={() => go(v)} icon={<Icon className="size-4" />} label={VIEWS[v]} count={counts[v]} />
+          {NAV.map(({ view: v, icon: Icon, demo }) => (
+            <NavItem key={v} active={view === v} onClick={() => go(v)} icon={<Icon className="size-4" />} label={VIEWS[v]} count={counts[v]} demo={demo} />
           ))}
           <div className="mt-4 px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-white/45">Manage</div>
+          <NavItem active={view === 'workflows'} onClick={() => go('workflows')} icon={<Workflow className="size-4" />} label="Workflows" demo />
+          <NavItem active={view === 'integrations'} onClick={() => go('integrations')} icon={<Plug className="size-4" />} label="Integrations" />
           <NavItem active={view === 'settings'} onClick={() => go('settings')} icon={<SettingsIcon className="size-4" />} label="Settings" />
           <NavItem active={false} onClick={() => location.assign('/app/classic')} icon={<Undo2 className="size-4" />} label="Classic view" />
         </nav>
@@ -111,7 +121,7 @@ function Shell() {
 
       {/* Bottom nav (phone) */}
       <nav className="fixed inset-x-0 bottom-0 z-40 flex h-14 border-t bg-sidebar md:hidden">
-        {[...NAV, { view: 'settings' as View, icon: SettingsIcon }].map(({ view: v, icon: Icon }) => (
+        {NAV.filter((n) => ['today', 'calls', 'appointments', 'reports'].includes(n.view)).concat({ view: 'settings' as View, icon: SettingsIcon }).map(({ view: v, icon: Icon }) => (
           <button key={v} onClick={() => go(v)} className={cn('relative flex flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium', view === v ? 'text-white' : 'text-white/55')}>
             <Icon className="size-[18px]" />{VIEWS[v]}
             {!!counts[v] && <span className="absolute right-[22%] top-1.5 rounded-full bg-amber px-1 text-[10px] font-bold leading-4 text-white">{counts[v]}</span>}
@@ -137,6 +147,7 @@ function TopBar({ view, openPalette, go }: { view: View; openPalette: () => void
         </button>
         <div className="ml-auto flex items-center gap-1.5">
           {DEV && <span className="mr-1 rounded-md bg-amber-soft px-1.5 py-0.5 text-[11px] font-semibold text-amber">Local preview</span>}
+          <Bell_ go={go} />
           <Button variant="ghost" size="icon" aria-label={dark ? 'Light mode' : 'Dark mode'} onClick={() => setDark(!dark)}>{dark ? <Sun className="size-4" /> : <Moon className="size-4" />}</Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button size="sm" className="gap-1.5"><Plus className="size-4" /> <span className="hidden sm:inline">Quick action</span></Button></DropdownMenuTrigger>
@@ -168,11 +179,44 @@ function TopBar({ view, openPalette, go }: { view: View; openPalette: () => void
   );
 }
 
-function NavItem({ active, onClick, icon, label, count }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string; count?: number }) {
+/** Notifications from real calls: urgent ones still open, then new call-backs from the last day. */
+function Bell_({ go }: { go: (v: View, id?: string | null) => void }) {
+  const { calls } = useApp();
+  const items = React.useMemo(() => {
+    const day = Date.now() - 864e5;
+    return calls.filter((c) => isOpen(c) && (isUrgent(c) || new Date(c.started_at).getTime() >= day))
+      .sort((a, b) => Number(isUrgent(b)) - Number(isUrgent(a)) || b.started_at.localeCompare(a.started_at)).slice(0, 8);
+  }, [calls]);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon" className="relative" aria-label={`Notifications, ${items.length} waiting`}>
+          <Bell className="size-4" />
+          {items.length > 0 && <span className="absolute right-1 top-1 grid min-w-4 place-items-center rounded-full bg-red px-1 text-[10px] font-bold leading-4 text-white">{items.length}</span>}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-[340px]">
+        <DropdownMenuLabel>Waiting on your team</DropdownMenuLabel>
+        {!items.length && <div className="px-2 py-3 text-[13px] text-muted-foreground">Nothing new. Urgent calls and new call-backs show here.</div>}
+        {items.map((c) => (
+          <DropdownMenuItem key={c.id} onSelect={() => go('calls', c.id)} className="items-start">
+            <i className={cn('mt-1.5 size-2 flex-none rounded-full', isUrgent(c) ? 'bg-red' : 'bg-amber')} />
+            <span className="min-w-0 flex-1"><span className="block truncate font-medium">{isUrgent(c) ? 'Urgent: ' : ''}{callerName(c)}</span><span className="block truncate text-xs text-muted-foreground">{reasonText(c)}</span></span>
+            <span className="flex-none text-xs text-faint">{new Date(c.started_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+          </DropdownMenuItem>
+        ))}
+        {items.length > 0 && <><DropdownMenuSeparator /><DropdownMenuItem onSelect={() => go('calls')}>Open Calls</DropdownMenuItem></>}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function NavItem({ active, onClick, icon, label, count, demo }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string; count?: number; demo?: boolean }) {
   return (
     <button onClick={onClick} aria-current={active ? 'page' : undefined} className={cn('flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13.5px] font-medium transition-colors',
       active ? 'bg-sidebar-primary text-white shadow-sm' : 'text-sidebar-foreground hover:bg-sidebar-accent hover:text-white')}>
       {icon}<span className="flex-1">{label}</span>
+      {demo && <span className="rounded border border-dashed border-white/30 px-1 text-[10px] font-semibold uppercase tracking-wide text-white/55">Demo</span>}
       {!!count && <span className={cn('rounded-md px-1.5 text-[11px] font-bold tabular', active ? 'bg-white/20 text-white' : 'bg-[#fbbf24]/20 text-[#fcd34d]')}>{count}</span>}
     </button>
   );
@@ -207,7 +251,7 @@ function Palette({ open, setOpen, go, isOwner }: { open: boolean; setOpen: (o: b
       <CommandList>
         <CommandEmpty>Nothing found.</CommandEmpty>
         <CommandGroup heading="Go to">
-          {(['today', 'calls', 'reports', 'outreach', 'insurance', 'settings'] as View[]).map((v) => <CommandItem key={v} onSelect={() => run(() => go(v))}>{VIEWS[v]}</CommandItem>)}
+          {(['today', 'calls', 'appointments', 'patients', 'reports', 'outreach', 'insurance', 'workflows', 'integrations', 'settings'] as View[]).map((v) => <CommandItem key={v} onSelect={() => run(() => go(v))}>{VIEWS[v]}</CommandItem>)}
         </CommandGroup>
         {todo.length > 0 && (
           <CommandGroup heading="Waiting on you">

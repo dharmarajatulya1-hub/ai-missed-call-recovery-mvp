@@ -90,6 +90,11 @@ export type Overview = {
   quality: { avg_seconds: number | null; languages: Record<string, number>; sentiment: { positive: number; neutral: number; negative: number }; after_hours: number; urgent: number; new_patients: number };
   values: Record<string, number>; estimate: true; timezone: string;
 };
+export type ScheduleAppt = {
+  id: string; start_time: string; end_time: string; patient_name: string | null; is_new_patient: boolean; kind: string | null;
+  provider_id: string | null; provider_name: string | null; operatory_id: string | null; confirmed: boolean; checked_in: boolean; booked_by_ai: boolean; booking_status: string | null;
+};
+export type Schedule = { connected: boolean; source?: 'live' | 'sandbox' | 'mock'; timezone: string; from?: string; days?: number; appointments: ScheduleAppt[] };
 export type Settings = {
   id: string; name: string; timezone: string; booking_mode: string;
   business_hours: Record<string, { start?: string; end?: string; closed?: boolean }>;
@@ -130,6 +135,7 @@ export const api = {
     post<{ callback_count: number; last_callback_at: string; last_callback_result: string }>(`/api/calls/${id}/callback`, { result }),
   text: (id: string, text: string) => post<{ message: TextMessage }>(`/api/calls/${id}/text`, { text }),
   textSummary: (office_id: string) => call<{ today: { received: number; sent: number; auto: number; failed: number }; auto_reply: boolean; sending: boolean }>('/api/texts/summary' + qs({ office_id })),
+  schedule: (office_id: string, from: string, days: number) => call<Schedule>('/api/schedule' + qs({ office_id, from, days })),
   overview: (office_id: string, range: string) => call<Overview>('/api/overview' + qs({ office_id, range })),
   revenue: (office_id: string, days: number) => call<Revenue>('/api/revenue' + qs({ office_id, days })),
   verifications: (office_id: string) => call<{ from: string; to: string; enabled: boolean; sheets: SheetRow[] }>('/api/verifications' + qs({ office_id })),

@@ -1,8 +1,8 @@
 import * as React from 'react';
 import { api, recentCalls, type CallRow, type Me, type Office, type Settings } from './api';
 
-export type View = 'today' | 'calls' | 'reports' | 'outreach' | 'insurance' | 'settings';
-export const VIEWS: Record<View, string> = { today: 'Command Center', calls: 'Calls', reports: 'Reports', outreach: 'Outreach', insurance: 'Insurance', settings: 'Settings' };
+export type View = 'today' | 'calls' | 'appointments' | 'patients' | 'reports' | 'outreach' | 'insurance' | 'workflows' | 'integrations' | 'settings';
+export const VIEWS: Record<View, string> = { today: 'Command Center', calls: 'Calls', appointments: 'Appointments', patients: 'Patients', reports: 'Reports', workflows: 'Workflows', integrations: 'Integrations', outreach: 'Outreach', insurance: 'Insurance', settings: 'Settings' };
 
 /** Hash routes: #today, #calls, #calls/<id>, #outreach, #insurance, #settings */
 export function useRoute(): [View, string | null, (v: View, id?: string | null) => void] {
