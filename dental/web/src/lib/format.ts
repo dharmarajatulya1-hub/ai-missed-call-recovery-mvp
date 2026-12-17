@@ -98,10 +98,12 @@ export function parseTranscript(t?: string | null): { who: 'ai' | 'caller'; text
 
 export const historyText = (a: string) => {
   if (a.startsWith('status:')) return 'Marked ' + (STATUS[a.slice(7) as FollowUp]?.label || a.slice(7)).toLowerCase();
-  if (a.startsWith('assign:')) return 'Took this call';
+  if (a.startsWith('assign:')) return 'Assigned this conversation';
   if (a === 'unassign') return 'Let go of this call';
   if (a.startsWith('callback:')) return { reached: 'Called back, reached them', no_answer: 'Called back, no answer', voicemail: 'Called back, left a voicemail', texted: 'Texted them' }[a.slice(9)] || 'Called back';
   if (a === 'note') return 'Added a note';
+  if (a === 'ai:taken_over') return 'Took over the conversation';
+  if (a === 'ai:handed_back') return 'Handed the conversation back';
   return a;
 };
 export const who = (email: string, me: string) => (email && email === me ? 'You' : (email || '').split('@')[0] || 'Someone');

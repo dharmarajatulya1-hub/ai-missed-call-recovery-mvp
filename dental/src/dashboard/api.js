@@ -271,6 +271,15 @@ function createDashboard(deps) {
         ...(offices.some((o) => o.verify_try) ? { try_options: { payers: PAYERS, categories: Object.entries(CATEGORY_STC).map(([key, [, label]]) => ({ key, label })) } } : {}) });
     }
 
+    // Teammates to assign conversations to (any member of the office; names and emails only).
+    const peoplePath = /^\/api\/offices\/([^/]+)\/people$/.exec(path);
+    if (peoplePath && req.method === 'GET') {
+      if (!officeIds.includes(peoplePath[1]) || !phi.listStaff) return json(403, { error: 'forbidden' });
+      const staff = await phi.listStaff(peoplePath[1]);
+      return json(200, { people: staff.filter((s) => s.active !== false && s.email).map((s) => ({ email: s.email, name: s.name || s.email.split('@')[0], role: normRole(s.role) }))
+        .sort((a, b) => a.name.localeCompare(b.name)) });
+    }
+
     if (/^\/api\/offices\/[^/]+\/(team|users|roles|notifications|audit)(\/|$)/.test(path)) {
       const res = await team(req, path, user, { json, audit, parseQuery, canManageUsers: canManageUsers(user) });
       if (res) return res;
@@ -534,7 +543,7 @@ function createDashboard(deps) {
       return json(200, { calls });
     }
 
-    const one = /^\/api\/calls\/([^/]+)(\/follow-up|\/notes|\/recording|\/assign|\/callback|\/text)?$/.exec(path);
+    const one = /^\/api\/calls\/([^/]+)(\/follow-up|\/notes|\/recording|\/assign|\/callback|\/text|\/ai)?$/.exec(path);
     if (one) {
       const [, id, sub] = one;
       const followUp = sub === '/follow-up';
@@ -543,7 +552,7 @@ function createDashboard(deps) {
       if (!call || !officeIds.includes(call.office_id)) return json(404, { error: 'not_found' }); // don't reveal other offices' ids
       if (!canSeeCall(user, call)) return json(403, DENIED);
       // Follow-ups, assigning, call-back tries and texting the patient: "Book and change appointments".
-      if (req.method === 'POST' && ['/follow-up', '/assign', '/callback', '/text'].includes(sub) && !can(user, call.office_id, 'manage_appointments')) return json(403, DENIED);
+      if (req.method === 'POST' && ['/follow-up', '/assign', '/callback', '/text', '/ai'].includes(sub) && !can(user, call.office_id, 'manage_appointments')) return json(403, DENIED);
       if (sub === '/recording' && !can(user, call.office_id, 'play_recordings')) return json(403, DENIED);
 
       if (req.method === 'GET' && !sub) {
@@ -582,8 +591,14 @@ function createDashboard(deps) {
         try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
         try {
           if (sub === '/assign') {
-            if (body.to !== 'me' && body.to !== null) return json(400, { error: 'bad_assignee' });
-            const to = body.to === 'me' ? (user.email || user.staffId) : null;
+            // 'me', nobody (null), or a teammate's email (an active member of this office who can see calls).
+            let to = null;
+            if (body.to === 'me') to = user.email || user.staffId;
+            else if (typeof body.to === 'string') {
+              const mate = phi.listStaff ? (await phi.listStaff(call.office_id)).find((s) => s.active !== false && (s.email || '').toLowerCase() === body.to.toLowerCase()) : null;
+              if (!mate) return json(400, { error: 'bad_assignee' });
+              to = mate.email;
+            } else if (body.to !== null) return json(400, { error: 'bad_assignee' });
             const c = await phi.assignCall(id, { to, by: user.email });
             if (!c) return json(404, { error: 'not_found' });
             await audit(user, to ? 'assign_call' : 'unassign_call', 'call', id, req);
@@ -598,6 +613,18 @@ function createDashboard(deps) {
           if (e.code === 'unsupported') return json(501, { error: 'not_supported' });
           throw e;
         }
+      }
+
+      // Communication Hub "Take over from AI" / "Hand back": pauses (or resumes) automated text replies in this thread.
+      if (req.method === 'POST' && sub === '/ai') {
+        let body;
+        try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
+        if (typeof body.paused !== 'boolean') return json(400, { error: 'bad_paused' });
+        const at = new Date().toISOString();
+        await phi.upsertCall(call.retell_call_id, { ai_paused: body.paused,
+          history: [...(call.history || []), { at, by: user.email, action: body.paused ? 'ai:taken_over' : 'ai:handed_back' }].slice(-200) });
+        await audit(user, body.paused ? 'ai_take_over' : 'ai_hand_back', 'call', id, req, call.office_id);
+        return json(200, { id, ai_paused: body.paused });
       }
 
       if (req.method === 'POST' && sub === '/text') {

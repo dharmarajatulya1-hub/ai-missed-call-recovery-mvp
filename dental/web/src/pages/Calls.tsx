@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ArrowLeft, Bell, Bot, Download, MessageSquare, CalendarCheck, Check, ChevronDown, Clock, Hand, Mic, Moon, Phone, PhoneCall, Search, Send, StickyNote, UserCheck, X } from 'lucide-react';
+import { ArrowLeft, Bell, Bot, Inbox, Siren, Hourglass, UserRound, Download, MessageSquare, CalendarCheck, Check, ChevronDown, Clock, Hand, Mic, Moon, Phone, PhoneCall, Search, Send, StickyNote, UserCheck } from 'lucide-react';
 import { api, type CallDetail, type CallRow, type FollowUp, type TextMessage } from '@/lib/api';
 import { useApp, type View } from '@/lib/store';
 import { useToast } from '@/components/toast';
@@ -16,8 +16,9 @@ import { CallLog } from './CallLog';
 import { handledBy, OUTCOME, outcomeOf, topicOf } from '@/lib/calls';
 import { TOPIC_LABEL } from '@/components/dash';
 
-type Tab = 'todo' | 'mine' | 'texts' | 'handled' | 'all';
-const TABS: Record<Tab, string> = { todo: 'To do', mine: 'Mine', texts: 'Texts', handled: 'Handled', all: 'All' };
+type Tab = 'todo' | 'mine' | 'calls' | 'texts' | 'handled' | 'all';
+const TABS: Record<Tab, string> = { todo: 'Waiting', mine: 'Mine', calls: 'Calls', texts: 'Texts', handled: 'Resolved', all: 'All' };
+const isCall = (c: CallRow) => c.direction !== 'sms';
 const TEXT_REASONS = ['text_reply', 'text_out', 'text_auto'];
 /** Conversations with any text in or out. */
 const hasTexts = (c: CallRow) => c.direction === 'sms' || !!(c.last_text_at || c.last_text_out_at || c.last_auto_reply_at);
@@ -33,22 +34,22 @@ export function channels(c: CallRow) {
 
 type Mode = 'log' | 'inbox';
 export function CallsPage({ id, go }: { id: string | null; go: (v: View, id?: string | null) => void }) {
-  const [mode, setModeState] = React.useState<Mode>(() => (localStorage.getItem('svaraa_calls_mode') === 'inbox' ? 'inbox' : 'log'));
+  const [mode, setModeState] = React.useState<Mode>(() => (localStorage.getItem('svaraa_calls_mode') === 'log' ? 'log' : 'inbox'));
   const setMode = (m: Mode) => { localStorage.setItem('svaraa_calls_mode', m); setModeState(m); };
   const toggle = (
     <div className="flex flex-none gap-0.5 rounded-lg bg-tile p-0.5" role="tablist" aria-label="How to show calls">
       {(['log', 'inbox'] as Mode[]).map((m) => (
         <button key={m} role="tab" aria-selected={mode === m} onClick={() => setMode(m)}
           className={cn('h-7 rounded-md px-3 text-[13px] font-medium', mode === m ? 'bg-background shadow-surface' : 'text-muted-foreground hover:text-foreground')}>
-          {m === 'log' ? 'Call log' : 'Inbox'}
+          {m === 'log' ? 'Call log' : 'Hub'}
         </button>
       ))}
     </div>
   );
-  return mode === 'log' ? <CallLog id={id} go={go} modeSwitch={toggle} /> : <Inbox id={id} go={go} modeSwitch={toggle} />;
+  return mode === 'log' ? <CallLog id={id} go={go} modeSwitch={toggle} /> : <HubInbox id={id} go={go} modeSwitch={toggle} />;
 }
 
-function Inbox({ id, go, modeSwitch }: { id: string | null; go: (v: View, id?: string | null) => void; modeSwitch: React.ReactNode }) {
+function HubInbox({ id, go, modeSwitch }: { id: string | null; go: (v: View, id?: string | null) => void; modeSwitch: React.ReactNode }) {
   const { calls, callsLoaded, me, offices, office } = useApp();
   const toast = useToast();
   const [tab, setTab] = React.useState<Tab>('todo');
@@ -57,6 +58,7 @@ function Inbox({ id, go, modeSwitch }: { id: string | null; go: (v: View, id?: s
   const counts = {
     todo: calls.filter(isOpen).length,
     mine: calls.filter((c) => c.assigned_to === me.email && isOpen(c)).length,
+    calls: calls.filter(isCall).length,
     texts: calls.filter(hasTexts).length,
     handled: calls.filter((c) => !isOpen(c)).length,
     all: calls.length
@@ -96,7 +98,8 @@ function Inbox({ id, go, modeSwitch }: { id: string | null; go: (v: View, id?: s
     <div className="flex h-full min-h-0">
       <div className={cn('flex w-full flex-col border-r md:w-[376px] md:flex-none', id && 'hidden md:flex')}>
         <div className="flex-none space-y-2.5 border-b p-3">
-          <div className="flex items-center justify-between gap-2"><span className="text-[15px] font-bold tracking-tight">Inbox</span>{modeSwitch}</div>
+          <div className="flex items-center justify-between gap-2"><span className="text-[15px] font-bold tracking-tight">Communication Hub</span>{modeSwitch}</div>
+          <HubStats calls={calls} onPick={setTab} />
           <div className="flex gap-1 overflow-x-auto">
             {(Object.keys(TABS) as Tab[]).map((t) => (
               <button key={t} onClick={() => setTab(t)} className={cn('flex h-7 flex-none items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[13px] font-medium', tab === t ? 'bg-sel text-foreground' : 'text-muted-foreground hover:text-foreground')}>
@@ -112,10 +115,10 @@ function Inbox({ id, go, modeSwitch }: { id: string | null; go: (v: View, id?: s
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
           {!callsLoaded && [0, 1, 2, 3, 4].map((i) => <div key={i} className="flex gap-3 border-b p-3"><Skeleton className="size-9 rounded-full" /><div className="flex-1 space-y-2"><Skeleton className="h-4 w-1/2" /><Skeleton className="h-3 w-3/4" /></div></div>)}
-          {callsLoaded && !list.length && <Empty icon={<Check className="size-5" />} title={tab === 'todo' ? 'Nothing waiting on you' : tab === 'mine' ? 'No calls assigned to you' : tab === 'texts' ? 'No text conversations yet' : 'No calls here'}>{q ? 'Try a different search.' : undefined}</Empty>}
+          {callsLoaded && !list.length && <Empty icon={<Check className="size-5" />} title={tab === 'todo' ? 'Nothing waiting on you' : tab === 'mine' ? 'No calls assigned to you' : tab === 'texts' ? 'No text conversations yet' : tab === 'calls' ? 'No calls here' : 'No conversations here'}>{q ? 'Try a different search.' : undefined}</Empty>}
           {list.map((c, i) => {
             const prev = list[i - 1];
-            const showDay = tab !== 'todo' && tab !== 'mine' && tab !== 'texts' && (!prev || dayLabel(prev.started_at) !== dayLabel(c.started_at));
+            const showDay = (tab === 'all' || tab === 'handled' || tab === 'calls') && (!prev || dayLabel(prev.started_at) !== dayLabel(c.started_at));
             return (
               <React.Fragment key={c.id}>
                 {showDay && <div className="sticky top-0 z-10 bg-surface/95 px-3 pb-1 pt-3 text-xs font-semibold text-faint backdrop-blur">{dayLabel(c.started_at)}</div>}
@@ -127,7 +130,7 @@ function Inbox({ id, go, modeSwitch }: { id: string | null; go: (v: View, id?: s
         <div className="hidden flex-none items-center gap-3 border-t px-3 py-2 text-xs text-faint md:flex"><Kbd>J</Kbd><Kbd>K</Kbd> move <Kbd>Esc</Kbd> close</div>
       </div>
       <div className={cn('min-w-0 flex-1', !id && 'hidden md:block')}>
-        {id ? <Detail key={id} id={id} go={go} /> : <div className="grid h-full place-items-center text-muted-foreground"><div className="text-center"><PhoneCall className="mx-auto mb-2 size-6 text-faint" />Pick a call to see what happened.</div></div>}
+        {id ? <Detail key={id} id={id} go={go} /> : <div className="grid h-full place-items-center text-muted-foreground"><div className="text-center"><Inbox className="mx-auto mb-2 size-6 text-faint" />Pick a conversation to see the calls and texts with that patient.</div></div>}
       </div>
     </div>
   );
@@ -152,6 +155,8 @@ function Row({ c, active, onClick, me }: { c: CallRow; active: boolean; onClick:
           {c.assigned_to && <Pill outline>{c.assigned_to === me ? 'Yours' : c.assigned_to.split('@')[0]}</Pill>}
           {!!c.callback_count && <Pill outline>{c.callback_count} {c.callback_count === 1 ? 'try' : 'tries'}</Pill>}
           {c.direction === 'outbound' && <Pill outline>Outreach</Pill>}
+          {c.direction === 'sms' ? <Pill outline><MessageSquare className="size-3" />Text</Pill> : null}
+          {isOpen(c) ? null : <Pill outline><Bot className="size-3" />{c.ai_paused ? 'Staff handled' : 'AI handled'}</Pill>}
           {ch.textedBack && (isOpen(c) ? <Pill tone="amber"><MessageSquare className="size-3" />Texted back</Pill> : <Pill outline><MessageSquare className="size-3" />Texted back</Pill>)}
           {ch.textSent && <Pill outline><Send className="size-3" />Text sent</Pill>}
           {ch.autoReply && <Pill outline><Bot className="size-3" />Auto reply</Pill>}
@@ -194,8 +199,8 @@ export function Detail({ id, go, compact }: { id: string; go: (v: View, id?: str
       load();
     } catch { patchCall(id, { follow_up_status: before }); toast('Could not save. Try again.', { error: true }); }
   };
-  const assign = async (to: 'me' | null) => {
-    try { const r = await api.assign(id, to); patchCall(id, { assigned_to: r.assigned_to }); toast(to ? 'This call is yours' : 'Let go of this call'); load(); }
+  const assign = async (to: 'me' | null | string) => {
+    try { const r = await api.assign(id, to); patchCall(id, { assigned_to: r.assigned_to }); toast(!to ? 'Unassigned' : to === 'me' ? 'This is yours now' : `Assigned to ${to.split('@')[0]}`); load(); }
     catch { toast('Could not save. Try again.', { error: true }); }
   };
   const logTry = async (result: 'reached' | 'no_answer' | 'voicemail') => {
@@ -227,7 +232,7 @@ export function Detail({ id, go, compact }: { id: string; go: (v: View, id?: str
             {!canAct ? <Pill tone={STATUS[status].tone} dot className="h-8 px-2.5 text-[13px]">{STATUS[status].label}</Pill> : <>{status === 'open' ? <>
               <Button size="sm" variant="outline" onClick={() => setStatus('booked')}><CalendarCheck className="text-green" /> Booked</Button>
               <Button size="sm" variant="outline" onClick={() => setStatus('called_back')}><PhoneCall className="text-blue" /> Called back</Button>
-              <Button size="sm" variant="outline" onClick={() => setStatus('closed')}><X /> No action needed</Button>
+              <Button size="sm" variant="outline" onClick={() => setStatus('closed')}><Check /> Mark resolved</Button>
             </> : <>
               <Pill tone={STATUS[status].tone} dot className="h-8 px-2.5 text-[13px]">{STATUS[status].label}</Pill>
               <Button size="sm" variant="ghost" onClick={() => setStatus('open')}>Reopen</Button>
@@ -241,9 +246,7 @@ export function Detail({ id, go, compact }: { id: string; go: (v: View, id?: str
                 <DropdownMenuItem onSelect={() => logTry('voicemail')}>Left a voicemail</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            {assigned === me.email
-              ? <Button size="sm" variant="ghost" onClick={() => assign(null)}><UserCheck className="text-brand" /> Yours · let go</Button>
-              : <Button size="sm" variant="ghost" onClick={() => assign('me')}><Hand /> {assigned ? `Take from ${assigned.split('@')[0]}` : 'Take this call'}</Button>}
+            <AssignMenu assigned={assigned} me={me.email} officeId={c.office_id || office.id} onPick={assign} />
             </>}
           </div>
           {(!!tries || value) && (
@@ -252,6 +255,8 @@ export function Detail({ id, go, compact }: { id: string; go: (v: View, id?: str
               {!!value && isOpen({ follow_up_status: status }) && <span>Potential visit ≈ {money(value)} ({KIND_LABEL[kindOf(c)]})</span>}
             </div>
           )}
+
+          {canAct && <AiBanner id={id} d={d} reload={load} />}
 
           {isUrgent(c) && status === 'open' && (
             <div className="mt-4 flex gap-2.5 rounded-xl bg-red-soft p-3 text-[13.5px] text-red"><Bell className="mt-0.5 size-4 flex-none" /><div><span className="font-medium">Urgent.</span> {urgentNote(c, !!c.office_emailed)}</div></div>
@@ -328,6 +333,7 @@ export function Detail({ id, go, compact }: { id: string; go: (v: View, id?: str
 
         {/* Right rail */}
         <div className={cn('space-y-1', !compact && 'xl:border-l xl:pl-6')}>
+          <PatientPanel d={d} earlier={earlier} />
           <Notes id={id} notes={d.notes} reload={load} />
           <Section title="Activity">
             {d.history.length ? (
@@ -458,7 +464,7 @@ function Notes({ id, notes, reload }: { id: string; notes: CallDetail['notes']; 
     try { await api.note(id, text.trim()); setText(''); reload(); } catch { toast('Could not save the note', { error: true }); } finally { setBusy(false); }
   };
   return (
-    <Section title="Notes" className="xl:mt-0">
+    <Section title="Internal notes (patients never see these)">
       <div className="space-y-2">
         {notes.map((n) => <div key={n.id} className="rounded-lg bg-tile px-3 py-2 text-[13.5px]"><p className="whitespace-pre-wrap">{n.text}</p><div className="mt-1 text-[11.5px] text-faint">{who(n.by, me.email)} · {fmtTime(n.at)} {dayLabel(n.at) !== 'Today' && dayLabel(n.at)}</div></div>)}
         <Textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Add a note for the team (no card numbers)" rows={2} maxLength={1000}
@@ -471,7 +477,7 @@ function Notes({ id, notes, reload }: { id: string; notes: CallDetail['notes']; 
 
 function filterCalls(calls: CallRow[], tab: string, q: string, email: string) {
   let l = tab === 'todo' ? calls.filter(isOpen) : tab === 'mine' ? calls.filter((c) => c.assigned_to === email && isOpen(c)) : tab === 'handled' ? calls.filter((c) => !isOpen(c))
-    : tab === 'texts' ? calls.filter(hasTexts) : calls;
+    : tab === 'texts' ? calls.filter(hasTexts) : tab === 'calls' ? calls.filter(isCall) : calls;
   if (tab === 'texts') l = [...l].sort((a, b) => lastTextAt(b).localeCompare(lastTextAt(a)));
   if (tab === 'todo' || tab === 'mine') l = [...l].sort((a, b) => Number(isUrgent(b)) - Number(isUrgent(a)) || b.started_at.localeCompare(a.started_at));
   const s = q.trim().toLowerCase();
@@ -480,3 +486,89 @@ function filterCalls(calls: CallRow[], tab: string, q: string, email: string) {
 }
 
 const lastTextAt = (c: CallRow) => [c.last_text_at, c.last_text_out_at, c.started_at].filter(Boolean).sort().at(-1) || '';
+
+/** Counts across the loaded conversations; each card jumps to its list. */
+function HubStats({ calls, onPick }: { calls: CallRow[]; onPick: (t: Tab) => void }) {
+  const waiting = calls.filter(isOpen);
+  const stats: { label: string; n: number; icon: React.ReactNode; tab: Tab; tone?: string }[] = [
+    { label: 'Waiting', n: waiting.length, icon: <Hourglass className="size-3.5" />, tab: 'todo', tone: waiting.length ? 'text-amber' : undefined },
+    { label: 'Urgent', n: waiting.filter(isUrgent).length, icon: <Siren className="size-3.5" />, tab: 'todo', tone: waiting.some(isUrgent) ? 'text-red' : undefined },
+    { label: 'Texted back', n: waiting.filter((c) => !!c.last_text_at).length, icon: <MessageSquare className="size-3.5" />, tab: 'texts' }
+  ];
+  return (
+    <div className="grid grid-cols-3 gap-1.5">
+      {stats.map((s) => (
+        <button key={s.label} onClick={() => onPick(s.tab)} className="rounded-lg bg-tile px-2.5 py-1.5 text-left hover:bg-accent">
+          <div className={cn('flex items-center gap-1 text-[11px] text-muted-foreground', s.tone)}>{s.icon}{s.label}</div>
+          <div className={cn('text-[17px] font-bold tabular leading-tight', s.tone)}>{s.n}</div>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Who is answering this patient right now: the AI (auto text replies) or the team. */
+function AiBanner({ id, d, reload }: { id: string; d: CallDetail; reload: () => void }) {
+  const { settings, patchCall } = useApp();
+  const toast = useToast();
+  const [busy, setBusy] = React.useState(false);
+  const ai = settings?.dental?.ai_name || 'Ava';
+  const paused = !!d.texting?.ai_paused;
+  const autoOn = !!d.texting?.auto_reply;
+  const flip = async (p: boolean) => {
+    setBusy(true);
+    try { await api.aiPause(id, p); patchCall(id, { ai_paused: p }); toast(p ? `You have this conversation. ${ai} stays quiet.` : `Handed back to ${ai}`); reload(); }
+    catch { toast('Could not save. Try again.', { error: true }); } finally { setBusy(false); }
+  };
+  return (
+    <div className={cn('mt-4 flex flex-wrap items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-[13.5px]', paused ? 'bg-tile' : 'bg-brand-soft')}>
+      {paused ? <UserRound className="size-4 flex-none text-muted-foreground" /> : <Bot className="size-4 flex-none text-brand" />}
+      <span className="min-w-0 flex-1">{paused
+        ? <><b className="font-semibold">The team has this conversation.</b> <span className="text-muted-foreground">{ai} will not text this patient on her own.</span></>
+        : <><b className="font-semibold">{ai} is handling this conversation.</b> <span className="text-muted-foreground">{autoOn ? 'She answers simple texts. Take over to reply yourself.' : 'Take over so she stays out of it while you follow up.'}</span></>}</span>
+      <Button size="sm" variant={paused ? 'outline' : 'default'} disabled={busy} onClick={() => flip(!paused)}>{paused ? <><Bot /> Hand back to {ai}</> : <><Hand /> Take over from {ai}</>}</Button>
+    </div>
+  );
+}
+
+let peopleCache: Record<string, Promise<{ email: string; name: string; role: string }[]>> = {};
+function AssignMenu({ assigned, me, officeId, onPick }: { assigned?: string | null; me: string; officeId: string; onPick: (to: 'me' | null | string) => void }) {
+  const [people, setPeople] = React.useState<{ email: string; name: string; role: string }[]>([]);
+  React.useEffect(() => {
+    peopleCache[officeId] ||= api.people(officeId).catch(() => { delete peopleCache[officeId]; return []; });
+    peopleCache[officeId].then(setPeople);
+  }, [officeId]);
+  const label = !assigned ? 'Assign' : assigned === me ? 'Yours' : people.find((p) => p.email === assigned)?.name || assigned.split('@')[0];
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild><Button size="sm" variant="ghost">{assigned === me ? <UserCheck className="text-brand" /> : <Hand />} {label} <ChevronDown className="opacity-60" /></Button></DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Assign to</DropdownMenuLabel>
+        {assigned !== me && <DropdownMenuItem onSelect={() => onPick('me')}>Me</DropdownMenuItem>}
+        {people.filter((p) => p.email !== me && p.email !== assigned).map((p) => <DropdownMenuItem key={p.email} onSelect={() => onPick(p.email)}>{p.name}</DropdownMenuItem>)}
+        {assigned && <DropdownMenuItem onSelect={() => onPick(null)}>Nobody</DropdownMenuItem>}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** What we know about the patient from their calls and booking requests. */
+function PatientPanel({ d, earlier }: { d: CallDetail; earlier: CallRow[] }) {
+  const c = d.call;
+  const r = d.requests[0];
+  const upcoming = d.requests.map((x) => x.start_time).filter((t): t is string => !!t && new Date(t) > new Date()).sort()[0];
+  const lastBefore = earlier.find((e) => e.started_at < c.started_at);
+  const fmtDay = (t: string) => new Date(t).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  return (
+    <Section title="Patient" icon={<UserRound className="size-3.5" />} className="xl:mt-0">
+      <Box><KV rows={([
+        ['Patient type', r?.is_new_patient ? 'New patient' : r?.is_new_patient === false ? 'Existing patient' : '—'],
+        ['Next visit', upcoming ? fmtDay(upcoming) : '—'],
+        ['Last contact', lastBefore ? fmtDay(lastBefore.started_at) : 'First time'],
+        ['Insurance', r?.insurance_carrier || '—'],
+        ['Language', c.language === 'es' ? 'Spanish' : c.language && c.language !== 'en' ? c.language : 'English'],
+        ['Phone', fmtPhone(c.from_number) || '—']
+      ] as [string, React.ReactNode][])} /></Box>
+    </Section>
+  );
+}
