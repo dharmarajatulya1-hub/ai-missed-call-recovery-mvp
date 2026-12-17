@@ -38,7 +38,7 @@ test('booking write that times out: never "booked", desk gets a high-priority ch
   const slots = await tool(route, 'find_open_slots', { appointment_kind: 'new_patient_exam' });
   deps.nex.createAppointment = async () => { const e = new Error('t'); e.code = 'timeout'; throw e; };
   const r = await tool(route, 'book_appointment', { appointment_kind: 'new_patient_exam', slot_id: slots.slots[0].slot_id,
-    new_patient: { first_name: 'Ana', last_name: 'Nguyen', date_of_birth: '1992-02-02', phone: '555-555-0177' } });
+    new_patient: { first_name: 'Ana', last_name: 'Nguyen', date_of_birth: '1992-02-02', phone: '555-555-0177', email: 'ana@example.com' } });
   assert.equal(r.status, 'requested');
   assert.doesNotMatch(r.say, /booked/);
   const call = await deps.phi.getCall('call_1');
