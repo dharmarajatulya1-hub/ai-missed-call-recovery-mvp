@@ -146,13 +146,29 @@ function createMemoryPhiStore({ staff = [] } = {}) {
       return c;
     },
     async staffBySub(sub) { return staff.filter((x) => x.cognito_sub === sub && x.active !== false); },
+    async addStaff(s) { staff.push({ id: s.id || crypto.randomUUID(), active: true, role: 'front_desk', created_at: new Date().toISOString(), ...s }); },
+    async listStaff(officeId) { return staff.filter((x) => x.office_id === officeId).map((x) => ({ ...x })); },
+    async getStaff(sub, officeId) { const x = staff.find((y) => y.cognito_sub === sub && y.office_id === officeId); return x ? { ...x } : null; },
+    async updateStaff(sub, officeId, patch) {
+      const x = staff.find((y) => y.cognito_sub === sub && y.office_id === officeId);
+      if (!x) return null;
+      for (const k of ['role', 'active', 'name', 'phone', 'updated_by']) if (patch[k] !== undefined) x[k] = patch[k];
+      x.updated_at = new Date().toISOString();
+      return { ...x };
+    },
     async logAccess(e) { access.push({ created_at: new Date().toISOString(), ...e }); },
+    async listAccess({ limit = 500 } = {}) { return [...access].reverse().slice(0, limit); },
     async digestSentOn(officeId) { return digestDays.get(officeId) || null; },
     async markDigestSent(officeId, day) { digestDays.set(officeId, day); },
     async claimAlert(retellCallId) {
       const c = calls.get(retellCallId);
       if (!c || c.alert_sent_at) return false;
       c.alert_sent_at = new Date().toISOString(); return true;
+    },
+    async claimBookingText(retellCallId) {
+      const c = calls.get(retellCallId);
+      if (!c || c.booking_text_at) return false;
+      c.booking_text_at = new Date().toISOString(); return true;
     },
     async claimStaffText(retellCallId) {
       const c = calls.get(retellCallId);

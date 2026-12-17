@@ -22,7 +22,8 @@ const QUIET = { start: 8 * 60, end: 21 * 60 }; // 8 AM to 9 PM, recipient (offic
 
 function texting(office) {
   const t = office?.dental?.texting || {};
-  return { missed_call_textback: t.missed_call_textback === true, reminders: t.reminders === true, auto_reply: t.auto_reply === true };
+  return { missed_call_textback: t.missed_call_textback === true, reminders: t.reminders === true, auto_reply: t.auto_reply === true,
+    booking_confirmation: t.booking_confirmation === true };
 }
 
 function sendingOn(env = {}, sms) {
@@ -137,4 +138,4 @@ function createMemorySender() {
   return { sent, async send(m) { sent.push(m); return { sid: `SM${sent.length}` }; } };
 }
 
-module.exports = { maybeTextBack, sendReminders, runReminders, createTwilioSender, createMemorySender, textBackBody, reminderBody, texting, inQuietHours, sendingOn, QUIET };
+module.exports = { officePhone, logSms, maybeTextBack, sendReminders, runReminders, createTwilioSender, createMemorySender, textBackBody, reminderBody, texting, inQuietHours, sendingOn, QUIET };

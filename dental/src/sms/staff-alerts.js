@@ -5,7 +5,8 @@
  * texts nobody but the numbers the office listed. Nothing is sent unless ALL of these hold:
  *   1. env STAFF_TEXT_ALERTS=1 and a staff sender (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, STAFF_ALERT_FROM)
  *   2. the office turned it on: ai_config.dental.staff_text_alerts = { enabled: true, to: ['+1...'] }
- *      (set in the office record by a Svaraa admin; not in the settings page yet)
+ *      or, once the office saved Settings > Notifications, the numbers and roles chosen there (src/notify/prefs.js;
+ *      that also sends PHI-free emails to users whose role has email on for the call's events)
  *   3. the call was a real inbound call (not abandoned, not outreach), and this call wasn't texted already
  *
  * The text carries call details (caller name and number, reason, summary). That is PHI going to staff
@@ -14,6 +15,7 @@
 const { toE164 } = require('../lib/phone');
 const log = require('../lib/log');
 const { isSpamCall } = require('../lib/spam');
+const { recipientsFor } = require('../notify/prefs');
 
 const MAX = 600; // ~4 SMS segments
 
@@ -43,16 +45,42 @@ function staffAlertBody(office, call, dashboardUrl) {
 }
 
 async function maybeStaffText({ office, call, deps }) {
-  const { env = {}, staffSms, phi } = deps;
+  const { env = {}, staffSms, phi, alerter } = deps;
+  if (!call || call.direction === 'outbound') return { skipped: 'not_inbound' };
+  if (isSpamCall(call)) return { skipped: 'spam' };
+
+  // Saved Settings > Notifications: per-role texts and emails, plus extra numbers per event.
+  const staff = recipientsNeedStaff(office) && phi.listStaff ? await phi.listStaff(office.id).catch(() => []) : [];
+  const who = recipientsFor(office, call, staff);
+  if (who) {
+    const textsOn = env.STAFF_TEXT_ALERTS === '1' && !!staffSms;
+    const texts = textsOn ? who.texts : [];
+    const emails = alerter?.callAlert ? who.emails : [];
+    if (!texts.length && !emails.length) return { skipped: 'nobody' };
+    if (phi.claimStaffText && !(await phi.claimStaffText(call.retell_call_id))) return { skipped: 'already_sent' };
+    let sent = 0; let emailed = 0;
+    const waiting = emails.length ? await require('../retell/events').waitingCount(phi, office.id) : undefined;
+    if (texts.length) {
+      const body = staffAlertBody(office, call, alertLink(env));
+      for (const to of texts) {
+        try { await staffSms.send({ to, body }); sent++; } catch (e) { log.warn('staff text failed', { office_id: office.id, error_code: e.code || e.name }); }
+      }
+    }
+    for (const to of emails) {
+      try { if (await alerter.callAlert(office, { callLogId: call.id, urgent: !!call.emergency_tier, call, waiting, to })) emailed++; }
+      catch (e) { log.warn('staff email failed', { office_id: office.id, error_code: e.code || e.name }); }
+    }
+    log.info('staff notify', { office_id: office.id, sent, emailed, events: who.events.join(',') });
+    return { sent, emailed };
+  }
+
+  // Not saved yet: the original after-call text to the office's listed numbers, every answered call.
   if (env.STAFF_TEXT_ALERTS !== '1' || !staffSms) return { skipped: 'off' };
   const cfg = staffTextAlerts(office);
   if (!cfg.enabled) return { skipped: 'office_off' };
-  if (!call || call.outcome === 'abandoned' || call.direction === 'outbound') return { skipped: 'not_inbound' };
-  if (isSpamCall(call)) return { skipped: 'spam' };
+  if (call.outcome === 'abandoned') return { skipped: 'not_inbound' };
   if (phi.claimStaffText && !(await phi.claimStaffText(call.retell_call_id))) return { skipped: 'already_sent' };
-  // Prefer the public dashboard address (app.svaraa.co); DASHBOARD_URL is the raw function URL.
-  const link = env.STAFF_ALERT_LINK || (env.DASHBOARD_URL ? `${env.DASHBOARD_URL.replace(/\/$/, '')}/app` : '');
-  const body = staffAlertBody(office, call, link);
+  const body = staffAlertBody(office, call, alertLink(env));
   let sent = 0;
   for (const to of cfg.to) {
     try { await staffSms.send({ to, body }); sent++; }
@@ -61,5 +89,9 @@ async function maybeStaffText({ office, call, deps }) {
   log.info('staff text', { office_id: office.id, sent });
   return { sent };
 }
+
+// Prefer the public dashboard address (app.svaraa.co); DASHBOARD_URL is the raw function URL.
+const alertLink = (env) => env.STAFF_ALERT_LINK || (env.DASHBOARD_URL ? `${env.DASHBOARD_URL.replace(/\/$/, '')}/app` : '');
+const recipientsNeedStaff = (office) => !!office?.dental?.notifications;
 
 module.exports = { maybeStaffText, staffAlertBody, staffTextAlerts };

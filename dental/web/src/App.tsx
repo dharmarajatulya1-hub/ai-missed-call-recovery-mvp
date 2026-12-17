@@ -12,6 +12,7 @@ import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, C
 import { Initials, Kbd } from '@/components/bits';
 import { callerName, isOpen, isUrgent, reasonText } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { officePerms, wantsInApp } from '@/lib/team-api';
 import { TodayPage } from '@/pages/Today';
 import { CallsPage } from '@/pages/Calls';
 import { OutreachPage } from '@/pages/Outreach';
@@ -67,7 +68,7 @@ function Shell() {
   const [palette, setPalette] = React.useState(false);
   const openCount = calls.filter(isOpen).length;
   const counts: Partial<Record<View, number>> = { calls: openCount, tasks: openCount };
-  const isOwner = office.role === 'owner' || me.is_admin;
+  const isOwner = officePerms(office).has('manage_users') || me.is_admin;
 
   React.useEffect(() => {
     const on = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); } };
@@ -185,12 +186,13 @@ function TopBar({ view, openPalette, go }: { view: View; openPalette: () => void
 
 /** Notifications from real calls: urgent ones still open, then new call-backs from the last day. */
 function Bell_({ go }: { go: (v: View, id?: string | null) => void }) {
-  const { calls } = useApp();
+  const { calls, office } = useApp();
   const items = React.useMemo(() => {
     const day = Date.now() - 864e5;
-    return calls.filter((c) => isOpen(c) && (isUrgent(c) || new Date(c.started_at).getTime() >= day))
+    // Settings > Notifications: only the events this person's role has "In app" ticked for.
+    return calls.filter((c) => isOpen(c) && wantsInApp(office, c) && (isUrgent(c) || new Date(c.started_at).getTime() >= day))
       .sort((a, b) => Number(isUrgent(b)) - Number(isUrgent(a)) || b.started_at.localeCompare(a.started_at)).slice(0, 8);
-  }, [calls]);
+  }, [calls, office]);
   const older = calls.filter(isOpen).length - items.length;
   return (
     <DropdownMenu>

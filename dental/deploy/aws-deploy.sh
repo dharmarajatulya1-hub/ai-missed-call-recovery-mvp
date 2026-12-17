@@ -149,6 +149,8 @@ aws iam put-role-policy --role-name "$ROLE" --policy-name "$PREFIX-data" --polic
    {\"Sid\":\"PhiKeyGrantsForDynamo\",\"Effect\":\"Allow\",\"Action\":\"kms:CreateGrant\",\"Resource\":\"$KMS_ARN\",\"Condition\":{\"Bool\":{\"kms:GrantIsForAWSResource\":\"true\"}}},
    {\"Sid\":\"Alerts\",\"Effect\":\"Allow\",\"Action\":[\"ses:SendEmail\"],\"Resource\":\"arn:aws:ses:$REGION:$ACCOUNT:identity/*\"},
    {\"Sid\":\"OwnLogs\",\"Effect\":\"Allow\",\"Action\":[\"logs:CreateLogStream\",\"logs:PutLogEvents\"],\"Resource\":\"$LG:*\"}]}"
+# Settings > Users: invite staff into the existing pool (invite-only; MFA stays required pool-wide). Separate policy so it can
+# be added to a live role on its own. The pool id is only known after the Cognito step below, so this runs there.
 
 # ---------- Lambda ----------
 # The dashboard at /app is a built React bundle (web/ -> src/dashboard/web-dist). Build it fresh so the zip
@@ -221,6 +223,10 @@ if [ "$(aws cognito-idp describe-user-pool-domain --domain "$DOMAIN_PREFIX" --qu
   aws cognito-idp create-managed-login-branding --user-pool-id "$POOL_ID" --client-id "$CLIENT_ID" --use-cognito-provided-values >/dev/null 2>&1 || true
 fi
 COGNITO_DOMAIN="https://$DOMAIN_PREFIX.auth.$REGION.amazoncognito.com"
+
+aws iam put-role-policy --role-name "$ROLE" --policy-name "$PREFIX-invites" --policy-document "{
+  \"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"InviteStaff\",\"Effect\":\"Allow\",\"Action\":[\"cognito-idp:AdminGetUser\",\"cognito-idp:AdminCreateUser\"],
+   \"Resource\":\"arn:aws:cognito-idp:$REGION:$ACCOUNT:userpool/$POOL_ID\"}]}"
 
 # Staff user (invite email with a temporary password comes from Cognito) + office access.
 if ! aws cognito-idp admin-get-user --user-pool-id "$POOL_ID" --username "$STAFF_EMAIL" >/dev/null 2>&1; then

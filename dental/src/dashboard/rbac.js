@@ -1,0 +1,79 @@
+/**
+ * Roles and permissions for the dashboard. Enforced on the server (dashboard/api.js, team-api.js,
+ * outreach-api.js); the web app only hides what the server would refuse anyway.
+ *
+ * Roles live on each staff membership (STAFF#<sub> / OFFICE#<id>, field `role`). Older rows say
+ * 'owner' or 'front_desk'; those read as Practice Owner and Receptionist.
+ * Svaraa Super Admin = Cognito group "svaraa-admins" (or SVARAA_ADMIN_SUBS): every permission, always.
+ *
+ * Each office may change what a role can do (Settings > Roles). Stored in the office record at
+ * ai_config.dental.roles = { matrix: { <role>: [<permission>, ...] } }. Missing roles use DEFAULTS.
+ * A Practice Owner always keeps "manage users and security", so an office can't lock itself out.
+ */
+const ROLES = ['practice_owner', 'office_manager', 'receptionist', 'dentist', 'billing_staff'];
+const ROLE_LABEL = {
+  super_admin: 'Super Admin', practice_owner: 'Practice Owner', office_manager: 'Office Manager',
+  receptionist: 'Receptionist', dentist: 'Dentist', billing_staff: 'Billing Staff'
+};
+const LEGACY = { owner: 'practice_owner', front_desk: 'receptionist', staff: 'receptionist' };
+
+const PERMS = ['view_calls', 'play_recordings', 'manage_appointments', 'change_ai', 'launch_campaigns', 'view_billing', 'manage_users'];
+const PERM_LABEL = {
+  view_calls: 'View calls and transcripts',
+  play_recordings: 'Play and download recordings',
+  manage_appointments: 'Book and change appointments',
+  change_ai: 'Change the AI agent',
+  launch_campaigns: 'Launch campaigns',
+  view_billing: 'See billing conversations',
+  manage_users: 'Manage users and security'
+};
+const ALL = [...PERMS];
+const DEFAULTS = {
+  practice_owner: ALL,
+  office_manager: ALL.filter((p) => p !== 'manage_users'),
+  receptionist: ['view_calls', 'manage_appointments'],
+  dentist: ['view_calls'],
+  billing_staff: ['view_billing']
+};
+const LOCKED = { practice_owner: ['manage_users'] }; // can't be unticked
+
+function normRole(r) {
+  const x = LEGACY[r] || r;
+  return ROLES.includes(x) ? x : 'receptionist';
+}
+
+/** The office's matrix: { role: [perms] } for every role (defaults filled in). */
+function roleMatrix(office) {
+  const saved = office?.dental?.roles?.matrix || {};
+  const out = {};
+  for (const role of ROLES) {
+    const list = Array.isArray(saved[role]) ? saved[role].filter((p) => PERMS.includes(p)) : DEFAULTS[role];
+    out[role] = [...new Set([...list, ...(LOCKED[role] || [])])].sort((a, b) => PERMS.indexOf(a) - PERMS.indexOf(b));
+  }
+  return out;
+}
+
+/** Validate a matrix sent by the Roles tab. Returns { ok, value | errors }. */
+function validateMatrix(body) {
+  const m = body?.matrix;
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return { ok: false, errors: ['matrix is required'] };
+  const value = {};
+  for (const [role, list] of Object.entries(m)) {
+    if (!ROLES.includes(role)) return { ok: false, errors: [`unknown role ${role}`] };
+    if (!Array.isArray(list) || list.some((p) => !PERMS.includes(p))) return { ok: false, errors: [`bad permissions for ${role}`] };
+    value[role] = [...new Set([...list, ...(LOCKED[role] || [])])];
+  }
+  return { ok: true, value };
+}
+
+/** Permissions a membership has in its office. */
+function permsFor(role, office) {
+  return new Set(roleMatrix(office)[normRole(role)] || []);
+}
+
+// Calls a billing-only person may open: billing and insurance questions.
+const BILLING_INTENTS = new Set(['billing', 'insurance']);
+const BILLING_REASON = /\b(bill|billing|balance|payment|invoice|insurance|copay|co-pay|claim)\b/i;
+const isBillingCall = (c) => !!c && (BILLING_INTENTS.has(c.intent) || BILLING_REASON.test(c.reason || ''));
+
+module.exports = { ROLES, ROLE_LABEL, PERMS, PERM_LABEL, DEFAULTS, LOCKED, normRole, roleMatrix, validateMatrix, permsFor, isBillingCall };

@@ -11,6 +11,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Box, Empty, Initials, Kbd, KV, Pill, Section } from '@/components/bits';
 import { ago, bookingState, callerName, fmtDur, fmtPhone, fmtTime, fmtWhen, historyText, isOpen, isUrgent, KIND_LABEL, kindOf, money, parseTranscript, reasonText, STATUS, urgentNote, who, dayLabel, downloadCallsCsv } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { officePerms } from '@/lib/team-api';
 import { CallLog } from './CallLog';
 import { handledBy, OUTCOME, outcomeOf, topicOf } from '@/lib/calls';
 import { TOPIC_LABEL } from '@/components/dash';
@@ -164,7 +165,8 @@ function Row({ c, active, onClick, me }: { c: CallRow; active: boolean; onClick:
 }
 
 export function Detail({ id, go, compact }: { id: string; go: (v: View, id?: string | null) => void; compact?: boolean }) {
-  const { calls, patchCall, me, settings } = useApp();
+  const { calls, patchCall, me, settings, office } = useApp();
+  const perms = officePerms(office); const canAct = me.is_admin || perms.has('manage_appointments');
   const toast = useToast();
   const [d, setD] = React.useState<CallDetail | null>(null);
   const [err, setErr] = React.useState(false);
@@ -222,7 +224,7 @@ export function Detail({ id, go, compact }: { id: string; go: (v: View, id?: str
           {/* Action bar */}
           <div className="mt-4 flex flex-wrap items-center gap-2">
             {c.from_number && <Button asChild size="sm"><a href={`tel:${c.from_number}`}><Phone /> Call {fmtPhone(c.from_number)}</a></Button>}
-            {status === 'open' ? <>
+            {!canAct ? <Pill tone={STATUS[status].tone} dot className="h-8 px-2.5 text-[13px]">{STATUS[status].label}</Pill> : <>{status === 'open' ? <>
               <Button size="sm" variant="outline" onClick={() => setStatus('booked')}><CalendarCheck className="text-green" /> Booked</Button>
               <Button size="sm" variant="outline" onClick={() => setStatus('called_back')}><PhoneCall className="text-blue" /> Called back</Button>
               <Button size="sm" variant="outline" onClick={() => setStatus('closed')}><X /> No action needed</Button>
@@ -242,6 +244,7 @@ export function Detail({ id, go, compact }: { id: string; go: (v: View, id?: str
             {assigned === me.email
               ? <Button size="sm" variant="ghost" onClick={() => assign(null)}><UserCheck className="text-brand" /> Yours · let go</Button>
               : <Button size="sm" variant="ghost" onClick={() => assign('me')}><Hand /> {assigned ? `Take from ${assigned.split('@')[0]}` : 'Take this call'}</Button>}
+            </>}
           </div>
           {(!!tries || value) && (
             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
@@ -306,7 +309,7 @@ export function Detail({ id, go, compact }: { id: string; go: (v: View, id?: str
             </Section>
           ))}
 
-          {c.has_recording && <Recording id={id} />}
+          {c.has_recording && (me.is_admin || perms.has('play_recordings')) && <Recording id={id} />}
 
           {c.direction !== 'sms' && <Section title="Transcript">
             {turns.length ? (
