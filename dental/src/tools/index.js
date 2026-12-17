@@ -143,7 +143,8 @@ const handlers = {
       const np = args.new_patient || {};
       const patientName = String(args.patient_name || [np.first_name, np.last_name].filter(Boolean).join(' ')).trim().slice(0, 80) || null;
       const call = await phi.getCall(callId);
-      const given = args.callback_number || np.phone;
+      // "caller ID", "same number" and the like mean the caller ID; only check strings that hold digits.
+      const given = [args.callback_number, np.phone].find((v) => /\d/.test(String(v || ''))) || null;
       if (given && !toE164(given)) {
         const last4 = String(call?.from_number || '').slice(-4);
         return { ok: false, say: 'That isn\'t a valid US phone number. Ask for it once more' + (last4 ? `, or offer to use the number ending in ${last4}` : '') + '. Don\'t send the request until you have a real number.' };
@@ -181,10 +182,26 @@ const handlers = {
       if (!patientId) return { ok: false, say: 'I need to verify the patient first.' };
     } else if (args.new_patient) {
       const np = args.new_patient;
-      const created = await nex.createPatient(nexLoc(office), {
-        providerId: slot.provider_id, firstName: np.first_name, lastName: np.last_name,
-        email: np.email, dateOfBirth: np.date_of_birth, phone: toE164(np.phone), gender: np.gender
-      });
+      // NexHealth refuses a new patient without a valid email (400 "Missing/Invalid ... patient[email]").
+      // Ask for one rather than failing the booking; no email means a request for the team instead.
+      const email = cleanEmail(np.email);
+      if (!email) {
+        await phi.addEvent(callId, 'tool.book_appointment', 'needs_email', { kind });
+        return { ok: false, status: 'needs_email', say: 'To book, the schedule needs an email for appointment reminders. Ask for it once, spell it back, then call book_appointment again with the same slot_id and new_patient.email. If they have none or would rather not, call book_appointment without slot_id, with preferred_times set to the time they picked, so the team confirms it.' };
+      }
+      // "caller ID" (or any non-number) means the number they're calling from.
+      const phone = toE164(np.phone) || (await phi.getCall(callId))?.from_number || null;
+      let created;
+      try {
+        created = await nex.createPatient(nexLoc(office), {
+          providerId: slot.provider_id, firstName: np.first_name, lastName: np.last_name,
+          email, dateOfBirth: np.date_of_birth, phone, gender: np.gender
+        });
+      } catch (e) {
+        await phi.addEvent(callId, 'tool.book_appointment', 'patient_create_failed', { error_code: e.code || 'error', status: e.status || null });
+        log.warn('create patient failed', { call_id: callId, error_code: e.code || e.name, status: e.status || null });
+        return { ok: false, status: 'request_instead', say: 'The schedule could not add a new patient right now. Don\'t apologize at length: call book_appointment again without slot_id, with preferred_times set to the time they picked, so the team confirms it.' };
+      }
       patientId = created.id;
       await phi.upsertCall(callId, { nexhealth_patient_id: String(patientId), caller_name: `${np.first_name} ${np.last_name}`.slice(0, 80) });
     } else {
@@ -547,6 +564,12 @@ async function runTool(name, args, ctx) {
     if (e.code === 'timeout' && SCHEDULE_READS.has(name)) return SLOW;
     return { ok: false, say: 'Apologize once, then take a message with take_message.' };
   }
+}
+
+/** A usable email or null. Spoken forms ("jane at gmail dot com") are normalised by the model; we only validate. */
+function cleanEmail(v) {
+  const e = String(v || '').trim().toLowerCase().replace(/\s+/g, '');
+  return /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(e) ? e : null;
 }
 
 module.exports = { runTool, handlers, SMS_CONSENT_TEXT, SCHEDULE_READS, bookingRules };

@@ -12,7 +12,7 @@ test('new patient: lookup none -> slots -> book -> confirmed after PMS write-bac
   assert.ok(!('provider_id' in slots.slots[0]), 'raw PMS ids never reach the model');
   const booked = await tool(route, 'book_appointment', {
     appointment_kind: 'new_patient_exam', slot_id: slots.slots[0].slot_id,
-    new_patient: { first_name: 'Ana', last_name: 'Nguyen', date_of_birth: '1992-02-02', phone: '555-555-0177' }
+    new_patient: { first_name: 'Ana', last_name: 'Nguyen', date_of_birth: '1992-02-02', phone: '555-555-0177', email: 'ana@example.com' }
   });
   assert.equal(booked.status, 'confirmed');
   assert.ok(booked.time);
