@@ -13,6 +13,7 @@
  */
 const { toE164 } = require('../lib/phone');
 const log = require('../lib/log');
+const { isSpamCall } = require('../lib/spam');
 
 const MAX = 600; // ~4 SMS segments
 
@@ -47,6 +48,7 @@ async function maybeStaffText({ office, call, deps }) {
   const cfg = staffTextAlerts(office);
   if (!cfg.enabled) return { skipped: 'office_off' };
   if (!call || call.outcome === 'abandoned' || call.direction === 'outbound') return { skipped: 'not_inbound' };
+  if (isSpamCall(call)) return { skipped: 'spam' };
   if (phi.claimStaffText && !(await phi.claimStaffText(call.retell_call_id))) return { skipped: 'already_sent' };
   // Prefer the public dashboard address (app.svaraa.co); DASHBOARD_URL is the raw function URL.
   const link = env.STAFF_ALERT_LINK || (env.DASHBOARD_URL ? `${env.DASHBOARD_URL.replace(/\/$/, '')}/app` : '');

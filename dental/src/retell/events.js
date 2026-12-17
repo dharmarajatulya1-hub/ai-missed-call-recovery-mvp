@@ -4,6 +4,7 @@
  * PHI goes to the PHI store only. Supabase gets PHI-free counters via `metrics`.
  */
 const { localDate } = require('../lib/time');
+const { isSpamCall } = require('../lib/spam');
 const { handleOutreachCallEnded } = require('../outbound/runner');
 const { maybeTextBack } = require('../sms/texting');
 const { maybeStaffText } = require('../sms/staff-alerts');
@@ -142,6 +143,7 @@ async function handleCallEvent(payload, deps) {
 /** PHI-free "New call, view in Svaraa" email, once per call, after the summary exists. */
 async function sendAlert(callRow, { phi, officeStore, alerter }) {
   if (!alerter || !callRow?.office_id || callRow.outcome === 'abandoned') return;
+  if (isSpamCall(callRow)) return; // spam / robocall: nothing for the team to do
   // Outreach calls alert only when the patient asked for something (a visit request, a call back, a review).
   if (callRow.direction === 'outbound' && callRow.follow_up_status !== 'open') return;
   const office = await officeStore.getById(callRow.office_id);

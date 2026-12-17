@@ -14,6 +14,7 @@
  * number and, for reminders, the day and time. Never the reason, provider or patient name.
  */
 const { toE164 } = require('../lib/phone');
+const { isSpamCall } = require('../lib/spam');
 const { zonedParts, localDate, zonedTimeToUtc } = require('../lib/time');
 const log = require('../lib/log');
 
@@ -62,6 +63,7 @@ async function maybeTextBack({ office, call, deps, now = new Date() }) {
   if (!texting(office).missed_call_textback) return { skipped: 'office_off' };
   if (!sendingOn(env, sms)) return { skipped: 'sending_off' };
   if (call.direction === 'outbound' || call.outcome !== 'abandoned') return { skipped: 'not_missed' };
+  if (isSpamCall(call)) return { skipped: 'spam' };
   const phone = toE164(call.from_number);
   if (!phone || !/^\+1\d{10}$/.test(phone)) return { skipped: 'no_number' };
   if (await phi.isOptedOut(office.id, phone, 'sms')) { await logSms(phi, office, phone, 'missed_call', 'blocked', now, { block_reason: 'opted_out' }); return { skipped: 'opted_out' }; }
