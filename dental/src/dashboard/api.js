@@ -44,6 +44,7 @@ const { dashboardPage } = require('./page');
 const { nextPage, nextAsset, hasBuild } = require('./next');
 const { usageFrom } = require('../retell/events');
 const { localDate } = require('../lib/time');
+const { buildSchedule } = require('./schedule');
 const { validateSettings, settingsView, outreachChannels } = require('./settings');
 const { presignS3Get } = require('../lib/s3-presign');
 const { runVerification, addDays } = require('../eligibility/job');
@@ -464,35 +465,16 @@ function createDashboard(deps) {
       if (!deps.nex || !loc.location_id) return json(200, { connected: false, timezone: tz, appointments: [] });
       const now = deps.now ? deps.now() : new Date();
       const day = /^\d{4}-\d{2}-\d{2}$/.test(q.from || '') ? q.from : localDate(now, tz);
-      const days = Math.min(Math.max(Number(q.days) || 1, 1), 7);
+      const days = Math.min(Math.max(Number(q.days) || 1, 1), 42); // up to 6 weeks for the month view
       const start = zonedTimeToUtc(day, '00:00', tz);
       const end = new Date(start.getTime() + days * 86400000);
       let rows;
       try { rows = await deps.nex.listAppointmentsBetween(loc, { start: start.toISOString(), end: end.toISOString() }); }
       catch { return json(502, { error: 'practice_system_unavailable', connected: true }); }
-      const providers = Object.fromEntries((loc.providers || []).map((p) => [String(p.id), p.name]));
-      const appointments = [];
-      for (const a of rows) {
-        if (a.cancelled || a.deleted) continue;
-        const startT = a.start_time; if (!startT) continue;
-        const mins = Number(a.minutes || a.duration || a.appointment_type?.minutes) || 60;
-        const booking = phi.getBookingByAppointment ? await phi.getBookingByAppointment(a.id).catch(() => null) : null;
-        const pt = a.patient || {};
-        appointments.push({
-          id: String(a.id), start_time: startT, end_time: a.end_time || new Date(Date.parse(startT) + mins * 60000).toISOString(),
-          patient_name: [pt.first_name, pt.last_name].filter(Boolean).join(' ') || pt.name || null,
-          is_new_patient: !!(pt.new_patient ?? pt.is_new),
-          kind: a.appointment_type?.name || a.appointment_type_name || null,
-          provider_id: a.provider_id != null ? String(a.provider_id) : null, provider_name: a.provider_name || providers[String(a.provider_id)] || null,
-          operatory_id: a.operatory_name || (a.operatory_id != null ? String(a.operatory_id) : null),
-          confirmed: !!(a.confirmed || a.patient_confirmed), checked_in: !!a.checkin_at || !!a.checked_in, no_show: !!a.patient_missed,
-          booked_by_ai: !!booking, booking_status: booking?.status || null
-        });
-      }
-      appointments.sort((x, y) => x.start_time.localeCompare(y.start_time));
+      const { appointments, names_pending } = await buildSchedule({ rows, nex: deps.nex, phi, loc, office, now: now.getTime() });
       await audit(user, 'view_schedule', 'office', officeId, req);
       const source = env.DENTAL_MOCKS === '1' ? 'mock' : loc.sandbox ? 'sandbox' : 'live';
-      return json(200, { connected: true, source, timezone: tz, from: day, days, appointments });
+      return json(200, { connected: true, source, timezone: tz, from: day, days, appointments, names_pending });
     }
 
     if (req.method === 'GET' && path === '/api/texts/summary') {

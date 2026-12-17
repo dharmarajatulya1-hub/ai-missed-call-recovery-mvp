@@ -103,6 +103,17 @@ class NexHealthClient {
     });
   }
 
+  /** Visit types and chairs, for showing names on the schedule. Small lists; cached by the caller. */
+  appointmentTypes(loc) {
+    return this._req('GET', '/appointment_types', { subdomain: loc.subdomain, location_id: loc.location_id, per_page: 300 })
+      .then((r) => (Array.isArray(r.data) ? r.data : r.data?.appointment_types || []));
+  }
+
+  operatories(loc) {
+    return this._req('GET', '/operatories', { subdomain: loc.subdomain, location_id: loc.location_id, per_page: 300 })
+      .then((r) => (Array.isArray(r.data) ? r.data : r.data?.operatories || []));
+  }
+
   getPatient(loc, id) {
     return this._req('GET', `/patients/${encodeURIComponent(id)}`, { subdomain: loc.subdomain, location_id: loc.location_id })
       .then((r) => r.data?.user || r.data);

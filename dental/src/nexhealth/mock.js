@@ -42,6 +42,9 @@ class MockNexHealth {
       (!phone || p.bio.phone_number === phone));
   }
 
+  async appointmentTypes() { return this.appointmentTypeList || []; }
+  async operatories() { return this.operatoryList || []; }
+
   async getPatient(loc, id) {
     return this.patients.find((p) => String(p.id) === String(id)) || null;
   }
@@ -127,7 +130,7 @@ class MockNexHealth {
     this.calls.push(['listAppointmentsBetween', loc.location_id]);
     const s = new Date(start).getTime(); const e = new Date(end).getTime();
     return [...this.schedule, ...this.appointments]
-      .filter((a) => !a.cancelled && (a.location_id == null || a.location_id === loc.location_id) &&
+      .filter((a) => (a.location_id == null || a.location_id === loc.location_id) &&
         new Date(a.start_time).getTime() >= s && new Date(a.start_time).getTime() < e)
       .map((a) => ({ ...a, patient: this.patients.find((p) => p.id === a.patient_id) || null }));
   }

@@ -39,7 +39,7 @@ const USAGE_COLUMNS = ['id', 'office_id', 'started_at', 'duration_seconds', 'dir
   'latency_p90_ms', 'retell_call_id'];
 
 function createMemoryPhiStore({ staff = [] } = {}) {
-  const calls = new Map(); const events = []; const refs = new Map();
+  const calls = new Map(); const events = []; const refs = new Map(); const patientNames = new Map();
   const digestDays = new Map(); const messages = []; const bookings = []; const consents = []; const optOuts = []; const outreach = []; const access = [];
   return {
     _dump: () => ({ calls: [...calls.values()], events, messages, bookings, consents, optOuts, outreach, access }),
@@ -50,6 +50,9 @@ function createMemoryPhiStore({ staff = [] } = {}) {
     },
     async getCall(id) { return calls.get(id) || null; },
     async addEvent(id, type, outcome, payload = {}) { events.push({ retell_call_id: id, type, outcome, payload, created_at: new Date().toISOString() }); },
+    // Patient names for the schedule, cached so each NexHealth patient is looked up once (paid per call in production).
+    async getPatientNames(officeId, ids) { return Object.fromEntries(ids.map((id) => [id, patientNames.get(`${officeId}:${id}`)]).filter(([, v]) => v)); },
+    async putPatientName(officeId, id, rec) { patientNames.set(`${officeId}:${id}`, { ...rec, updated_at: new Date().toISOString() }); },
     async putRef(id, ref, value) { refs.set(`${id}:${ref}`, value); },
     async getRef(id, ref) { return refs.get(`${id}:${ref}`) || null; },
     async addMessage(m) { const row = { id: crypto.randomUUID(), status: 'new', created_at: new Date().toISOString(), ...m }; messages.push(row); return row; },
