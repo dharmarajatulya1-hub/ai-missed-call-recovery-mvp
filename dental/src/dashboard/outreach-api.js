@@ -6,7 +6,7 @@
  *   GET  /api/campaigns/:id                campaign, counts, and every patient on it with status
  *   POST /api/campaigns/:id/status         { status: "running" | "paused" | "cancelled" }
  *
- * Who: anyone on the office's staff can view; owners (and Svaraa admins) create and start/stop.
+ * Who: anyone on the office's staff can view; roles with "Launch campaigns" (and Svaraa admins) create and start/stop.
  * Every action is written to the access log.
  */
 const { importCsv, MAX_ROWS } = require('../outbound/csv-import');
@@ -28,7 +28,7 @@ function createOutreachApi({ env, campaigns, officeStore, now }) {
   return async function handle(req, path, user, { json, audit, parseQuery }) {
     if (!campaigns) return null;
     const memberOf = (officeId) => user.memberships.some((m) => m.office_id === officeId);
-    const canManage = (officeId) => user.isAdmin || user.memberships.some((m) => m.office_id === officeId && m.role === 'owner');
+    const canManage = (officeId) => user.isAdmin || !!user.perms?.[officeId]?.has('launch_campaigns'); // role permission (rbac.js)
 
     if (req.method === 'GET' && path === '/api/outreach') {
       const q = parseQuery(req.path);

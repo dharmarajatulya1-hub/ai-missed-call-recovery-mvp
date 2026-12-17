@@ -51,6 +51,9 @@ const { runVerification, addDays } = require('../eligibility/job');
 const { runSandbox, runOne, validateTry, PAYERS, CATEGORY_STC } = require('../eligibility/sandbox');
 const { REVIEW_STATUS } = require('../store/verification-store');
 const { createOutreachApi } = require('./outreach-api');
+const { createTeamApi } = require('./team-api');
+const { PERMS, ROLE_LABEL, normRole, permsFor, isBillingCall } = require('./rbac');
+const { inAppEvents } = require('../notify/prefs');
 const { textingState, sendStaffText, messageView, textCounts, MAX_TEXT, WINDOW } = require('../sms/conversation');
 const { texting } = require('../sms/texting');
 const { zonedTimeToUtc } = require('../lib/time');
@@ -85,6 +88,7 @@ function parseQuery(path) {
 function createDashboard(deps) {
   const { env, phi, officeStore, verifyToken } = deps;
   const outreach = createOutreachApi(deps);
+  const team = createTeamApi(deps);
 
   async function authenticate(req) {
     const m = /^Bearer (.+)$/.exec(header(req.headers, 'authorization') || '');
@@ -98,17 +102,21 @@ function createDashboard(deps) {
     const isAdmin = (Array.isArray(groups) && groups.includes(ADMIN_GROUP)) || adminSubs.includes(claims.sub);
     const memberships = await phi.staffBySub(claims.sub);
     if (!memberships.length && !isAdmin) return null;
-    return { sub: claims.sub, staffId: memberships[0]?.id || claims.sub, email: memberships[0]?.email || claims.username || '', memberships, isAdmin };
+    // What this person may do in each office (rbac.js). Super Admins: everything.
+    const perms = {};
+    for (const m of memberships) perms[m.office_id] = isAdmin ? new Set(PERMS) : permsFor(m.role, await officeStore.getById(m.office_id));
+    return { sub: claims.sub, staffId: memberships[0]?.id || claims.sub, email: memberships[0]?.email || claims.username || '', memberships, isAdmin, perms };
   }
 
   /** Sandbox checks need a Stedi client in mock or TEST mode: a production key never runs the mock members. */
   const sandboxReady = () => !!(deps.stedi && deps.verifications && ['mock', 'test'].includes(deps.stediMode));
 
-  // Owners edit their own offices; Svaraa admins can edit every dental office.
+  // People whose role may "Change the AI agent" edit their offices; Svaraa admins can edit every dental office.
+  const can = (user, officeId, perm) => !!user.perms?.[officeId]?.has(perm);
 
   async function editableOffices(user) {
     const own = [];
-    for (const m of user.memberships.filter((x) => x.role === 'owner')) {
+    for (const m of user.memberships.filter((x) => can(user, x.office_id, 'change_ai'))) {
       const o = await officeStore.getById(m.office_id);
       if (o) own.push({ id: o.id, name: o.name });
     }
@@ -197,8 +205,14 @@ function createDashboard(deps) {
     };
   }
 
-  const audit = (user, action, type, id, req) =>
-    phi.logAccess({ actor: user.staffId, action, target_type: type, target_id: String(id), ip: header(req.headers, 'x-forwarded-for')?.split(',')[0] });
+  const audit = (user, action, type, id, req, officeId) =>
+    phi.logAccess({ actor: user.staffId, action, target_type: type, target_id: String(id), ip: header(req.headers, 'x-forwarded-for')?.split(',')[0],
+      ...(officeId ? { office_id: officeId } : {}) });
+  // Settings > Users etc.: "Manage users and security" in that office, or a Super Admin who may edit it.
+  const canManageUsers = (user) => async (officeId) => can(user, officeId, 'manage_users') || (user.isAdmin && (await editableOffices(user)).some((o) => o.id === officeId));
+  // Calls a person may open: all of them with "View calls", only billing and insurance ones with "See billing conversations".
+  const canSeeCall = (user, c) => can(user, c.office_id, 'view_calls') || (can(user, c.office_id, 'view_billing') && isBillingCall(c));
+  const DENIED = { error: 'forbidden', reason: 'role' };
 
   return async function handle(req) {
     const path = req.path.split('?')[0];
@@ -245,15 +259,31 @@ function createDashboard(deps) {
       const offices = [];
       for (const m of user.memberships) {
         const o = await officeStore.getById(m.office_id);
-        offices.push({ id: m.office_id, name: o?.name || 'Office', role: m.role, booking_mode: o?.booking_mode || 'request',
+        offices.push({ id: m.office_id, name: o?.name || 'Office', role: normRole(m.role), role_label: user.isAdmin ? ROLE_LABEL.super_admin : ROLE_LABEL[normRole(m.role)],
+          perms: [...(user.perms[m.office_id] || [])], in_app: o ? inAppEvents(o, m.role) : [], booking_mode: o?.booking_mode || 'request',
           verification: !!o?.dental?.verification?.enabled,
           // Stedi sandbox check: Svaraa admins, test offices, and only with a Stedi TEST key (or offline mocks).
           verify_sandbox: !!(user.isAdmin && o?.test_office && sandboxReady()),
           // "Check a patient" form: same gates, but the test office's owners may use it too.
-          verify_try: !!((user.isAdmin || m.role === 'owner') && o?.test_office && sandboxReady()) });
+          verify_try: !!((user.isAdmin || can(user, m.office_id, 'change_ai')) && o?.test_office && sandboxReady()) });
       }
       return json(200, { email: user.email, offices, is_admin: user.isAdmin, editable_offices: await editableOffices(user),
         ...(offices.some((o) => o.verify_try) ? { try_options: { payers: PAYERS, categories: Object.entries(CATEGORY_STC).map(([key, [, label]]) => ({ key, label })) } } : {}) });
+    }
+
+    if (/^\/api\/offices\/[^/]+\/(team|users|roles|notifications|audit)(\/|$)/.test(path)) {
+      const res = await team(req, path, user, { json, audit, parseQuery, canManageUsers: canManageUsers(user) });
+      if (res) return res;
+    }
+
+    // Role checks for whole pages (row-level checks for calls are below).
+    {
+      const q = parseQuery(req.path);
+      const oid = q.office_id || officeIds[0];
+      const need = path === '/api/schedule' ? ['view_calls', 'manage_appointments']
+        : (req.method === 'GET' && path.startsWith('/api/verifications')) ? ['view_calls', 'view_billing']
+          : null;
+      if (need && oid && officeIds.includes(oid) && !need.some((p) => can(user, oid, p))) return json(403, DENIED);
     }
 
     const settingsPath = /^\/api\/offices\/([^/]+)\/settings$/.exec(path);
@@ -316,7 +346,7 @@ function createDashboard(deps) {
         let body;
         try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
         const officeId = body.office_id;
-        const owner = user.memberships.some((m) => m.office_id === officeId && m.role === 'owner');
+        const owner = can(user, officeId, 'change_ai');
         if (!UUID.test(officeId || '') || !(owner || user.isAdmin)) return json(403, { error: 'forbidden' });
         if (!deps.stedi || !deps.nex) return json(503, { error: 'verification_not_configured' });
         const summary = await runVerification({ deps, now: deps.now ? deps.now() : new Date(), officeId });
@@ -342,7 +372,7 @@ function createDashboard(deps) {
         try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
         const officeId = body.office_id;
         const member = user.memberships.find((m) => m.office_id === officeId);
-        if (!UUID.test(officeId || '') || !member || !(user.isAdmin || member.role === 'owner')) return json(403, { error: 'forbidden' });
+        if (!UUID.test(officeId || '') || !member || !(user.isAdmin || can(user, officeId, 'change_ai'))) return json(403, { error: 'forbidden' });
         const office = await officeStore.getById(officeId);
         if (!office?.test_office) return json(403, { error: 'not_a_test_office' });
         if (!sandboxReady()) return json(403, { error: 'stedi_key_not_test' });
@@ -397,6 +427,7 @@ function createDashboard(deps) {
         if (req.method === 'POST' && isReview) {
           let body;
           try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
+          if (!['manage_appointments', 'view_billing'].some((p) => can(user, officeId, p))) return json(403, DENIED);
           if (!REVIEW_STATUS.includes(body.status)) return json(400, { error: 'bad_status' });
           if (body.note != null && (typeof body.note !== 'string' || body.note.length > 1000)) return json(400, { error: 'bad_note' });
           const sheet = await ver.review(officeId, sheetId, { status: body.status, note: body.note || null, by: user.email });
@@ -495,7 +526,9 @@ function createDashboard(deps) {
       if (q.office_id && !officeIds.includes(q.office_id)) return json(403, { error: 'forbidden' });
       if (q.status && !LIST_STATUS.includes(q.status)) return json(400, { error: 'bad_status' });
       const before = q.before && !Number.isNaN(Date.parse(q.before)) ? new Date(q.before).toISOString() : undefined;
-      const calls = await phi.listCalls(q.office_id ? [q.office_id] : officeIds, { status: q.status, before, limit: Math.min(Number(q.limit) || 50, 200) });
+      const ids = (q.office_id ? [q.office_id] : officeIds).filter((o) => can(user, o, 'view_calls') || can(user, o, 'view_billing'));
+      if (!ids.length) return json(403, DENIED);
+      const calls = (await phi.listCalls(ids, { status: q.status, before, limit: Math.min(Number(q.limit) || 50, 200) })).filter((c) => canSeeCall(user, c));
       // Bulk export is logged as its own action so the access log shows who took PHI off-platform.
       await audit(user, q.purpose === 'export' ? 'export_calls' : 'list_calls', 'office', q.office_id || officeIds.join(','), req);
       return json(200, { calls });
@@ -508,6 +541,10 @@ function createDashboard(deps) {
       if (!UUID.test(id)) return json(404, { error: 'not_found' });
       const call = await phi.getCallById(id);
       if (!call || !officeIds.includes(call.office_id)) return json(404, { error: 'not_found' }); // don't reveal other offices' ids
+      if (!canSeeCall(user, call)) return json(403, DENIED);
+      // Follow-ups, assigning, call-back tries and texting the patient: "Book and change appointments".
+      if (req.method === 'POST' && ['/follow-up', '/assign', '/callback', '/text'].includes(sub) && !can(user, call.office_id, 'manage_appointments')) return json(403, DENIED);
+      if (sub === '/recording' && !can(user, call.office_id, 'play_recordings')) return json(403, DENIED);
 
       if (req.method === 'GET' && !sub) {
         const detail = await phi.callDetail(call.retell_call_id);

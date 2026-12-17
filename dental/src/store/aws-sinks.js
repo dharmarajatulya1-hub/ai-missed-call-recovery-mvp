@@ -37,12 +37,13 @@ function createAwsSinks(env, { fetchImpl = globalThis.fetch } = {}) {
   if (env.ALERT_FROM && env.DASHBOARD_URL) {
     out.alerter = {
       async callAlert(office, evt) {
-        if (!office.alert_email) return false;
+        const to = evt?.to || office.alert_email; // evt.to: a user picked in Settings > Notifications
+        if (!to) return false;
         const { subject, text, html } = alertEmail(office, evt, env.DASHBOARD_URL);
         const { SESv2Client, SendEmailCommand } = require('@aws-sdk/client-sesv2');
         await new SESv2Client({ region }).send(new SendEmailCommand({
           FromEmailAddress: env.ALERT_FROM,
-          Destination: { ToAddresses: [office.alert_email] },
+          Destination: { ToAddresses: [to] },
           Content: { Simple: { Subject: { Data: subject }, Body: { Text: { Data: text }, Html: { Data: html } } } }
         }));
         return true;

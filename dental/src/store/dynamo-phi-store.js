@@ -9,7 +9,7 @@
  *   <prefix>-items   PK pk, SK sk, GSI gsi1 (gsi1pk, gsi1sk), TTL attribute "ttl"
  *     CALL#<rid>              EVT#<ts>#<n> | REF#<ref> | MSG#<ts>#<id> | BOOK#<ts>#<id>
  *     CONTACT#<office>#<phone> CONSENT#<ts>#<id> | OPTOUT#<channel> | OUTREACH#<ts>#<n>
- *     STAFF#<cognito sub>     OFFICE#<office id>
+ *     STAFF#<cognito sub>     OFFICE#<office id>     (gsi1: STAFFOF#<office id> / email, for the office's Users list)
  *     ACCESS#<yyyy-mm-dd>     <ts>#<n>
  *   gsi1: APPT#<nexhealth appt id> -> booking;  OFFICE#<id>#MSG -> messages by time
  */
@@ -238,11 +238,42 @@ function createDynamoPhiStore({ kv, prefix = 'svaraa-dental' }) {
         last_callback_result: result, updated_at: at, history: capped(c.history, { at, by: by || '', action: `callback:${result}` }) } });
     },
     async staffBySub(sub) {
-      return (await queryAll(ITEMS, { pk: ['pk', `STAFF#${sub}`], sk: ['sk', 'begins_with', 'OFFICE#'] })).map(strip).filter((s) => s.active !== false);
+      const rows = (await queryAll(ITEMS, { pk: ['pk', `STAFF#${sub}`], sk: ['sk', 'begins_with', 'OFFICE#'] }));
+      // Rows written before the Users tab have no office index; add it so they show in Settings > Users.
+      for (const r of rows.filter((x) => !x.gsi1pk && x.office_id)) {
+        await kv.update(ITEMS, { pk: r.pk, sk: r.sk }, { set: { gsi1pk: `STAFFOF#${r.office_id}`, gsi1sk: String(r.email || r.cognito_sub) } }).catch(() => null);
+      }
+      return rows.map(strip).filter((s) => s.active !== false);
     },
     async addStaff(s) {
       await kv.put(ITEMS, { id: s.id || crypto.randomUUID(), active: true, role: 'front_desk', created_at: nowIso(), ...s,
-        pk: `STAFF#${s.cognito_sub}`, sk: `OFFICE#${s.office_id}` });
+        pk: `STAFF#${s.cognito_sub}`, sk: `OFFICE#${s.office_id}`, gsi1pk: `STAFFOF#${s.office_id}`, gsi1sk: String(s.email || s.cognito_sub) });
+    },
+    /** Everyone on an office's team, active or not (Settings > Users). */
+    async listStaff(officeId) {
+      return (await queryAll(ITEMS, { index: 'gsi1', pk: ['gsi1pk', `STAFFOF#${officeId}`] })).map(strip);
+    },
+    async getStaff(sub, officeId) {
+      const r = await kv.get(ITEMS, { pk: `STAFF#${sub}`, sk: `OFFICE#${officeId}` });
+      return r ? strip(r) : null;
+    },
+    /** Change role / active / name / phone on one membership. */
+    async updateStaff(sub, officeId, patch) {
+      const cur = await kv.get(ITEMS, { pk: `STAFF#${sub}`, sk: `OFFICE#${officeId}` });
+      if (!cur) return null;
+      const set = { updated_at: nowIso(), gsi1pk: `STAFFOF#${officeId}`, gsi1sk: String(cur.email || sub) };
+      for (const k of ['role', 'active', 'name', 'phone', 'updated_by']) if (patch[k] !== undefined) set[k] = patch[k];
+      return strip(await kv.update(ITEMS, { pk: cur.pk, sk: cur.sk }, { set }));
+    },
+    /** Newest access-log entries over the last `days` days (one partition per day). */
+    async listAccess({ days = 7, limit = 500, now = new Date() } = {}) {
+      const out = [];
+      for (let i = 0; i < days && out.length < limit; i++) {
+        const day = new Date(now.getTime() - i * 86400000).toISOString().slice(0, 10);
+        const page = await kv.query(ITEMS, { pk: ['pk', `ACCESS#${day}`], desc: true, limit: limit - out.length });
+        out.push(...page.items.map(strip));
+      }
+      return out;
     },
     async logAccess(e) {
       const ts = nowIso();
@@ -257,6 +288,9 @@ function createDynamoPhiStore({ kv, prefix = 'svaraa-dental' }) {
     },
     async claimAlert(rid) {
       return !!(await kv.update(CALLS, { retell_call_id: rid }, { set: { alert_sent_at: nowIso() }, condition: { notExists: 'alert_sent_at' } }));
+    },
+    async claimBookingText(rid) {
+      return !!(await kv.update(CALLS, { retell_call_id: rid }, { set: { booking_text_at: nowIso() }, condition: { notExists: 'booking_text_at' } }));
     },
     async claimStaffText(rid) {
       return !!(await kv.update(CALLS, { retell_call_id: rid }, { set: { staff_text_sent_at: nowIso() }, condition: { notExists: 'staff_text_sent_at' } }));

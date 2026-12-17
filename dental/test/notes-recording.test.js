@@ -58,7 +58,7 @@ test('recording: 404 in mock mode, presigned URL for own office only, CSP allows
   const mock = makeApp({ staff: STAFF, verifyToken });
   await seed(mock.route);
   const c = (await get(mock.route, '/api/calls', 'desk-a')).json.calls[0];
-  const r0 = await get(mock.route, `/api/calls/${c.id}/recording`, 'desk-a');
+  const r0 = await get(mock.route, `/api/calls/${c.id}/recording`, 'owner');
   assert.equal(r0.status, 404);
   assert.deepEqual(r0.json, { error: 'no recording' });
 
@@ -66,10 +66,11 @@ test('recording: 404 in mock mode, presigned URL for own office only, CSP allows
   await seed(route);
   const calls = (await get(route, '/api/calls?status=open', 'owner')).json.calls;
   const em = calls.find((x) => x.retell_call_id === 'c_em'); const es = calls.find((x) => x.retell_call_id === 'c_es');
-  assert.equal((await get(route, `/api/calls/${em.id}/recording`, 'desk-a')).status, 404, 'bucket set but no recording on this call');
+  assert.equal((await get(route, `/api/calls/${em.id}/recording`, 'owner')).status, 404, 'bucket set but no recording on this call');
   await deps.phi.upsertCall('c_em', { recording_s3_key: `recordings/${OFFICE}/c_em.wav` });
   assert.equal((await get(route, `/api/calls/${em.id}`, 'desk-a')).json.call.has_recording, true);
-  const ok = await get(route, `/api/calls/${em.id}/recording`, 'desk-a');
+  assert.equal((await get(route, `/api/calls/${em.id}/recording`, 'desk-a')).status, 403, 'receptionists may not play recordings by default');
+  const ok = await get(route, `/api/calls/${em.id}/recording`, 'owner');
   assert.equal(ok.status, 200);
   const u = new URL(ok.json.url);
   assert.equal(u.host, 'svaraa-test-rec.s3.us-west-2.amazonaws.com');

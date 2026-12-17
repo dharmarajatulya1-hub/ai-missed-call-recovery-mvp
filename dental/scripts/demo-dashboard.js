@@ -118,7 +118,18 @@ async function seedHistory() {
   }
 }
 
-seed().then(seedOutreach).then(seedHistory).then(() => {
+// Made-up team for Settings > Users (fictional people, example.com addresses).
+async function seedTeam() {
+  const people = [['Lisa Chen', 'lisa@example.com', 'office_manager'], ['Amanda Ruiz', 'amanda@example.com', 'receptionist'],
+    ['Rachel Ortiz', 'rachel@example.com', 'receptionist'], ['Dr. Michael Lee', 'michael.lee@example.com', 'dentist'],
+    ['Former billing contractor', 'billing@example.com', 'billing_staff', false]];
+  for (const [name, email, role, active = true] of people) {
+    const sub = `demo-${email.split('@')[0].replace(/\W/g, '')}`;
+    await deps.phi.addStaff({ id: sub, cognito_sub: sub, email, name, role, office_id: MAPLE, active });
+  }
+}
+
+seed().then(seedOutreach).then(seedHistory).then(seedTeam).then(() => {
   const port = Number(process.env.PORT || 8787);
   http.createServer((req, res) => {
     const chunks = [];

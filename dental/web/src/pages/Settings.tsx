@@ -14,7 +14,7 @@ import { KIND_LABEL } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { UsagePanel } from './Usage';
 import { Card, PageHead, SegTabs } from '@/components/dash';
-import { TeamPanel } from './Team';
+import { NotificationsPanel, RolesPanel, SecurityPanel, UsersPanel } from './Team';
 
 /*
  * Office settings, worded as questions. Saves through PUT /api/offices/:id/settings (the same endpoint and
@@ -38,17 +38,21 @@ const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
 
 export function SettingsPage({ sub }: { sub?: string | null }) {
   const { office, me } = useApp();
-  const pick = (x?: string | null) => (x === 'usage' && me.is_admin ? 'usage' : x === 'team' ? 'team' : 'office') as 'office' | 'team' | 'usage';
-  const [tab, setTab] = React.useState(pick(sub));
-  React.useEffect(() => { setTab(pick(sub)); }, [sub]);
+  type Tab = 'office' | 'users' | 'roles' | 'notifications' | 'security' | 'usage';
+  const TABS: Tab[] = ['office', 'users', 'roles', 'notifications', 'security', 'usage'];
+  const pick = (x?: string | null): Tab => (x === 'team' ? 'users' : x === 'usage' && !me.is_admin ? 'office' : TABS.includes(x as Tab) ? (x as Tab) : 'office');
+  const [tab, setTabState] = React.useState<Tab>(pick(sub));
+  React.useEffect(() => { setTabState(pick(sub)); }, [sub]);
+  const setTab = (t: Tab) => { setTabState(t); history.replaceState(null, '', '#settings/' + t); };
   const canEdit = me.editable_offices.some((o) => o.id === office.id);
+  const items: [Tab, React.ReactNode][] = [['office', 'Practice'], ['users', 'Users'], ['roles', 'Roles'], ['notifications', 'Notifications'], ['security', 'Security']];
+  if (me.is_admin) items.push(['usage', <span key="u" className="flex items-center gap-1"><BarChart3 className="size-3.5" />Usage</span>]);
   return (
     <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-5 md:px-6">
-      <PageHead icon={<SettingsIcon />} title="Settings" sub={`Practice details, how the AI answers, people and security · ${office.name}`} />
-      <SegTabs value={tab} onChange={setTab} items={(me.is_admin
-        ? [['office', 'Practice and AI'], ['team', 'Team & security'], ['usage', <span key="u" className="flex items-center gap-1"><BarChart3 className="size-3.5" />Usage</span>]]
-        : [['office', 'Practice and AI'], ['team', 'Team & security']]) as ['office' | 'team' | 'usage', React.ReactNode][]} />
-      {tab === 'team' ? <TeamPanel /> : tab === 'usage' && me.is_admin ? <UsagePanel /> : canEdit ? <OfficeSettings key={office.id} /> : <Card><Empty title="Only the office owner can change settings">Ask your office owner if something needs to change.</Empty></Card>}
+      <PageHead icon={<SettingsIcon />} title="Settings" sub={`Practice details, people, alerts and security · ${office.name}`} />
+      <SegTabs value={tab} onChange={setTab} items={items} />
+      {tab === 'users' ? <UsersPanel /> : tab === 'roles' ? <RolesPanel /> : tab === 'notifications' ? <NotificationsPanel /> : tab === 'security' ? <SecurityPanel />
+        : tab === 'usage' && me.is_admin ? <UsagePanel /> : canEdit ? <OfficeSettings key={office.id} /> : <Card><Empty title="Your role can't change practice settings">Ask your Practice Owner if something needs to change.</Empty></Card>}
     </div>
   );
 }

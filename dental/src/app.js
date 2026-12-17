@@ -21,6 +21,7 @@ const { createTwilioSender, createMemorySender } = require('./sms/texting');
 const { NexHealthClient } = require('./nexhealth/client');
 const { handleNexHealthEvent } = require('./router');
 const { createCognitoVerifier } = require('./dashboard/auth');
+const { createCognitoAdmin, createMemoryCognitoAdmin } = require('./dashboard/cognito-admin');
 const { createResendAlerter } = require('./notify/email');
 const { createVerificationStore } = require('./store/verification-store');
 const { StediClient, MockStedi } = require('./eligibility/stedi');
@@ -78,6 +79,7 @@ function createApp(env = process.env, overrides = {}) {
       env, phi, nex, ...sinks,
       officeStore: officeStore || createMemoryOfficeStore(offices),
       verifyToken: overrides.verifyToken || (env.NODE_ENV !== 'production' ? async (t) => (t === 'dev' ? { sub: 'dev-user' } : null) : null),
+      cognitoAdmin: overrides.cognitoAdmin || createMemoryCognitoAdmin(),
       waitForInsertionMs: overrides.waitForInsertionMs ?? 2000,
       campaigns: overrides.campaigns || createCampaignStore({ kv }),
       retell: overrides.retell || null,
@@ -110,6 +112,8 @@ function createApp(env = process.env, overrides = {}) {
       alerter: null,
       ...createAwsSinks(env),
       verifyToken: overrides.verifyToken || productionVerifier(env),
+      // Settings > Users invites (Cognito, invite-only). Needs AdminGetUser/AdminCreateUser on the pool.
+      cognitoAdmin: overrides.cognitoAdmin || (env.COGNITO_USER_POOL_ID ? createCognitoAdmin({ region: env.COGNITO_REGION || region, userPoolId: env.COGNITO_USER_POOL_ID }) : null),
       campaigns: createCampaignStore({ kv, prefix }),
       retell: overrides.retell || (env.RETELL_API_KEY ? createRetellClient({ apiKey: env.RETELL_API_KEY }) : null),
       ...overrides.sinks,

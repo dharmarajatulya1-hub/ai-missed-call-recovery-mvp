@@ -8,6 +8,7 @@ const { isSpamCall } = require('../lib/spam');
 const { handleOutreachCallEnded } = require('../outbound/runner');
 const { maybeTextBack } = require('../sms/texting');
 const { maybeStaffText } = require('../sms/staff-alerts');
+const { maybeBookingText } = require('../sms/booking-confirm');
 
 // Stored from_number is always the patient / other party (inbound: caller; outbound: who we dialed).
 function party(call) {
@@ -130,11 +131,18 @@ async function handleCallEvent(payload, deps) {
     }
     await sendAlert(updated, { phi, officeStore, alerter });
     // After-call text to the office's own staff (off unless STAFF_TEXT_ALERTS=1 and the office listed numbers).
-    if (deps.staffSms && updated?.office_id) {
+    if ((deps.staffSms || alerter) && updated?.office_id) {
       try {
         const office = await officeStore.getById(updated.office_id);
         if (office) await maybeStaffText({ office, call: updated, deps });
       } catch (e) { require('../lib/log').warn('staff text failed', { call_id: id, error_code: e.code || e.name }); }
+    }
+    // Booking confirmation text to the patient (off unless SMS_SENDING=1 and the office switch; src/sms/booking-confirm.js).
+    if (deps.sms && updated?.outcome === 'booked' && updated.office_id) {
+      try {
+        const office = await officeStore.getById(updated.office_id);
+        if (office) await maybeBookingText({ office, call: updated, deps, now: deps.now ? deps.now() : new Date() });
+      } catch (e) { require('../lib/log').warn('booking text failed', { call_id: id, error_code: e.code || e.name }); }
     }
   }
   await phi.addEvent(id, `webhook.${event}`, null, {});
@@ -150,10 +158,15 @@ async function sendAlert(callRow, { phi, officeStore, alerter }) {
   if (!office || !office.alerts_enabled || !office.alert_email) return;
   if (!(await phi.claimAlert(callRow.retell_call_id))) return; // already sent (Retell retries)
   try {
-    await alerter.callAlert(office, { callLogId: callRow.id, urgent: !!callRow.emergency_tier });
+    await alerter.callAlert(office, { callLogId: callRow.id, urgent: !!callRow.emergency_tier, call: callRow, waiting: await waitingCount(phi, office.id) });
   } catch (e) {
     require('../lib/log').warn('alert email failed', { office_id: office.id, error_code: e.code || e.name });
   }
 }
 
-module.exports = { usageFrom, handleCallEvent };
+/** Open call-backs for the office (counted for the alert email; a number only, no patient data). */
+async function waitingCount(phi, officeId) {
+  try { return (await phi.listCalls([officeId], { status: 'open', limit: 200 })).length; } catch { return undefined; }
+}
+
+module.exports = { usageFrom, handleCallEvent, waitingCount };

@@ -87,7 +87,7 @@ test('email alert: once per call, no patient details, respects the office switch
   const mail = alertEmail({ name: 'Sonrisa Dental' }, { callLogId: call.id, urgent: false }, 'https://api.example.com');
   const all = mail.subject + mail.text + mail.html;
   for (const phi of ['Rosa', 'cleaning', '555']) assert.ok(!all.includes(phi), `email leaks ${phi}`);
-  assert.ok(mail.text.includes(`/app#call=${call.id}`));
+  assert.ok(mail.text.includes(`/app#calls/${call.id}`));
 });
 
 test('Cognito verifier: accepts a valid access token, rejects wrong client, expiry, tampering', async () => {
