@@ -143,7 +143,10 @@ export const api = {
   followUp: (id: string, status: FollowUp) => post<{ id: string; follow_up_status: FollowUp }>(`/api/calls/${id}/follow-up`, { status }),
   note: (id: string, text: string) => post<{ note: CallDetail['notes'][number] }>(`/api/calls/${id}/notes`, { text }),
   recording: (id: string) => call<{ url: string }>(`/api/calls/${id}/recording`),
-  assign: (id: string, to: 'me' | null) => post<{ assigned_to: string | null }>(`/api/calls/${id}/assign`, { to }),
+  assign: (id: string, to: 'me' | null | string) => post<{ assigned_to: string | null }>(`/api/calls/${id}/assign`, { to }),
+  /** Take over from the AI (pause automated text replies in this conversation) or hand it back. */
+  aiPause: (id: string, paused: boolean) => post<{ id: string; ai_paused: boolean }>(`/api/calls/${id}/ai`, { paused }),
+  people: (officeId: string) => call<{ people: { email: string; name: string; role: string }[] }>(`/api/offices/${officeId}/people`).then((r) => r.people),
   callback: (id: string, result: 'reached' | 'no_answer' | 'voicemail') =>
     post<{ callback_count: number; last_callback_at: string; last_callback_result: string }>(`/api/calls/${id}/callback`, { result }),
   text: (id: string, text: string) => post<{ message: TextMessage }>(`/api/calls/${id}/text`, { text }),
