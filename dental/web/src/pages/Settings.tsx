@@ -91,7 +91,7 @@ function OfficeSettings() {
   const kinds = (dn.booking_rules?.bookable_kinds || []).length;
   const told = TEXTS.filter(([k]) => String(dn[k] || '').trim()).length + LISTS.filter(([k]) => (dn[k] || []).some((v) => v.trim())).length;
   const valued = KINDS.filter((k) => dn.visit_values?.[k] != null).length;
-  const texting = dn.texting?.missed_call_textback || dn.texting?.reminders || dn.texting?.auto_reply;
+  const texting = dn.texting?.missed_call_textback || dn.texting?.reminders || dn.texting?.auto_reply || dn.texting?.booking_confirmation;
 
   return (
     <>
@@ -174,10 +174,11 @@ function OfficeSettings() {
       <Group id="posted" title="How do we keep you posted?" summary={`Weekly email ${dn.weekly_summary ? 'on' : 'off'} · texting ${texting ? 'on' : 'off'} · outreach ${dn.outreach?.channels?.voice ? 'on' : 'off'}`}>
         <Toggle label="Weekly summary email" hint="Counts only, no patient details." checked={dn.weekly_summary === true} onChange={(v) => set((x) => { x.dental.weekly_summary = v; })} />
         {me.is_admin ? <>
-          <div className="border-t pt-3 text-xs text-muted-foreground">Texting · Svaraa admins only · nothing sends until texting is on service-wide</div>
+          <div className="border-t pt-3 text-xs text-muted-foreground">Texting · Svaraa admins only</div>
           <Toggle label="Text back callers who hang up" hint="Once a day per number, at most." checked={dn.texting?.missed_call_textback === true} onChange={(v) => set((x) => { x.dental.texting = { ...x.dental.texting, missed_call_textback: v }; })} />
           <Toggle label="Day-before reminders" hint="Only to patients who agreed on a call." checked={dn.texting?.reminders === true} onChange={(v) => set((x) => { x.dental.texting = { ...x.dental.texting, reminders: v }; })} />
           <Toggle label="Auto replies to texts" hint="Hours, address, parking, booking requests. Everything else goes to the team." checked={dn.texting?.auto_reply === true} onChange={(v) => set((x) => { x.dental.texting = { ...x.dental.texting, auto_reply: v }; })} />
+          <Toggle label="Booking confirmation text" hint="One text after Ava books a visit, with the time and the office number." checked={dn.texting?.booking_confirmation === true} onChange={(v) => set((x) => { x.dental.texting = { ...x.dental.texting, booking_confirmation: v }; })} />
         </> : (
           <div className="flex items-center justify-between border-t py-2 text-[13.5px]"><span className="text-muted-foreground">Text messages</span>{dn.texting?.missed_call_textback || dn.texting?.reminders || dn.texting?.auto_reply ? <Pill tone="green" dot>{dn.texting?.auto_reply ? 'On · auto replies' : 'On'}</Pill> : <Pill tone="grey" dot>Off</Pill>}</div>
         )}

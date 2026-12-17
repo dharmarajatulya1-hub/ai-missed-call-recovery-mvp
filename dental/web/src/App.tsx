@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { BarChart3, Bell, Bot, ListChecks, CalendarDays, Plug, Users, Workflow, Command as CommandIcon, LayoutDashboard, LogOut, MapPin, Megaphone, Moon, Phone, PhoneCall, Plus, Search, Settings as SettingsIcon, ShieldCheck, Sun, Undo2 } from 'lucide-react';
+import { BarChart3, Bell, Bot, CalendarDays, Plug, Users, Workflow, Command as CommandIcon, LayoutDashboard, LogOut, MapPin, Megaphone, Moon, Phone, PhoneCall, Plus, Search, Settings as SettingsIcon, ShieldCheck, Sun, Undo2 } from 'lucide-react';
 import { api, type Me } from '@/lib/api';
 import { DEV, onSignInProblem, signOut, startIdleLogoff } from '@/lib/auth';
 import { AppProvider, RANGE_LABEL, useApp, useRoute, VIEWS, type RangeKey, type View } from '@/lib/store';
@@ -23,7 +23,6 @@ import { WorkflowsPage } from '@/pages/Workflows';
 import { IntegrationsPage } from '@/pages/Integrations';
 import { InsurancePage } from '@/pages/Insurance';
 import { SettingsPage } from '@/pages/Settings';
-import { TasksPage } from '@/pages/Tasks';
 import { AgentPage } from '@/pages/Agent';
 
 export function Root() {
@@ -59,7 +58,7 @@ function Logo({ small, onDark }: { small?: boolean; onDark?: boolean }) {
 }
 
 const NAV: { view: View; icon: React.ElementType; demo?: boolean }[] = [
-  { view: 'today', icon: LayoutDashboard }, { view: 'calls', icon: Phone }, { view: 'tasks', icon: ListChecks }, { view: 'appointments', icon: CalendarDays }, { view: 'patients', icon: Users, demo: true }, { view: 'reports', icon: BarChart3 }, { view: 'outreach', icon: Megaphone }, { view: 'insurance', icon: ShieldCheck }
+  { view: 'today', icon: LayoutDashboard }, { view: 'calls', icon: Phone }, { view: 'appointments', icon: CalendarDays }, { view: 'patients', icon: Users, demo: true }, { view: 'reports', icon: BarChart3 }, { view: 'outreach', icon: Megaphone }, { view: 'insurance', icon: ShieldCheck }
 ];
 
 function Shell() {
@@ -67,7 +66,7 @@ function Shell() {
   const [view, id, go] = useRoute();
   const [palette, setPalette] = React.useState(false);
   const openCount = calls.filter(isOpen).length;
-  const counts: Partial<Record<View, number>> = { calls: openCount, tasks: openCount };
+  const counts: Partial<Record<View, number>> = { calls: openCount };
   const isOwner = officePerms(office).has('manage_users') || me.is_admin;
 
   React.useEffect(() => {
@@ -78,7 +77,6 @@ function Shell() {
 
   const lastCall = calls[0]?.started_at;
   const page = view === 'calls' ? <CallsPage id={id} go={go} />
-    : view === 'tasks' ? <TasksPage go={go} />
     : view === 'agent' ? <AgentPage go={go} />
     : view === 'reports' ? <ReportsPage />
     : view === 'appointments' ? <AppointmentsPage />
@@ -90,7 +88,7 @@ function Shell() {
     : view === 'settings' ? <SettingsPage sub={id} />
     : <TodayPage go={go} />;
   // The home page sits on the grey ground with white cards; work pages keep one white surface.
-  const onGround = ['today', 'tasks', 'agent', 'outreach', 'insurance', 'settings', 'reports', 'patients', 'workflows', 'integrations'].includes(view);
+  const onGround = ['today', 'agent', 'outreach', 'insurance', 'settings', 'reports', 'patients', 'workflows', 'integrations'].includes(view);
 
   return (
     <div className="flex h-full">
@@ -212,7 +210,7 @@ function Bell_({ go }: { go: (v: View, id?: string | null) => void }) {
             <span className="flex-none text-xs text-faint">{new Date(c.started_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
           </DropdownMenuItem>
         ))}
-        {older > 0 && <><DropdownMenuSeparator /><DropdownMenuItem onSelect={() => go('tasks')}>{older} older follow-up{older === 1 ? '' : 's'} in Tasks</DropdownMenuItem></>}
+        {older > 0 && <><DropdownMenuSeparator /><DropdownMenuItem onSelect={() => go('calls')}>{older} older follow-up{older === 1 ? '' : 's'} in the hub</DropdownMenuItem></>}
         {items.length > 0 && <>{!older && <DropdownMenuSeparator />}<DropdownMenuItem onSelect={() => go('calls')}>Open Calls</DropdownMenuItem></>}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -259,7 +257,7 @@ function Palette({ open, setOpen, go, isOwner }: { open: boolean; setOpen: (o: b
       <CommandList>
         <CommandEmpty>Nothing found.</CommandEmpty>
         <CommandGroup heading="Go to">
-          {(['today', 'calls', 'tasks', 'agent', 'appointments', 'patients', 'reports', 'outreach', 'insurance', 'workflows', 'integrations', 'settings'] as View[]).map((v) => <CommandItem key={v} onSelect={() => run(() => go(v))}>{VIEWS[v]}</CommandItem>)}
+          {(['today', 'calls', 'agent', 'appointments', 'patients', 'reports', 'outreach', 'insurance', 'workflows', 'integrations', 'settings'] as View[]).map((v) => <CommandItem key={v} onSelect={() => run(() => go(v))}>{VIEWS[v]}</CommandItem>)}
         </CommandGroup>
         {todo.length > 0 && (
           <CommandGroup heading="Waiting on you">
