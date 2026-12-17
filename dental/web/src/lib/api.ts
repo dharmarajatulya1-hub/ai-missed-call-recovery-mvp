@@ -120,7 +120,7 @@ export type Settings = {
     staff_transfer?: { enabled?: boolean; number?: string };
     visit_values?: Record<string, number>;
     booking_rules?: { bookable_kinds?: string[]; self_cancel?: boolean; self_reschedule?: boolean; change_min_hours?: number };
-    texting?: { missed_call_textback?: boolean; reminders?: boolean; auto_reply?: boolean };
+    texting?: { missed_call_textback?: boolean; reminders?: boolean; auto_reply?: boolean; booking_confirmation?: boolean };
     outreach?: { from_number?: string; callback_number?: string; holidays?: string[]; channels?: { voice?: boolean; sms?: boolean } };
     accepted_insurance?: string[]; providers?: string[]; services?: string[];
   };

@@ -1,13 +1,14 @@
 import * as React from 'react';
 import { api, recentCalls, type CallRow, type Me, type Office, type Settings } from './api';
 
-export type View = 'today' | 'calls' | 'tasks' | 'agent' | 'appointments' | 'patients' | 'reports' | 'outreach' | 'insurance' | 'workflows' | 'integrations' | 'settings';
-export const VIEWS: Record<View, string> = { today: 'Command Center', calls: 'Calls', tasks: 'Tasks', agent: 'AI voice agent', appointments: 'Appointments', patients: 'Patients', reports: 'Reports', workflows: 'Workflows', integrations: 'Integrations', outreach: 'Campaigns', insurance: 'Insurance', settings: 'Settings' };
+export type View = 'today' | 'calls' | 'agent' | 'appointments' | 'patients' | 'reports' | 'outreach' | 'insurance' | 'workflows' | 'integrations' | 'settings';
+export const VIEWS: Record<View, string> = { today: 'Command Center', calls: 'Communication Hub', agent: 'AI voice agent', appointments: 'Appointments', patients: 'Patients', reports: 'Reports', workflows: 'Workflows', integrations: 'Integrations', outreach: 'Campaigns', insurance: 'Insurance', settings: 'Settings' };
 
 /** Hash routes: #today, #calls, #calls/<id>, #outreach, #insurance, #settings */
 export function useRoute(): [View, string | null, (v: View, id?: string | null) => void] {
   const parse = () => {
-    const [v, id] = location.hash.replace(/^#/, '').split('/');
+    let [v, id] = location.hash.replace(/^#/, '').split('/');
+    if (v === 'tasks') v = 'calls'; // Tasks now live in the Communication Hub
     return [(v in VIEWS ? v : 'today') as View, id || null] as const;
   };
   const [r, setR] = React.useState(parse);

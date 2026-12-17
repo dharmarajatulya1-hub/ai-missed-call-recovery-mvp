@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ArrowLeft, Bell, Bot, Inbox, Siren, Hourglass, UserRound, Download, MessageSquare, CalendarCheck, Check, ChevronDown, Clock, Hand, Mic, Moon, Phone, PhoneCall, Search, Send, StickyNote, UserCheck } from 'lucide-react';
+import { ArrowLeft, Bell, Bot, Inbox, UserRound, Download, MessageSquare, CalendarCheck, Check, ChevronDown, Clock, Hand, Mic, Phone, PhoneCall, Search, Send, StickyNote, UserCheck } from 'lucide-react';
 import { api, type CallDetail, type CallRow, type FollowUp, type TextMessage } from '@/lib/api';
 import { useApp, type View } from '@/lib/store';
 import { useToast } from '@/components/toast';
@@ -13,11 +13,14 @@ import { ago, bookingState, callerName, fmtDur, fmtPhone, fmtTime, fmtWhen, hist
 import { cn } from '@/lib/utils';
 import { officePerms } from '@/lib/team-api';
 import { CallLog } from './CallLog';
+import { due, GROUP_LABEL, groupOf, nextStep, workOrder } from '@/lib/tasks';
 import { handledBy, OUTCOME, outcomeOf, topicOf } from '@/lib/calls';
 import { TOPIC_LABEL } from '@/components/dash';
 
-type Tab = 'todo' | 'mine' | 'calls' | 'texts' | 'handled' | 'all';
-const TABS: Record<Tab, string> = { todo: 'Waiting', mine: 'Mine', calls: 'Calls', texts: 'Texts', handled: 'Resolved', all: 'All' };
+type Tab = 'todo' | 'mine' | 'handled' | 'all';
+const TABS: Record<Tab, string> = { todo: 'Needs action', mine: 'Mine', handled: 'Resolved', all: 'All' };
+type Channel = 'any' | 'calls' | 'texts';
+const CHANNEL: Record<Channel, string> = { any: 'Calls and texts', calls: 'Calls only', texts: 'Texts only' };
 const isCall = (c: CallRow) => c.direction !== 'sms';
 const TEXT_REASONS = ['text_reply', 'text_out', 'text_auto'];
 /** Conversations with any text in or out. */
@@ -54,16 +57,15 @@ function HubInbox({ id, go, modeSwitch }: { id: string | null; go: (v: View, id?
   const toast = useToast();
   const [tab, setTab] = React.useState<Tab>('todo');
   const [q, setQ] = React.useState('');
+  const [channel, setChannel] = React.useState<Channel>('any');
 
   const counts = {
     todo: calls.filter(isOpen).length,
     mine: calls.filter((c) => c.assigned_to === me.email && isOpen(c)).length,
-    calls: calls.filter(isCall).length,
-    texts: calls.filter(hasTexts).length,
     handled: calls.filter((c) => !isOpen(c)).length,
     all: calls.length
   };
-  const list = React.useMemo(() => filterCalls(calls, tab, q, me.email), [calls, tab, q, me.email]);
+  const list = React.useMemo(() => filterCalls(calls, tab, q, me.email, channel), [calls, tab, q, me.email, channel]);
   const [exporting, setExporting] = React.useState(false);
   // Same as the classic view: fetch through /api/calls?purpose=export (logged as export_calls in the access log), up to 2,000 rows,
   // then apply the open tab and search, so the file matches what is on screen.
@@ -76,7 +78,7 @@ function HubInbox({ id, go, modeSwitch }: { id: string | null; go: (v: View, id?
         rows = rows.concat(got);
         if (got.length < 200) break;
       }
-      const out = filterCalls(rows.slice(0, 2000), tab, q, me.email);
+      const out = filterCalls(rows.slice(0, 2000), tab, q, me.email, channel);
       downloadCallsCsv(out, (oid) => offices.find((o) => o.id === oid)?.name || '');
       toast(`${out.length} ${out.length === 1 ? 'call' : 'calls'} exported`);
     } catch { toast('Export failed', { error: true }); } finally { setExporting(false); }
@@ -99,7 +101,6 @@ function HubInbox({ id, go, modeSwitch }: { id: string | null; go: (v: View, id?
       <div className={cn('flex w-full flex-col border-r md:w-[376px] md:flex-none', id && 'hidden md:flex')}>
         <div className="flex-none space-y-2.5 border-b p-3">
           <div className="flex items-center justify-between gap-2"><span className="text-[15px] font-bold tracking-tight">Communication Hub</span>{modeSwitch}</div>
-          <HubStats calls={calls} onPick={setTab} />
           <div className="flex gap-1 overflow-x-auto">
             {(Object.keys(TABS) as Tab[]).map((t) => (
               <button key={t} onClick={() => setTab(t)} className={cn('flex h-7 flex-none items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[13px] font-medium', tab === t ? 'bg-sel text-foreground' : 'text-muted-foreground hover:text-foreground')}>
@@ -109,19 +110,26 @@ function HubInbox({ id, go, modeSwitch }: { id: string | null; go: (v: View, id?
           </div>
           <div className="flex gap-2">
             <div className="relative flex-1"><Search className="absolute left-2.5 top-2.5 size-4 text-faint" /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, number, reason" className="pl-8" /></div>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild><Button variant="outline" size="icon" aria-label={CHANNEL[channel]} title={CHANNEL[channel]} className={cn(channel !== 'any' && 'text-brand')}>{channel === 'texts' ? <MessageSquare /> : channel === 'calls' ? <Phone /> : <Inbox />}</Button></DropdownMenuTrigger>
+              <DropdownMenuContent align="end">{(Object.keys(CHANNEL) as Channel[]).map((ch) => <DropdownMenuItem key={ch} onSelect={() => setChannel(ch)}>{channel === ch ? <Check className="size-3.5" /> : <span className="w-3.5" />}{CHANNEL[ch]}</DropdownMenuItem>)}</DropdownMenuContent>
+            </DropdownMenu>
             <Button variant="outline" size="icon" aria-label="Export these calls as CSV" title="Export these calls as CSV" disabled={!list.length || exporting}
               onClick={exportCsv}><Download /></Button>
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
           {!callsLoaded && [0, 1, 2, 3, 4].map((i) => <div key={i} className="flex gap-3 border-b p-3"><Skeleton className="size-9 rounded-full" /><div className="flex-1 space-y-2"><Skeleton className="h-4 w-1/2" /><Skeleton className="h-3 w-3/4" /></div></div>)}
-          {callsLoaded && !list.length && <Empty icon={<Check className="size-5" />} title={tab === 'todo' ? 'Nothing waiting on you' : tab === 'mine' ? 'No calls assigned to you' : tab === 'texts' ? 'No text conversations yet' : tab === 'calls' ? 'No calls here' : 'No conversations here'}>{q ? 'Try a different search.' : undefined}</Empty>}
+          {callsLoaded && !list.length && <Empty icon={<Check className="size-5" />} title={tab === 'todo' ? 'All caught up' : tab === 'mine' ? 'No calls assigned to you' : 'No conversations here'}>{q ? 'Try a different search.' : undefined}</Empty>}
           {list.map((c, i) => {
             const prev = list[i - 1];
-            const showDay = (tab === 'all' || tab === 'handled' || tab === 'calls') && (!prev || dayLabel(prev.started_at) !== dayLabel(c.started_at));
+            const work = tab === 'todo' || tab === 'mine';
+            const head = work ? GROUP_LABEL[groupOf(c)] : dayLabel(c.started_at);
+            const prevHead = prev && (work ? GROUP_LABEL[groupOf(prev)] : dayLabel(prev.started_at));
+            const n = work ? list.filter((x) => groupOf(x) === groupOf(c)).length : 0;
             return (
               <React.Fragment key={c.id}>
-                {showDay && <div className="sticky top-0 z-10 bg-surface/95 px-3 pb-1 pt-3 text-xs font-semibold text-faint backdrop-blur">{dayLabel(c.started_at)}</div>}
+                {head !== prevHead && <div className="sticky top-0 z-10 flex items-center gap-1.5 bg-surface/95 px-3 pb-1 pt-3 text-xs font-semibold text-faint backdrop-blur">{head}{work && <span className="font-normal tabular">{n}</span>}</div>}
                 <Row c={c} active={c.id === id} me={me.email} onClick={() => go('calls', c.id)} />
               </React.Fragment>
             );
@@ -137,32 +145,25 @@ function HubInbox({ id, go, modeSwitch }: { id: string | null; go: (v: View, id?
 }
 
 function Row({ c, active, onClick, me }: { c: CallRow; active: boolean; onClick: () => void; me: string }) {
+  const open = isOpen(c);
   const st = STATUS[(c.follow_up_status || 'none') as FollowUp];
-  const afterHours = new Date(c.started_at).getHours() >= 18 || new Date(c.started_at).getHours() < 8 || [0, 6].includes(new Date(c.started_at).getDay());
-  const ch = channels(c);
+  const d = open ? due(c) : null;
+  const textWaiting = !!c.last_text_at && (!c.last_text_out_at || c.last_text_at > c.last_text_out_at);
   return (
     <button onClick={onClick} className={cn('flex w-full gap-3 border-b px-3 py-3 text-left transition-colors', active ? 'bg-sel' : 'hover:bg-accent')}>
       <Initials name={callerName(c)} urgent={isUrgent(c)} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
           <span className="truncate font-semibold">{callerName(c)}</span>
-          {isUrgent(c) && <Pill tone="red">Urgent</Pill>}
+          {isUrgent(c) && open && <Pill tone="red">Urgent</Pill>}
+          {textWaiting && <MessageSquare className="size-3.5 flex-none text-brand" aria-label="New text" />}
           <span className="ml-auto flex-none text-xs text-faint tabular">{fmtWhen(c.started_at)}</span>
         </div>
-        <div className="truncate text-[13px] text-muted-foreground">{reasonText(c)}</div>
-        <div className="mt-1.5 flex flex-wrap items-center gap-1">
-          <Pill tone={st.tone} dot>{st.label}</Pill>
-          {c.assigned_to && <Pill outline>{c.assigned_to === me ? 'Yours' : c.assigned_to.split('@')[0]}</Pill>}
-          {!!c.callback_count && <Pill outline>{c.callback_count} {c.callback_count === 1 ? 'try' : 'tries'}</Pill>}
-          {c.direction === 'outbound' && <Pill outline>Outreach</Pill>}
-          {c.direction === 'sms' ? <Pill outline><MessageSquare className="size-3" />Text</Pill> : null}
-          {isOpen(c) ? null : <Pill outline><Bot className="size-3" />{c.ai_paused ? 'Staff handled' : 'AI handled'}</Pill>}
-          {ch.textedBack && (isOpen(c) ? <Pill tone="amber"><MessageSquare className="size-3" />Texted back</Pill> : <Pill outline><MessageSquare className="size-3" />Texted back</Pill>)}
-          {ch.textSent && <Pill outline><Send className="size-3" />Text sent</Pill>}
-          {ch.autoReply && <Pill outline><Bot className="size-3" />Auto reply</Pill>}
-          {ch.calledBack && <Pill outline><PhoneCall className="size-3" />Called back</Pill>}
-          {afterHours && c.direction === 'inbound' && <Pill outline><Moon className="size-3" />After hours</Pill>}
-          {c.duration_seconds != null && <span className="ml-auto text-xs text-faint tabular">{fmtDur(c.duration_seconds)}</span>}
+        <div className="truncate text-[13px] text-muted-foreground">{open ? nextStep(c) : reasonText(c)}</div>
+        <div className="mt-1 flex items-center gap-2 text-xs">
+          {d ? <span className={cn('font-medium', d.overdue ? 'text-red' : d.today ? 'text-amber' : 'text-faint')}>{d.text}</span> : <Pill tone={st.tone} dot>{st.label}</Pill>}
+          {open && <span className="text-faint">· {c.assigned_to ? (c.assigned_to === me ? 'You' : c.assigned_to.split('@')[0]) : 'Unassigned'}</span>}
+          {open && !!c.callback_count && <span className="text-faint">· {c.callback_count} {c.callback_count === 1 ? 'try' : 'tries'}</span>}
         </div>
       </div>
     </button>
@@ -256,6 +257,7 @@ export function Detail({ id, go, compact }: { id: string; go: (v: View, id?: str
             </div>
           )}
 
+          {status === 'open' && <NextStep c={{ ...c, ...(row || {}) }} />}
           {canAct && <AiBanner id={id} d={d} reload={load} />}
 
           {isUrgent(c) && status === 'open' && (
@@ -272,18 +274,6 @@ export function Detail({ id, go, compact }: { id: string; go: (v: View, id?: str
             </Box>
           </Section>
 
-          <Section title="Call details">
-            <Box><KV rows={([
-              ['Called about', TOPIC_LABEL[topicOf(c)]],
-              ['Outcome', OUTCOME[outcomeOf(c)].label],
-              ['Handled by', handledBy(c, settings?.dental?.ai_name || 'AI')],
-              ['Direction', c.direction === 'sms' ? 'Text' : c.direction === 'outbound' ? 'Outbound' : 'Inbound'],
-              ['Mood', c.sentiment ? c.sentiment.charAt(0).toUpperCase() + c.sentiment.slice(1) : '—'],
-              ['Language', c.language === 'es' ? 'Spanish' : c.language && c.language !== 'en' ? c.language : 'English'],
-              ['Length', fmtDur(c.duration_seconds) || '—'],
-              ['Assigned to', assigned ? who(assigned, me.email) : 'Nobody yet']
-            ] as [string, React.ReactNode][])} /></Box>
-          </Section>
 
           {d.requests.map((r) => {
             const b = bookingState(r);
@@ -318,17 +308,25 @@ export function Detail({ id, go, compact }: { id: string; go: (v: View, id?: str
 
           {c.direction !== 'sms' && <Section title="Transcript">
             {turns.length ? (
-              <div className="space-y-3">
+              <div className="max-h-64 overflow-y-auto rounded-xl bg-tile px-3.5 py-2.5 text-[13px] leading-relaxed">
                 {turns.map((t, i) => (
-                  <div key={i} className={cn('flex gap-3', t.who === 'caller' && 'flex-row-reverse')}>
-                    <div className={cn('max-w-[78%] rounded-2xl px-3.5 py-2 text-[14px] leading-relaxed', t.who === 'ai' ? 'rounded-tl-md bg-tile' : 'rounded-tr-md bg-brand-soft')}>
-                      <div className="mb-0.5 text-[11px] font-semibold text-faint">{t.who === 'ai' ? (settings?.dental?.ai_name || 'AI') : 'Caller'}</div>{t.text}
-                    </div>
-                  </div>
+                  <p key={i} className="py-0.5"><b className={cn('font-semibold', t.who === 'ai' ? 'text-brand' : 'text-foreground')}>{t.who === 'ai' ? (settings?.dental?.ai_name || 'AI') : 'Caller'}:</b> <span className="text-muted-foreground">{t.text}</span></p>
                 ))}
               </div>
             ) : <p className="text-[13px] text-muted-foreground">No transcript for this call.</p>}
           </Section>}
+          <Section title="Call details">
+            <Box><KV rows={([
+              ['Called about', TOPIC_LABEL[topicOf(c)]],
+              ['Outcome', OUTCOME[outcomeOf(c)].label],
+              ['Handled by', handledBy(c, settings?.dental?.ai_name || 'AI')],
+              ['Direction', c.direction === 'sms' ? 'Text' : c.direction === 'outbound' ? 'Outbound' : 'Inbound'],
+              ['Mood', c.sentiment ? c.sentiment.charAt(0).toUpperCase() + c.sentiment.slice(1) : '—'],
+              ['Language', c.language === 'es' ? 'Spanish' : c.language && c.language !== 'en' ? c.language : 'English'],
+              ['Length', fmtDur(c.duration_seconds) || '—'],
+              ['Assigned to', assigned ? who(assigned, me.email) : 'Nobody yet']
+            ] as [string, React.ReactNode][])} /></Box>
+          </Section>
         </div>
 
         {/* Right rail */}
@@ -475,37 +473,18 @@ function Notes({ id, notes, reload }: { id: string; notes: CallDetail['notes']; 
   );
 }
 
-function filterCalls(calls: CallRow[], tab: string, q: string, email: string) {
-  let l = tab === 'todo' ? calls.filter(isOpen) : tab === 'mine' ? calls.filter((c) => c.assigned_to === email && isOpen(c)) : tab === 'handled' ? calls.filter((c) => !isOpen(c))
-    : tab === 'texts' ? calls.filter(hasTexts) : tab === 'calls' ? calls.filter(isCall) : calls;
-  if (tab === 'texts') l = [...l].sort((a, b) => lastTextAt(b).localeCompare(lastTextAt(a)));
-  if (tab === 'todo' || tab === 'mine') l = [...l].sort((a, b) => Number(isUrgent(b)) - Number(isUrgent(a)) || b.started_at.localeCompare(a.started_at));
+function filterCalls(calls: CallRow[], tab: string, q: string, email: string, channel: Channel = 'any') {
+  let l = channel === 'calls' ? calls.filter(isCall) : channel === 'texts' ? calls.filter(hasTexts) : calls;
+  if (tab === 'todo') l = workOrder(l);
+  else if (tab === 'mine') l = workOrder(l.filter((c) => c.assigned_to === email));
+  else if (tab === 'handled') l = l.filter((c) => !isOpen(c));
+  if (channel === 'texts' && tab !== 'todo' && tab !== 'mine') l = [...l].sort((a, b) => lastTextAt(b).localeCompare(lastTextAt(a)));
   const s = q.trim().toLowerCase();
   if (s) l = l.filter((c) => [c.caller_name, c.reason, c.summary, c.from_number, fmtPhone(c.from_number)].some((x) => (x || '').toLowerCase().includes(s)));
   return l;
 }
 
 const lastTextAt = (c: CallRow) => [c.last_text_at, c.last_text_out_at, c.started_at].filter(Boolean).sort().at(-1) || '';
-
-/** Counts across the loaded conversations; each card jumps to its list. */
-function HubStats({ calls, onPick }: { calls: CallRow[]; onPick: (t: Tab) => void }) {
-  const waiting = calls.filter(isOpen);
-  const stats: { label: string; n: number; icon: React.ReactNode; tab: Tab; tone?: string }[] = [
-    { label: 'Waiting', n: waiting.length, icon: <Hourglass className="size-3.5" />, tab: 'todo', tone: waiting.length ? 'text-amber' : undefined },
-    { label: 'Urgent', n: waiting.filter(isUrgent).length, icon: <Siren className="size-3.5" />, tab: 'todo', tone: waiting.some(isUrgent) ? 'text-red' : undefined },
-    { label: 'Texted back', n: waiting.filter((c) => !!c.last_text_at).length, icon: <MessageSquare className="size-3.5" />, tab: 'texts' }
-  ];
-  return (
-    <div className="grid grid-cols-3 gap-1.5">
-      {stats.map((s) => (
-        <button key={s.label} onClick={() => onPick(s.tab)} className="rounded-lg bg-tile px-2.5 py-1.5 text-left hover:bg-accent">
-          <div className={cn('flex items-center gap-1 text-[11px] text-muted-foreground', s.tone)}>{s.icon}{s.label}</div>
-          <div className={cn('text-[17px] font-bold tabular leading-tight', s.tone)}>{s.n}</div>
-        </button>
-      ))}
-    </div>
-  );
-}
 
 /** Who is answering this patient right now: the AI (auto text replies) or the team. */
 function AiBanner({ id, d, reload }: { id: string; d: CallDetail; reload: () => void }) {
@@ -570,5 +549,16 @@ function PatientPanel({ d, earlier }: { d: CallDetail; earlier: CallRow[] }) {
         ['Phone', fmtPhone(c.from_number) || '—']
       ] as [string, React.ReactNode][])} /></Box>
     </Section>
+  );
+}
+
+function NextStep({ c }: { c: CallRow }) {
+  const d = due(c);
+  return (
+    <div className="mt-4 flex items-baseline gap-2 text-[13.5px]">
+      <span className="flex-none text-faint">Next step</span>
+      <span className="font-medium">{nextStep(c)}</span>
+      <span className={cn('ml-auto flex-none text-xs font-medium', d.overdue ? 'text-red' : d.today ? 'text-amber' : 'text-faint')}>{d.text}</span>
+    </div>
   );
 }
