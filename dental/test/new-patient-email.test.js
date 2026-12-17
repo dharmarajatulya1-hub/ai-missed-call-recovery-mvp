@@ -2,24 +2,25 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { makeApp, tool } = require('./helpers');
 
-// Dec 16 call on the 707 line: NexHealth refused the new patient (no valid email), and the
-// caller heard "I couldn't complete the booking". These cover the fix.
-async function pick(route) {
-  const slots = await tool(route, 'find_open_slots', { appointment_kind: 'new_patient_exam', time_of_day: 'morning' });
+// Dec 16 call on the 707 line: NexHealth refused the new patient (email key missing, phone "caller ID"),
+// and the caller heard "I couldn't complete the booking". Ava never asks for an email; these cover the fix.
+async function pick(route, opts) {
+  const slots = await tool(route, 'find_open_slots', { appointment_kind: 'new_patient_exam', time_of_day: 'morning' }, opts);
   return slots.slots[0].slot_id;
 }
 const np = (extra) => ({ first_name: 'Pat', last_name: 'Rivera', date_of_birth: '1991-12-14', phone: 'caller ID', ...extra });
 
-test('no email: asks for one instead of failing, and nothing is written to the schedule', async () => {
+test('no email: books with the phone number alone, email sent as null', async () => {
   const { route, deps } = makeApp();
-  const slot_id = await pick(route);
-  for (const email of [undefined, 'not provided', 'none']) {
-    const r = await tool(route, 'book_appointment', { appointment_kind: 'new_patient_exam', slot_id, new_patient: np({ email }) });
-    assert.equal(r.status, 'needs_email');
-    assert.match(r.say, /email/);
+  for (const [i, email] of [undefined, 'not provided', 'none'].entries()) {
+    const opts = { callId: `call_np${i}` };
+    const slot_id = await pick(route, opts);
+    const r = await tool(route, 'book_appointment', { appointment_kind: 'new_patient_exam', slot_id, new_patient: np({ email, last_name: `Rivera${i}` }) }, opts);
+    assert.equal(r.status, 'confirmed');
+    const p = deps.nex.patients.find((x) => x.last_name === `Rivera${i}`);
+    assert.equal(p.email, null);
+    assert.ok(p.bio.phone_number, 'phone from the caller ID');
   }
-  assert.equal(deps.nex.patients.filter((p) => p.last_name === 'Rivera').length, 0);
-  assert.equal(deps.nex.appointments.length, 0);
 });
 
 test('with an email and "caller ID" as the phone: books, using the caller ID', async () => {

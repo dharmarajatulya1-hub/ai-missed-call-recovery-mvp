@@ -182,20 +182,16 @@ const handlers = {
       if (!patientId) return { ok: false, say: 'I need to verify the patient first.' };
     } else if (args.new_patient) {
       const np = args.new_patient;
-      // NexHealth refuses a new patient without a valid email (400 "Missing/Invalid ... patient[email]").
-      // Ask for one rather than failing the booking; no email means a request for the team instead.
+      // Email is optional: we never ask for it on the phone. NexHealth needs the field present,
+      // so send null when there's no valid one (an omitted key gets 400 "Missing parameter patient[email]").
       const email = cleanEmail(np.email);
-      if (!email) {
-        await phi.addEvent(callId, 'tool.book_appointment', 'needs_email', { kind });
-        return { ok: false, status: 'needs_email', say: 'To book, the schedule needs an email for appointment reminders. Ask for it once, spell it back, then call book_appointment again with the same slot_id and new_patient.email. If they have none or would rather not, call book_appointment without slot_id, with preferred_times set to the time they picked, so the team confirms it.' };
-      }
       // "caller ID" (or any non-number) means the number they're calling from.
       const phone = toE164(np.phone) || (await phi.getCall(callId))?.from_number || null;
       let created;
       try {
         created = await nex.createPatient(nexLoc(office), {
           providerId: slot.provider_id, firstName: np.first_name, lastName: np.last_name,
-          email, dateOfBirth: np.date_of_birth, phone, gender: np.gender
+          email: email || null, dateOfBirth: np.date_of_birth, phone, gender: np.gender
         });
       } catch (e) {
         await phi.addEvent(callId, 'tool.book_appointment', 'patient_create_failed', { error_code: e.code || 'error', status: e.status || null });
