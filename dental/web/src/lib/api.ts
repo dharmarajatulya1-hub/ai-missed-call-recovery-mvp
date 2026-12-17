@@ -102,8 +102,12 @@ export type Overview = {
 export type ScheduleAppt = {
   id: string; start_time: string; end_time: string; patient_name: string | null; is_new_patient: boolean; kind: string | null;
   provider_id: string | null; provider_name: string | null; operatory_id: string | null; confirmed: boolean; checked_in: boolean; no_show?: boolean; booked_by_ai: boolean; booking_status: string | null;
+  patient_id?: string | null; operatory_name?: string | null; location_name?: string | null;
+  status?: ApptStatus; cancelled?: boolean; booked_by?: 'ai' | 'office'; call_id?: string | null;
+  note?: string | null; created_at?: string | null; confirmed_at?: string | null; cancelled_at?: string | null;
 };
-export type Schedule = { connected: boolean; source?: 'live' | 'sandbox' | 'mock'; timezone: string; from?: string; days?: number; appointments: ScheduleAppt[] };
+export type ApptStatus = 'scheduled' | 'confirmed' | 'checked_in' | 'completed' | 'no_show' | 'cancelled';
+export type Schedule = { connected: boolean; source?: 'live' | 'sandbox' | 'mock'; timezone: string; from?: string; days?: number; appointments: ScheduleAppt[]; names_pending?: number };
 export type Settings = {
   id: string; name: string; timezone: string; booking_mode: string;
   business_hours: Record<string, { start?: string; end?: string; closed?: boolean }>;

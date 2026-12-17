@@ -92,6 +92,16 @@ function createDynamoPhiStore({ kv, prefix = 'svaraa-dental' }) {
       const r = await kv.get(ITEMS, { pk: callPk(rid), sk: `REF#${ref}` });
       return r && (!r.ttl || r.ttl > Date.now() / 1000) ? r.value : null; // TTL deletion is lazy
     },
+    // Patient names for the schedule (PHI, so here under the KMS key, never in Supabase). One partition per office.
+    async getPatientNames(officeId, ids) {
+      if (!ids.length) return {};
+      const want = new Set(ids.map(String));
+      const rows = await queryAll(ITEMS, { pk: ['pk', `PTNAME#${officeId}`] });
+      return Object.fromEntries(rows.filter((r) => want.has(String(r.sk))).map((r) => [String(r.sk), { name: r.name, is_new: !!r.is_new }]));
+    },
+    async putPatientName(officeId, id, rec) {
+      await kv.put(ITEMS, { pk: `PTNAME#${officeId}`, sk: String(id), name: String(rec.name || '').slice(0, 80), is_new: !!rec.is_new, updated_at: nowIso() });
+    },
     async addMessage(m) {
       const ts = m.created_at || nowIso(); const id = crypto.randomUUID();
       const row = { id, status: 'new', created_at: ts, updated_at: ts, urgency: 'normal', ...m };

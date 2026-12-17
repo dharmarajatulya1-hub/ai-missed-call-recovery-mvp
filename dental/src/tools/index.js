@@ -200,6 +200,8 @@ const handlers = {
       }
       patientId = created.id;
       await phi.upsertCall(callId, { nexhealth_patient_id: String(patientId), caller_name: `${np.first_name} ${np.last_name}`.slice(0, 80) });
+      // The schedule page shows this name without a paid NexHealth patient lookup.
+      if (phi.putPatientName) await phi.putPatientName(office.id, patientId, { name: `${np.first_name} ${np.last_name}`.trim(), is_new: !created.existing }).catch(() => {});
     } else {
       return { ok: false, say: 'I need the patient details before booking.' };
     }
