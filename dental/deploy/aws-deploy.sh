@@ -113,8 +113,7 @@ aws s3api put-public-access-block --bucket "$BUCKET" --public-access-block-confi
 aws s3api put-bucket-encryption --bucket "$BUCKET" --server-side-encryption-configuration "{\"Rules\":[{\"ApplyServerSideEncryptionByDefault\":{\"SSEAlgorithm\":\"aws:kms\",\"KMSMasterKeyID\":\"$KMS_ARN\"},\"BucketKeyEnabled\":true}]}"
 aws s3api put-bucket-ownership-controls --bucket "$BUCKET" --ownership-controls 'Rules=[{ObjectOwnership=BucketOwnerEnforced}]'
 aws s3api put-bucket-versioning --bucket "$BUCKET" --versioning-configuration Status=Enabled
-aws s3api put-bucket-lifecycle-configuration --bucket "$BUCKET" --lifecycle-configuration '{"Rules":[{"ID":"expire-old-versions","Status":"Enabled","Filter":{},
-  "NoncurrentVersionExpiration":{"NoncurrentDays":35},"AbortIncompleteMultipartUpload":{"DaysAfterInitiation":2}}]}'
+aws s3api put-bucket-lifecycle-configuration --bucket "$BUCKET" --lifecycle-configuration "file://deploy/bucket-lifecycle.json" # also deletes recordings tagged expire=yes (docs/RETENTION.md)
 aws s3api put-bucket-tagging --bucket "$BUCKET" --tagging 'TagSet=[{Key=app,Value=svaraa-dental},{Key=phi,Value=true}]'
 aws s3api put-bucket-policy --bucket "$BUCKET" --policy "{\"Version\":\"2012-10-17\",\"Statement\":[
  {\"Sid\":\"TLSOnly\",\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::$BUCKET\",\"arn:aws:s3:::$BUCKET/*\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"false\"}}},
@@ -144,7 +143,7 @@ aws iam put-role-policy --role-name "$ROLE" --policy-name "$PREFIX-data" --polic
     \"Resource\":[\"$T/$CALLS\",\"$T/$CALLS/index/*\",\"$T/$ITEMS\",\"$T/$ITEMS/index/*\"]},
    {\"Sid\":\"AuditLogAppendOnly\",\"Effect\":\"Deny\",\"Action\":[\"dynamodb:UpdateItem\",\"dynamodb:DeleteItem\",\"dynamodb:BatchWriteItem\"],
     \"Resource\":\"$T/$ITEMS\",\"Condition\":{\"ForAnyValue:StringLike\":{\"dynamodb:LeadingKeys\":[\"ACCESS#*\"]}}},
-   {\"Sid\":\"Recordings\",\"Effect\":\"Allow\",\"Action\":[\"s3:PutObject\",\"s3:GetObject\"],\"Resource\":\"arn:aws:s3:::$BUCKET/recordings/*\"},
+   {\"Sid\":\"Recordings\",\"Effect\":\"Allow\",\"Action\":[\"s3:PutObject\",\"s3:GetObject\",\"s3:PutObjectTagging\"],\"Resource\":\"arn:aws:s3:::$BUCKET/recordings/*\"},
    {\"Sid\":\"PhiKey\",\"Effect\":\"Allow\",\"Action\":[\"kms:Decrypt\",\"kms:Encrypt\",\"kms:GenerateDataKey\",\"kms:DescribeKey\"],\"Resource\":\"$KMS_ARN\"},
    {\"Sid\":\"PhiKeyGrantsForDynamo\",\"Effect\":\"Allow\",\"Action\":\"kms:CreateGrant\",\"Resource\":\"$KMS_ARN\",\"Condition\":{\"Bool\":{\"kms:GrantIsForAWSResource\":\"true\"}}},
    {\"Sid\":\"Alerts\",\"Effect\":\"Allow\",\"Action\":[\"ses:SendEmail\"],\"Resource\":\"arn:aws:ses:$REGION:$ACCOUNT:identity/*\"},
@@ -260,6 +259,8 @@ aws dynamodb put-item --table-name "$ITEMS" --item "{
 if [ "${ENABLE_VERIFY:-0}" = "1" ]; then LAMBDA_TIMEOUT=600; else LAMBDA_TIMEOUT=60; fi
 set_lambda_env() {
   ENVJSON=$(mktemp)
+  # Settings this script does not know (Twilio, SMS_*, STAFF_*, OPS_ALERT_EMAIL, ...) are carried over, not erased.
+  CURRENT_ENV=$(aws lambda get-function-configuration --function-name "$FN" --query 'Environment.Variables' --output json); export CURRENT_ENV # no fallback: stop rather than erase them
   export PREFIX BUCKET REGION POOL_ID CLIENT_ID COGNITO_DOMAIN URL ADMIN_SUBS KMS_ARN
   node -e '
 const e = process.env;
@@ -280,6 +281,8 @@ const v = {
   OUTREACH_ENABLED: e.ENABLE_OUTREACH === "1" ? "1" : "", OUTREACH_LIVE: e.OUTREACH_LIVE === "1" ? "1" : "",
   OUTREACH_TEST_NUMBERS: e.OUTREACH_TEST_NUMBERS || "", OUTREACH_FROM_NUMBER: e.OUTREACH_FROM_NUMBER || "",
   OUTREACH_MAX_PER_TICK: e.OUTREACH_MAX_PER_TICK || "", OUTREACH_RETRY_HOURS: e.OUTREACH_RETRY_HOURS || "" };
+let cur = {}; try { cur = JSON.parse(e.CURRENT_ENV) || {}; } catch {}
+for (const k of Object.keys(cur)) if (!(k in v)) v[k] = cur[k];
 for (const k of Object.keys(v)) if (!v[k]) delete v[k];
 require("fs").writeFileSync(process.argv[1], JSON.stringify({ Variables: v }));' "$ENVJSON"
   # Secrets in the environment (Retell, Supabase, Resend keys) are encrypted with the PHI key, not the default Lambda key.
@@ -287,7 +290,7 @@ require("fs").writeFileSync(process.argv[1], JSON.stringify({ Variables: v }));'
   # 600 s when the nightly insurance check is on (a payer can take up to 60 s to answer).
   aws lambda update-function-configuration --function-name "$FN" --environment "file://$ENVJSON" --kms-key-arn "$KMS_ARN" --timeout "$LAMBDA_TIMEOUT" >/dev/null
   aws lambda wait function-updated-v2 --function-name "$FN"
-  rm -f "$ENVJSON"
+  rm -f "$ENVJSON"; unset CURRENT_ENV
 }
 set_lambda_env
 

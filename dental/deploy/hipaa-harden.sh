@@ -84,7 +84,7 @@ fi
 PLAN_ID=$(aws backup list-backup-plans --query "BackupPlansList[?BackupPlanName=='$PREFIX-plan'].BackupPlanId | [0]" --output text)
 PLAN="{\"BackupPlanName\":\"$PREFIX-plan\",\"Rules\":[
   {\"RuleName\":\"daily\",\"TargetBackupVaultName\":\"$VAULT\",\"ScheduleExpression\":\"cron(0 9 * * ? *)\",\"StartWindowMinutes\":60,\"CompletionWindowMinutes\":480,\"Lifecycle\":{\"DeleteAfterDays\":35}},
-  {\"RuleName\":\"monthly\",\"TargetBackupVaultName\":\"$VAULT\",\"ScheduleExpression\":\"cron(0 10 1 * ? *)\",\"StartWindowMinutes\":60,\"CompletionWindowMinutes\":720,\"Lifecycle\":{\"DeleteAfterDays\":365}}]}"
+  {\"RuleName\":\"monthly\",\"TargetBackupVaultName\":\"$VAULT\",\"ScheduleExpression\":\"cron(0 10 1 * ? *)\",\"StartWindowMinutes\":60,\"CompletionWindowMinutes\":720,\"Lifecycle\":{\"DeleteAfterDays\":${MONTHLY_BACKUP_DAYS:-365}}}]}"
 if [ "$PLAN_ID" = "None" ] || [ -z "$PLAN_ID" ]; then
   PLAN_ID=$(aws backup create-backup-plan --backup-plan "$PLAN" --query BackupPlanId --output text)
 else

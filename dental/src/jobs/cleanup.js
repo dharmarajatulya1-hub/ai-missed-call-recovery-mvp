@@ -2,7 +2,7 @@
  * Recording and transcript cleanup. PERMANENT once it has run.
  *
  * Each office sets how many days to keep them (Settings > Security). Not set = kept, as before. Once a day, for calls older than that:
- *   - the recording is tagged expire=yes; the bucket's own rule deletes it, old versions included, within about 2 days
+ *   - the recording is tagged expire=yes; the bucket's own rule deletes it, old versions included, usually within 2 to 3 days
  *   - the transcript and the link to the recording are removed from the call
  * The call itself stays: who called, the summary, notes, requests, texts and history.
  *
