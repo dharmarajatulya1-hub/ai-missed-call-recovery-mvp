@@ -20,7 +20,7 @@ function hello() {
 
 /** The Command Center: how the office is doing right now, from the office's real calls. */
 export function TodayPage({ go }: { go: (v: View, id?: string | null) => void }) {
-  const { office, calls, callsLoaded, aiName, range, me } = useApp();
+  const { office, calls, callsLoaded, aiName, range, me, pause } = useApp();
   const [o, setO] = React.useState<Overview | null>(null);
   const [err, setErr] = React.useState(false);
 
@@ -42,7 +42,7 @@ export function TodayPage({ go }: { go: (v: View, id?: string | null) => void })
       <section className="hero-navy overflow-hidden rounded-2xl p-5 text-white shadow-card md:p-7">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center">
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.12em] text-white/75"><i className="pulse-dot size-2 rounded-full bg-[#4ade80]" />{aiName} is answering calls</div>
+            <div className="flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.12em] text-white/75"><i className={pause?.paused || pause?.unsure ? 'size-2 rounded-full bg-[#fbbf24]' : 'pulse-dot size-2 rounded-full bg-[#4ade80]'} />{pause?.unsure ? 'Checking who answers calls' : pause?.paused ? `${aiName} is paused` : `${aiName} is answering calls`}</div>
             <h2 className="mt-2 text-[26px] font-bold leading-tight tracking-tight md:text-[30px]">{hello()}</h2>
             <p className="mt-1 text-[15px] font-semibold text-white/90">{office.name} at a glance</p>
             <p className="mt-1 max-w-[520px] text-[13px] text-white/70">

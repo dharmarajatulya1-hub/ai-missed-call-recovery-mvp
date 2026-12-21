@@ -51,7 +51,7 @@ async function handleVoice({ params, deps, now, origin }) {
     }
     try {
       await phi.upsertCall(callKey(params.CallSid), { office_id: office.id, direction: 'inbound', from_number: from, to_number: to, started_at: now.toISOString(),
-        outcome: 'needs_review', follow_up_status: 'open', reason: 'Called while the AI was paused', cost_cents: 0 });
+        outcome: 'abandoned', follow_up_status: 'open', reason: 'Called while the AI was paused', cost_cents: 0 });
     } catch (e) { await report(deps, 'webhook_failed', { office, code: `paused_call_not_saved_${e.code || e.name}`, defer: true }); }
     if (!number) { await report(deps, 'pause_failed', { office, code: 'no_number_to_ring', defer: true }); return sorry(office); }
     await opsStore.setRinging(key, new Date(now.getTime() + LOOP_MS).toISOString(), { looped: false }).catch(() => {});

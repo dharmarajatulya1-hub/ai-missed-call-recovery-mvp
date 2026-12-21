@@ -75,7 +75,8 @@ function OfficeSettings() {
   const save = async () => {
     setBusy(true); setErrors([]);
     const { texting, outreach: _o, ...rest } = d.dental; // outreach switches are not sent from here; texting only by Svaraa admins
-    const dental = me.is_admin ? { ...rest, texting } : rest;
+    const { pause: pauseSet, ...shared } = rest; // pausing is set up by Svaraa admins only
+    const dental = me.is_admin ? { ...shared, texting, pause: pauseSet } : shared;
     try {
       const next = await api.saveSettings(office.id, { timezone: d.timezone, business_hours: d.business_hours, dental });
       setSaved(next); setD(clone(next)); toast('Saved. The next call uses it.');
@@ -129,6 +130,11 @@ function OfficeSettings() {
         <Field label="On-call number"><Input type="tel" value={dn.on_call?.transfer_number || ''} onChange={(e) => set((x) => { x.dental.on_call = { ...x.dental.on_call, transfer_number: e.target.value }; })} placeholder="(555) 555-0199" /></Field>
         <Toggle label="Warm transfer to the front desk during open hours" checked={!!dn.staff_transfer?.enabled} onChange={(v) => set((x) => { x.dental.staff_transfer = { ...x.dental.staff_transfer, enabled: v }; })} />
         <Field label="Front desk number"><Input type="tel" value={dn.staff_transfer?.number || ''} onChange={(e) => set((x) => { x.dental.staff_transfer = { ...x.dental.staff_transfer, number: e.target.value }; })} placeholder="(555) 555-0101" /></Field>
+        {me.is_admin && <>
+          <div className="border-t pt-3 text-xs text-muted-foreground">Pausing the AI · Svaraa admins only</div>
+          <Toggle label="Let this office pause the AI" hint="Adds a Pause button on the AI voice agent page. Calls then ring the front desk number above." checked={!!dn.pause?.enabled} onChange={(v) => set((x) => { x.dental.pause = { ...x.dental.pause, enabled: v }; })} />
+          <Field label="The AI line callers reach"><Input type="tel" value={dn.pause?.ai_number || ''} onChange={(e) => set((x) => { x.dental.pause = { ...x.dental.pause, ai_number: e.target.value }; })} placeholder="(555) 555-0100" /></Field>
+        </>}
       </Group>
 
       <Group id="book" title="What can the AI book?" summary={`${kinds} visit type${kinds === 1 ? '' : 's'} · ${d.booking_mode === 'live' ? 'books into your schedule' : 'takes requests'}`}>
@@ -227,7 +233,7 @@ function sectionsFor(errs: string[]): string[] {
   const out = new Set<string>();
   for (const e of errs.map((x) => x.toLowerCase())) {
     if (/hour|time zone|timezone/.test(e)) out.add('hours');
-    else if (/on-call|transfer|front desk/.test(e)) out.add('who');
+    else if (/on-call|transfer|front desk|paus|ai line/.test(e)) out.add('who');
     else if (/book|cancel|notice|kind/.test(e)) out.add('book');
     else if (/visit value|worth|\$/.test(e)) out.add('worth');
     else if (/text|weekly|outreach/.test(e)) out.add('posted');

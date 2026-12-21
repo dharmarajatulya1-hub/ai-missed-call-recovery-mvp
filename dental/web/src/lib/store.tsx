@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { safetyApi, type PauseState } from './safety-api';
 import { api, recentCalls, type CallRow, type Me, type Office, type Settings } from './api';
 
 export type View = 'today' | 'calls' | 'agent' | 'appointments' | 'patients' | 'reports' | 'outreach' | 'insurance' | 'workflows' | 'integrations' | 'settings';
@@ -28,6 +29,8 @@ export const RANGE_LABEL: Record<RangeKey, string> = { today: 'Today', yesterday
 type App = {
   me: Me; office: Office; offices: Office[]; setOffice: (id: string) => void;
   settings: Settings | null; aiName: string;
+  /** null until loaded (or if it could not be read): then nothing is claimed about who answers. */
+  pause: PauseState | null; reloadPause: () => Promise<void>;
   calls: CallRow[]; callsLoaded: boolean; reloadCalls: () => Promise<void>; patchCall: (id: string, p: Partial<CallRow>) => void;
   dark: boolean; setDark: (d: boolean) => void;
   range: RangeKey; setRange: (r: RangeKey) => void;
@@ -47,6 +50,7 @@ export function AppProvider({ me, children }: { me: Me; children: React.ReactNod
   const [settings, setSettings] = React.useState<Settings | null>(null);
   const [calls, setCalls] = React.useState<CallRow[]>([]);
   const [callsLoaded, setLoaded] = React.useState(false);
+  const [pause, setPause] = React.useState<PauseState | null>(null);
   const [dark, setDarkState] = React.useState(() => document.documentElement.classList.contains('dark'));
 
   const setDark = (d: boolean) => {
@@ -66,12 +70,19 @@ export function AppProvider({ me, children }: { me: Me; children: React.ReactNod
     setCalls(rows); setLoaded(true);
   }, [office?.id]);
 
+  const wanted = React.useRef(office?.id); wanted.current = office?.id;
+  const reloadPause = React.useCallback(async () => {
+    if (!office) return;
+    const p = await safetyApi.pause(office.id).catch(() => null);
+    if (wanted.current === office.id && p) setPause(p); // a failed refresh keeps the last known answer
+  }, [office?.id]);
+
   React.useEffect(() => {
-    setLoaded(false); setCalls([]); setSettings(null);
+    setLoaded(false); setPause(null); reloadPause(); setCalls([]); setSettings(null);
     reloadCalls().catch(() => setLoaded(true));
     if (office && me.editable_offices.some((o) => o.id === office.id)) api.settings(office.id).then(setSettings).catch(() => {});
     // Fresh calls every minute while the tab is open.
-    const t = setInterval(() => { if (document.visibilityState === 'visible') reloadCalls().catch(() => {}); }, 60000);
+    const t = setInterval(() => { if (document.visibilityState === 'visible') { reloadCalls().catch(() => {}); reloadPause(); } }, 60000);
     return () => clearInterval(t);
   }, [office?.id]);
 
@@ -79,5 +90,5 @@ export function AppProvider({ me, children }: { me: Me; children: React.ReactNod
   const aiName = settings?.dental?.ai_name || 'Your AI';
 
   if (!office) return <div className="p-10 text-center text-muted-foreground">Your account is not linked to an office yet. Ask your Svaraa contact to add you.</div>;
-  return <Ctx.Provider value={{ me, office, offices, setOffice, settings, aiName, calls, callsLoaded, reloadCalls, patchCall, dark, setDark, range, setRange }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ me, office, offices, setOffice, settings, aiName, pause, reloadPause, calls, callsLoaded, reloadCalls, patchCall, dark, setDark, range, setRange }}>{children}</Ctx.Provider>;
 }

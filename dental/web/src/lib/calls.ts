@@ -23,7 +23,11 @@ export const OUTCOME: Record<Outcome, { label: string; tone: 'red' | 'amber' | '
   message: { label: 'Message for the team', tone: 'blue' }, call_back: { label: 'Call back needed', tone: 'amber' }, urgent: { label: 'Urgent', tone: 'red' },
   hung_up: { label: 'Hung up', tone: 'grey' }, spam: { label: 'Spam or robocall', tone: 'grey' }
 };
+/** A call that rang the office because the AI was paused (src/voice/calls.js). */
+export const whilePaused = (c: Pick<CallRow, 'retell_call_id'>) => c.retell_call_id?.startsWith('twilio_') ?? false;
+
 export function outcomeOf(c: CallRow): Outcome {
+  if (whilePaused(c) && c.outcome === 'abandoned') return c.follow_up_status === 'booked' ? 'booked' : 'call_back';
   if (c.outcome === 'abandoned') return 'hung_up';
   if (isUrgent(c)) return 'urgent';
   if (c.outcome === 'booked' || c.follow_up_status === 'booked') return 'booked';
@@ -52,6 +56,7 @@ export function topicOf(c: CallRow): Topic {
 /** Who handled it: the AI answers every call; some go on to the team. */
 export function handledBy(c: CallRow, ai: string): string {
   if (c.direction === 'sms') return c.last_text_out_at && c.last_text_out_at !== c.last_auto_reply_at ? 'Team (text)' : c.last_auto_reply_at ? `${ai} (text)` : 'Text';
+  if (whilePaused(c)) return c.outcome === 'abandoned' ? `Nobody (${ai} was paused)` : `Team (${ai} was paused)`;
   if (c.outcome === 'abandoned') return 'Nobody (hung up)';
   if (TRANSFERRED.includes(c.outcome || '')) return `${ai}, then team`;
   return ai;

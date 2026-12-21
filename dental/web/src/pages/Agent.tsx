@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Empty, Pill } from '@/components/bits';
 import { Card, DemoTag, HeadIcon } from '@/components/dash';
+import { PauseCard } from '@/components/pause';
 import { KIND_LABEL } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -26,7 +27,7 @@ const SAFETY = [
 ];
 
 export function AgentPage({ go }: { go: (v: View, id?: string | null) => void }) {
-  const { settings, aiName, office, me, calls } = useApp();
+  const { settings, aiName, office, me, calls, pause } = useApp();
   const [tab, setTab] = React.useState<Tab>('general');
   const canEdit = me.editable_offices.some((o) => o.id === office.id);
   const lastCall = calls.find((c) => c.direction === 'inbound');
@@ -40,9 +41,11 @@ export function AgentPage({ go }: { go: (v: View, id?: string | null) => void })
           <h1 className="text-[22px] font-bold tracking-tight">AI voice agent</h1>
           <p className="mt-0.5 text-muted-foreground">How {aiName} answers, what it may say and when it hands a call to your team.</p>
         </div>
-        <Pill tone={active ? 'green' : 'grey'} dot>{active ? `${aiName} is answering` : 'No calls this week'}</Pill>
+        <Pill tone={pause?.paused || pause?.unsure ? 'amber' : active ? 'green' : 'grey'} dot>{pause?.unsure ? 'Checking who answers' : pause?.paused ? `${aiName} is paused` : active ? `${aiName} is answering` : 'No calls this week'}</Pill>
         {canEdit && <Button size="sm" variant="outline" onClick={() => go('settings')}><ExternalLink /> Change in Settings</Button>}
       </div>
+
+      <PauseCard />
 
       <div className="mt-4 flex gap-1 overflow-x-auto rounded-xl bg-surface p-1 shadow-card">
         {(Object.keys(TABS) as Tab[]).map((t) => {
