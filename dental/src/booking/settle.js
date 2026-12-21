@@ -44,7 +44,9 @@ async function rest(call, booking, phi) {
 async function settleConfirmed(booking, deps, { wasFailed = false } = {}) {
   const { phi, officeStore } = deps;
   const call = booking?.retell_call_id ? await phi.getCall(booking.retell_call_id) : null;
-  if (!call || (call.outcome !== 'pending_confirmation' && !call.booking_stuck_at && !(wasFailed && call.outcome === 'failed'))) return;
+  if (!call) return;
+  const openWithoutStaff = call.outcome === 'booked' && call.follow_up_status === 'open' && !touched(call); // maybe only waiting for this one
+  if (call.outcome !== 'pending_confirmation' && !call.booking_stuck_at && !openWithoutStaff && !(wasFailed && call.outcome === 'failed')) return;
   let recheck = false;
   if (wasFailed) {
     // The team was told to book it by hand. Take that back before someone books it twice.
@@ -92,15 +94,25 @@ async function settleConflict(booking, deps, reason) {
   await report(deps, 'booking_failed', { officeId: booking.office_id, code: `after_confirmed_${reason}` });
   if (!booking.retell_call_id) return;
   await phi.addMessage({ office_id: booking.office_id, retell_call_id: booking.retell_call_id, reason: 'callback', urgency: 'high',
-    note: 'The practice system confirmed this visit, then reported a problem with it. Please check it is in the schedule.' });
+    note: isChange(booking) ? `The practice system confirmed the ${booking.appointment_kind === 'cancel' ? 'cancellation' : 'reschedule'}, then reported a problem with it. Please check the schedule.`
+      : 'The practice system confirmed this visit, then reported a problem with it. Please check it is in the schedule.' });
   await phi.upsertCall(booking.retell_call_id, { follow_up_status: 'open' });
 }
 
 /** A cancel or move Ava made was confirmed, maybe after it was marked stuck. */
-async function settleChangeConfirmed(change, deps) {
+async function settleChangeConfirmed(change, deps, { wasFailed = false } = {}) {
   const { phi } = deps;
   const call = change?.retell_call_id ? await phi.getCall(change.retell_call_id) : null;
-  if (!call?.booking_stuck_at) return;
+  if (!call || (!call.booking_stuck_at && !wasFailed)) return;
+  if (wasFailed) { // take back "it did not reach the schedule"; if someone already acted on it, ask them to look once more
+    if (phi.closeBookingMessages) await phi.closeBookingMessages(call.retell_call_id, change.nexhealth_appointment_id);
+    if (touched(call)) {
+      await phi.addMessage({ office_id: change.office_id, retell_call_id: call.retell_call_id, reason: 'callback', urgency: 'normal',
+        note: `The ${change.appointment_kind === 'cancel' ? 'cancellation' : 'reschedule'} reached the schedule after all. Please check it is right.` });
+      await phi.upsertCall(call.retell_call_id, { follow_up_status: 'open' });
+      return;
+    }
+  }
   const more = await rest(call, change, phi);
   await phi.upsertCall(call.retell_call_id, { booking_stuck_at: more.flagged ? call.booking_stuck_at : null,
     ...(call.follow_up_status === 'open' && !touched(call) && !more.waiting ? { follow_up_status: 'none' } : {}) });

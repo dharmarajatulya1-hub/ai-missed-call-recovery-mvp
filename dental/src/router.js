@@ -186,8 +186,8 @@ async function handleNexHealthEvent(evt, deps) {
   if (was === 'failed') return; // a repeat delivery: the team already has it
   if (await fromSandbox(before, deps)) return;
   if (was === 'confirmed') {
-    if (before.failure_reason) return; // already handed to the team
-    await phi.updateBookingByAppointment(apptId, { failure_reason: reason });
+    if (before.conflict_reason) return; // already handed to the team
+    await phi.updateBookingByAppointment(apptId, { conflict_reason: reason });
     return settleConflict(before, deps, reason);
   }
   const booking = await phi.updateBookingByAppointment(apptId, { status: 'failed', failure_reason: reason });
@@ -206,15 +206,21 @@ async function handleChangeResult(name, apptId, deps) {
   const { phi } = deps;
   const change = await phi.getBookingByAppointment(`change:${apptId}`);
   if (!change) return; // a change made by the office itself
+  const was = change.status;
   if (name === 'appointment_updated') {
     await phi.updateBookingByAppointment(`change:${apptId}`, { status: 'confirmed' });
-    await settleChangeConfirmed(change, deps);
+    await settleChangeConfirmed(change, deps, { wasFailed: was === 'failed' });
     return;
   }
-  if (change.status !== 'pending' || await fromSandbox(change, deps)) return;
+  if (was === 'failed' || await fromSandbox(change, deps)) return;
+  if (was === 'confirmed') {
+    if (change.conflict_reason) return;
+    await phi.updateBookingByAppointment(`change:${apptId}`, { conflict_reason: 'pms_change_failed' });
+    return settleConflict(change, deps, 'pms_change_failed');
+  }
   await phi.updateBookingByAppointment(`change:${apptId}`, { status: 'failed', failure_reason: 'pms_change_failed' });
   await report(deps, 'change_failed', { officeId: change.office_id, code: 'pms_change_failed' });
-  await phi.addMessage({ office_id: change.office_id, retell_call_id: change.retell_call_id, reason: 'callback', urgency: 'high',
+  await phi.addMessage({ office_id: change.office_id, retell_call_id: change.retell_call_id, reason: 'callback', urgency: 'high', booking_ref: `change:${apptId}`,
     note: `The ${change.appointment_kind === 'cancel' ? 'cancellation' : 'reschedule'} did not reach the schedule. Please update it and call the patient.` });
   if (change.retell_call_id) await phi.upsertCall(change.retell_call_id, { follow_up_status: 'open', booking_stuck_at: null });
 }

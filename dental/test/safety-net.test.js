@@ -607,4 +607,57 @@ test('reports: a paused call nobody picked up is not "hung up"', async () => {
   const call = { retell_call_id: 'twilio_CA1', direction: 'inbound', outcome: 'abandoned', follow_up_status: 'open', started_at: at(-10).toISOString() };
   const o = computeOverview([call, { ...call, retell_call_id: 'x' }], { timezone: 'America/New_York' }, { now: at(0) });
   assert.equal(o.now.hung_up, 1); assert.equal(o.resolution.needs_call_back, 1);
+  assert.equal(o.by_hour.reduce((n, h) => n + h.ai, 0), 0);
+});
+
+test('a cancel that is confirmed and then fails reaches the team; one that fails and then works is taken back', async () => {
+  const a = await changeApp(); await a.cancel('c1');
+  await nx(a.route, 'appointment_updated', 777); await nx(a.route, 'appointment_updated.failed', 777); await nx(a.route, 'appointment_updated.failed', 777);
+  assert.equal((await a.deps.phi.getCall('c1')).follow_up_status, 'open');
+  assert.equal((await a.deps.phi.listMessages(OFFICE)).filter((m) => /cancellation, then/.test(m.note)).length, 1); assert.equal(mails(a.deps).length, 1);
+  const b = await changeApp(); await b.cancel('c1');
+  await nx(b.route, 'appointment_updated.failed', 777); await nx(b.route, 'appointment_updated', 777);
+  assert.equal((await b.deps.phi.getCall('c1')).follow_up_status, 'none');
+  assert.equal((await b.deps.phi.listMessages(OFFICE)).filter((m) => m.status === 'new').length, 0);
+});
+
+test('no, yes, then no again still reaches the team', async () => {
+  const { route, deps } = slow(); await book(route); const id = deps.nex.appointments[0].id;
+  await nx(route, 'appointment_insertion.failed', id); await nx(route, 'appointment_insertion.complete', id); await nx(route, 'appointment_insertion.failed', id);
+  assert.equal((await deps.phi.getCall('call_1')).follow_up_status, 'open');
+  assert.ok((await deps.phi.listMessages(OFFICE)).some((m) => m.status === 'new' && /reported a problem/.test(m.note)));
+});
+
+test('one visit booked during the call, the other confirmed soon after: the call closes', async () => {
+  const { route, deps } = slow(); await book(route); await book(route);
+  const [a, b] = deps.nex.appointments.map((x) => x.id);
+  await nx(route, 'appointment_insertion.complete', b);
+  await deps.phi.upsertCall('call_1', { outcome: 'booked' }); // as book_appointment leaves it when b is confirmed on the line
+  await nx(route, 'appointment_insertion.complete', a);
+  const c = await deps.phi.getCall('call_1');
+  assert.equal(c.outcome, 'booked'); assert.equal(c.follow_up_status, 'booked');
+});
+
+test('paused call: no call-back is promised when the call could not be saved, and we are told', async () => {
+  const { route, deps } = await pauseApp();
+  const never = () => new Promise(() => {});
+  const save = deps.phi.upsertCall; deps.phi.upsertCall = never; deps.opsStore.claimAlert = never;
+  const p = { CallSid: 'CA9', From: '+15555550123', To: AI };
+  const r = await voice(route, p);
+  assert.ok(!/call you back/.test(r.body)); assert.match(r.body, /call us again/);
+  await wait(2100); await deps.ops.flush();
+  assert.equal(mails(deps).length, 1);
+  deps.phi.upsertCall = save; // the first step was lost, the second one saves it
+  assert.match((await voice(route, { ...p, DialCallStatus: 'no-answer' }, '/twilio/voice/after')).body, /call you back/);
+  assert.equal((await deps.phi.getCall('twilio_CA9')).follow_up_status, 'open');
+});
+
+test('pause: a line someone moved by hand at the phone provider is not moved back', async () => {
+  const { route, deps, tw } = await pauseApp();
+  await api(route, 'POST', PAUSE, { paused: true, duration: '1h' }); await api(route, 'POST', PAUSE, { paused: false });
+  Object.assign(tw.rows.get(AI), { trunk_sid: null, voice_url: 'https://elsewhere.example.test' });
+  for (const m of [5, 10, 15, 70]) await runHousekeeping({ deps, now: at(m) });
+  assert.equal(tw.rows.get(AI).trunk_sid, null); assert.equal((await api(route, 'GET', PAUSE)).json.unsure, true); assert.equal(mails(deps).length, 1);
+  assert.equal((await api(route, 'POST', PAUSE, { paused: false })).json.unsure, false, 'the button still brings her back');
+  assert.equal(tw.rows.get(AI).trunk_sid, 'TK1');
 });

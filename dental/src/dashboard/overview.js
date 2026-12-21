@@ -121,7 +121,7 @@ function computeOverview(calls, office, { now = new Date(), range = '7d' } = {})
     const h = by_hour[p.hh];
     if (c.direction === 'outbound') h.outbound++; else h.inbound++;
     const r = resolution(c); res[r]++;
-    if (r === 'hung_up') h.hung_up++; else if (r === 'team') h.team++; else h.ai++;
+    if (r === 'hung_up') h.hung_up++; else if (r === 'team' || missedWhilePaused(c)) h.team++; else h.ai++;
     const di = DOW.indexOf(p.dow); const bi = BANDS.findIndex(([a, b]) => p.hh >= a && p.hh < b);
     if (di >= 0 && bi >= 0) heat[di][bi]++;
     const tp = topic(c); topics[tp] = (topics[tp] || 0) + 1;

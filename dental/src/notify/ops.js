@@ -37,13 +37,13 @@ const KINDS = {
 };
 const MAX_TRIES = 5;
 
-const SEND_MS = 5000;
+const SEND_MS = 5000; const STORE_MS = 2000;
 /** Error codes only. Anything with spaces, an @ or a phone-length run of digits could be about a person, so it is not sent at all. */
 function safeCode(c) {
   const s = String(c || 'error');
   return /^[A-Za-z0-9_.:-]+$/.test(s) && !/(\d[_.:-]*){7}/.test(s) ? s.slice(0, 60) : 'unlisted_error';
 }
-const within = (p, ms) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(Object.assign(new Error('timeout'), { code: 'email_timeout' })), ms); })]).finally(() => clearTimeout(t)); };
+const within = (p, ms) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(Object.assign(new Error('timeout'), { code: 'timeout' })), ms); })]).finally(() => clearTimeout(t)); };
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 function buildOpsEmail({ kind, office_name: officeName, code, at }, appUrl) {
@@ -101,11 +101,11 @@ function createOps({ env = {}, store, phi, officeStore, alerter, now = () => new
       seen.set(key, true);
       log.error('ops alert', { reason: kind, office_id: id, error_code: c });
       let name = office?.name || null;
-      if (!name && id && officeStore) name = (await officeStore.getById(id).catch(() => null))?.name || null;
+      if (!name && id && officeStore) name = (await within(officeStore.getById(id), STORE_MS).catch(() => null))?.name || null;
       const row = { kind, office_id: id, office_name: name, code: c, at: at.toISOString(), status: defer ? 'queued' : 'sending', tries: 0 };
       let stored = true;
-      try { if (!(await store.claimAlert(key, row))) return { skipped: 'repeat' }; }
-      catch { stored = false; } // the database itself is down: still try to tell someone
+      try { if (!(await within(store.claimAlert(key, row), STORE_MS))) return { skipped: 'repeat' }; }
+      catch { stored = false; } // the database is down or very slow: still try to tell someone (at worst twice)
       if (defer) { if (!stored && held.length < 20) held.push(row); return { queued: true }; }
       try {
         const status = await send(row);

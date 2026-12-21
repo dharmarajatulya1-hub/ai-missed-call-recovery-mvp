@@ -96,7 +96,7 @@ async function pause({ office, duration, number, by, deps, now = new Date() }) {
     if (!(await tw.selfTest(url, line))) return stopped(office, deps, 'pause_self_test');
 
     // Saved first, so the very first call after the switch already knows who to ring.
-    await opsStore.setPause(office.id, { paused: true, phase: 'pausing', unsure: false, number: to, until, by, at: now.toISOString(),
+    await opsStore.setPause(office.id, { paused: true, phase: 'pausing', unsure: false, outside: false, number: to, until, by, at: now.toISOString(),
       ai_number: line, trunk_sid: pn.trunk_sid, number_sid: pn.sid });
     try {
       await tw.setVoiceUrl(pn.sid, url, env.TWILIO_VOICE_FALLBACK_URL);
@@ -123,7 +123,7 @@ async function resume({ office, by, deps, now = new Date(), only }) {
       await opsStore.setPause(office.id, { unsure: true, phase: null });
       return stopped(office, deps, 'resume_not_applied');
     }
-    return { state: await opsStore.setPause(office.id, { paused: false, phase: null, unsure: false, until: null, resumed_by: by, resumed_at: now.toISOString() }) };
+    return { state: await opsStore.setPause(office.id, { paused: false, phase: null, unsure: false, outside: false, until: null, resumed_by: by, resumed_at: now.toISOString() }) };
   });
 }
 
@@ -137,6 +137,7 @@ async function putBack(tw, officeId, line, trunkSid, numberSid) {
   for (let i = 0; i < 2; i++) {
     try {
       if ((await tw.getNumber(line))?.trunk_sid) return true;
+      if (!trunkSid || !numberSid) return false; // never seen on a trunk: only a person knows where she belongs
       await tw.attach(trunkSid, numberSid);
       if ((await tw.getNumber(line))?.trunk_sid) return true;
     } catch (e) { log.warn('attach failed', { office_id: officeId, error_code: e.code || e.name }); }
@@ -150,7 +151,8 @@ async function sweepPauses({ deps, now = new Date() }) {
   const out = { paused: 0, resumed: 0, mismatched: 0 };
   if (!opsStore || !tw) return out;
   const ids = new Set([...(await officeStore.listDental()).map((o) => o.id), ...(await opsStore.listPaused()).map((s) => s.office_id)]);
-  const due = (s) => s.unsure || s.phase || (s.until && now.toISOString() >= s.until);
+  // `outside`: someone moved the line at the phone provider, maybe on purpose. We say we're unsure, and don't move it back.
+  const due = (s) => (s.unsure && !s.outside) || s.phase || (s.until && now.toISOString() >= s.until);
   const mismatch = async (office, code) => { out.mismatched++; await report(deps, 'pause_mismatch', { office, code }); };
   for (const id of ids) {
     try {
@@ -175,10 +177,10 @@ async function sweepPauses({ deps, now = new Date() }) {
         const real = await tw.getNumber(line);
         if (!real || nowPaused !== !!isPaused || nowPaused !== !!real.trunk_sid) return null;
         // Somebody moved the line at the phone provider. The dashboard follows what is true.
-        if (nowPaused) { await opsStore.setPause(id, { paused: false, phase: null, unsure: false, until: null, resumed_by: 'outside', resumed_at: now.toISOString() }); return 'ava_answering_while_paused'; }
+        if (nowPaused) { await opsStore.setPause(id, { paused: false, phase: null, unsure: false, outside: false, until: null, resumed_by: 'outside', resumed_at: now.toISOString() }); return cur.outside ? null : 'ava_answering_while_paused'; }
         // The dashboard says Ava is on but callers reach our paused endpoint (or nothing). Put her back if we know where she was.
         if (cur?.trunk_sid && cur.ai_number === line && real.voice_url === voiceUrl(deps.env) && await putBack(tw, id, line, cur.trunk_sid, cur.number_sid)) return 'ava_was_off_now_back';
-        await opsStore.setPause(id, { unsure: true, ai_number: line, number_sid: real.sid, trunk_sid: cur?.ai_number === line ? cur.trunk_sid || null : null });
+        await opsStore.setPause(id, { unsure: true, outside: true, ai_number: line, number_sid: real.sid, trunk_sid: cur?.ai_number === line ? cur.trunk_sid || null : null });
         return 'ava_off_the_line';
       });
       if (typeof r === 'string') await mismatch(target, r);

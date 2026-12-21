@@ -19,8 +19,9 @@ URI" setup cannot transfer calls, so Ava would lose her front-desk transfer. The
   and to call 911 in an emergency. The call waits in Calls as a call-back. There is no recording or transcript.
 - **Coming back**: by button, or by itself when the time is up (checked every 5 minutes, retried until it works).
 - One change at a time: a second click while one is running is told to wait.
-- Every 5 minutes we compare each line with Twilio. If they disagree we get an email, and the dashboard follows what is true. If Ava is
-  off the line when she should be on, we put her back, or show "we can't confirm who is answering" if we don't know which trunk she was on.
+- Every 5 minutes we compare each line with Twilio. If they disagree we get an email, and the dashboard follows what is true. If our own
+  pause left Ava off the line, we put her back. If someone moved the line by hand in Twilio, we leave it and show "we can't confirm who is
+  answering"; "Turn Ava back on" puts her back.
 
 Limits: an office voicemail that picks up counts as "answered", because the phone company cannot tell us the difference.
 Outreach calls, texts and campaigns are not paused. Missed calls show in the dashboard and the daily digest; there is no separate email for each.

@@ -138,6 +138,7 @@ function createDynamoPhiStore({ kv, prefix = 'svaraa-dental' }) {
       const set = { updated_at: nowIso() };
       if (patch.status) set.status = patch.status;
       if (patch.failure_reason) set.failure_reason = patch.failure_reason;
+      if (patch.conflict_reason) set.conflict_reason = patch.conflict_reason;
       return strip(await kv.update(ITEMS, { pk: row.pk, sk: row.sk }, { set }));
     },
     async addConsent(c) {
