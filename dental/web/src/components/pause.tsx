@@ -57,7 +57,7 @@ export function PauseCard() {
   if (!pause.available && !pause.paused) {
     return me.is_admin ? <Card className="mt-4" title={`Pause ${aiName}`} sub="Not set up for this office. Turn it on in Settings, under “Who picks up when a caller needs a person?”. Only Svaraa admins see this note."><span /></Card> : null;
   }
-  const start = () => { setNumber(pause.number || ''); setLength('1h'); setOpen(true); };
+  const start = () => { setNumber(pause.number || ''); setLength(pause.timers ? '1h' : 'until_resumed'); setOpen(true); };
   const go = async () => {
     setBusy(true);
     try {
@@ -78,7 +78,7 @@ export function PauseCard() {
         <DialogContent className="max-w-md">
           <DialogHeader><DialogTitle>Pause {aiName}?</DialogTitle><DialogDescription>New calls ring your team. A call {aiName} is already on carries on.</DialogDescription></DialogHeader>
           <div className="space-y-2" role="radiogroup" aria-label="How long">
-            {LENGTHS.map(([k, label, hint]) => (
+            {LENGTHS.filter(([k]) => pause.timers || k === 'until_resumed').map(([k, label, hint]) => (
               <label key={k} className={cn('flex cursor-pointer items-start gap-3 rounded-lg border p-3', length === k && 'border-brand bg-brand-soft/50')}>
                 <input type="radio" name="pause-length" className="mt-1 accent-[var(--brand)]" checked={length === k} onChange={() => setLength(k)} />
                 <span><span className="block text-[14px] font-medium">{label}</span><span className="block text-xs text-muted-foreground">{hint}</span></span>

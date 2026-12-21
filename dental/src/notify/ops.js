@@ -37,7 +37,13 @@ const KINDS = {
 };
 const MAX_TRIES = 5;
 
-const safeCode = (c) => String(c || 'error').replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 60);
+const SEND_MS = 5000;
+/** Error codes only. Anything with spaces, an @ or a phone-length run of digits could be about a person, so it is not sent at all. */
+function safeCode(c) {
+  const s = String(c || 'error');
+  return /^[A-Za-z0-9_.:-]+$/.test(s) && !/(\d[_.:-]*){7}/.test(s) ? s.slice(0, 60) : 'unlisted_error';
+}
+const within = (p, ms) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(Object.assign(new Error('timeout'), { code: 'email_timeout' })), ms); })]).finally(() => clearTimeout(t)); };
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 function buildOpsEmail({ kind, office_name: officeName, code, at }, appUrl) {
@@ -56,6 +62,7 @@ function buildOpsEmail({ kind, office_name: officeName, code, at }, appUrl) {
 
 function createOps({ env = {}, store, phi, officeStore, alerter, now = () => new Date() }) {
   const seen = new Map(); // warm-instance memory: skips repeat database writes for the same alert
+  const held = []; // could not be stored while a caller was on the line: sent at the next flush of this instance
   const appUrl = env.STAFF_ALERT_LINK || (env.DASHBOARD_URL ? `${env.DASHBOARD_URL.replace(/\/$/, '')}/app` : '');
 
   async function recipients() {
@@ -76,7 +83,7 @@ function createOps({ env = {}, store, phi, officeStore, alerter, now = () => new
     const mail = buildOpsEmail(row, appUrl);
     let ok = 0; let err;
     for (const email of to) {
-      try { if (await alerter.sendDigest({ id: 'svaraa-ops', name: 'Svaraa', alert_email: email }, mail) !== false) ok++; } catch (e) { err = e; }
+      try { if (await within(alerter.sendDigest({ id: 'svaraa-ops', name: 'Svaraa', alert_email: email }, mail), SEND_MS) !== false) ok++; } catch (e) { err = e; }
     }
     if (!ok) throw err || new Error('ops email not sent');
     return 'sent';
@@ -99,7 +106,7 @@ function createOps({ env = {}, store, phi, officeStore, alerter, now = () => new
       let stored = true;
       try { if (!(await store.claimAlert(key, row))) return { skipped: 'repeat' }; }
       catch { stored = false; } // the database itself is down: still try to tell someone
-      if (defer && stored) return { queued: true };
+      if (defer) { if (!stored && held.length < 20) held.push(row); return { queued: true }; }
       try {
         const status = await send(row);
         if (stored) await store.markAlert(key, { status, sent_at: now().toISOString() });
@@ -117,10 +124,13 @@ function createOps({ env = {}, store, phi, officeStore, alerter, now = () => new
 
   async function flush() {
     const out = { sent: 0 };
+    for (const row of held.splice(0)) {
+      try { if (await send(row) === 'sent') out.sent++; } catch (e) { log.warn('ops email failed', { reason: row.kind, error_code: e.code || e.name }); }
+    }
     try {
       const cutoff = new Date(now().getTime() - 10 * 60000).toISOString();
       for (const row of await store.listAlerts()) {
-        const waiting = row.status === 'queued' || (row.status === 'sending' && row.at < cutoff);
+        const waiting = row.status === 'queued' || (row.status === 'sending' && (row.try_at || row.at) < cutoff);
         const n = (row.tries || 0) + 1;
         if (!waiting || n > MAX_TRIES) continue;
         if (!(await store.claimAlertTry(row.sk, n, now().toISOString()))) continue;

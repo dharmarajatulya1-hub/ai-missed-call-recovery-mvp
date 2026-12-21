@@ -260,7 +260,7 @@ if [ "${ENABLE_VERIFY:-0}" = "1" ]; then LAMBDA_TIMEOUT=600; else LAMBDA_TIMEOUT
 set_lambda_env() {
   ENVJSON=$(mktemp)
   # Settings this script does not know (Twilio, SMS_*, STAFF_*, OPS_ALERT_EMAIL, ...) are carried over, not erased.
-  CURRENT_ENV=$(aws lambda get-function-configuration --function-name "$FN" --query 'Environment.Variables' --output json); export CURRENT_ENV # no fallback: stop rather than erase them
+  CURRENT_ENV=$(aws lambda get-function-configuration --function-name "$FN" --query 'Environment' --output json); export CURRENT_ENV
   export PREFIX BUCKET REGION POOL_ID CLIENT_ID COGNITO_DOMAIN URL ADMIN_SUBS KMS_ARN
   node -e '
 const e = process.env;
@@ -281,8 +281,12 @@ const v = {
   OUTREACH_ENABLED: e.ENABLE_OUTREACH === "1" ? "1" : "", OUTREACH_LIVE: e.OUTREACH_LIVE === "1" ? "1" : "",
   OUTREACH_TEST_NUMBERS: e.OUTREACH_TEST_NUMBERS || "", OUTREACH_FROM_NUMBER: e.OUTREACH_FROM_NUMBER || "",
   OUTREACH_MAX_PER_TICK: e.OUTREACH_MAX_PER_TICK || "", OUTREACH_RETRY_HOURS: e.OUTREACH_RETRY_HOURS || "" };
-let cur = {}; try { cur = JSON.parse(e.CURRENT_ENV) || {}; } catch {}
-for (const k of Object.keys(cur)) if (!(k in v)) v[k] = cur[k];
+// AWS answers with an Error instead of the settings when this login may not decrypt them. Stop then: carrying over nothing would erase them.
+const curEnv = JSON.parse(e.CURRENT_ENV) || {};
+if (curEnv.Error) { console.error("Cannot read the current Lambda settings:", curEnv.Error.ErrorCode); process.exit(1); }
+const cur = curEnv.Variables || {};
+const DROP = ["OFFICE_BACKEND", "SUPABASE_URL", "SUPABASE_SERVICE_KEY"]; // only kept while the deploy file asks for them
+for (const k of Object.keys(cur)) if (!(k in v) && !DROP.includes(k)) v[k] = cur[k];
 for (const k of Object.keys(v)) if (!v[k]) delete v[k];
 require("fs").writeFileSync(process.argv[1], JSON.stringify({ Variables: v }));' "$ENVJSON"
   # Secrets in the environment (Retell, Supabase, Resend keys) are encrypted with the PHI key, not the default Lambda key.

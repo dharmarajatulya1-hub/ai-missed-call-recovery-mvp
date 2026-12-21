@@ -7,7 +7,7 @@
  *   AIPAUSE     <office id>                       is Ava paused, who takes the calls, until when, how to put it back
  *   RETENTION   <office id>                       how long we keep recordings and transcripts + how far cleanup got
  *   JOBRUN      <job>                             last time a scheduled job finished
- *   PAUSELOCK   <office id>#<change>#<minute>     one pause / resume at a time (ttl)
+ *   PAUSELOCK   <office id>                       one pause / resume at a time: { owner, until }
  *   RINGING     <office id>#<caller key>          loop guard while Ava is paused (ttl)
  *   OPSCONFIG   retention                         { ready: true } once deploy/safety-setup.sh set up the bucket rule
  */
@@ -17,7 +17,7 @@ const DAY_S = 86400;
 
 function createOpsStore({ kv, prefix = 'svaraa-dental' }) {
   const ITEMS = `${prefix}-items`;
-  const get = (pk, sk) => kv.get(ITEMS, { pk, sk });
+  const get = (pk, sk, opts) => kv.get(ITEMS, { pk, sk }, opts);
   const set = (pk, sk, patch) => kv.update(ITEMS, { pk, sk }, { set: patch });
   const ttl = (days) => Math.floor(Date.now() / 1000) + Math.round(days * DAY_S);
   async function all(pk, sk) {
@@ -39,9 +39,9 @@ function createOpsStore({ kv, prefix = 'svaraa-dental' }) {
     },
     markAlert: (key, patch) => set('OPSALERT', key, patch),
     listAlerts: () => all('OPSALERT'),
-    /** True for one caller per try, so two overlapping ticks never send the same alert twice. */
+    /** True for one caller per try, so two overlapping ticks never send the same alert twice. The try is counted here, so a crash mid-send only loses that one. */
     async claimAlertTry(key, n, at) {
-      return !!(await kv.update(ITEMS, { pk: 'OPSALERT', sk: key }, { set: { [`try_${n}`]: at }, condition: { notExists: `try_${n}` } }));
+      return !!(await kv.update(ITEMS, { pk: 'OPSALERT', sk: key }, { set: { [`try_${n}`]: at, tries: n, status: 'sending', try_at: at }, condition: { notExists: `try_${n}` } }));
     },
 
     // ---- Bookings waiting for the practice system ----
@@ -52,19 +52,21 @@ function createOpsStore({ kv, prefix = 'svaraa-dental' }) {
     closeBooking: (sk, result) => set('PENDINGBOOK', sk, { done_at: new Date().toISOString(), result, ttl: ttl(1) }),
 
     // ---- Pause ----
-    getPause: (officeId) => get('AIPAUSE', officeId),
+    getPause: (officeId) => get('AIPAUSE', officeId, { consistent: true }),
     setPause: (officeId, patch) => set('AIPAUSE', officeId, { ...patch, office_id: officeId, updated_at: new Date().toISOString() }),
     listPaused: async () => (await all('AIPAUSE')).filter((x) => x.paused === true || x.unsure === true),
-    /** True for one caller per change. */
-    async claimPause(key, nonce) {
-      const got = await kv.update(ITEMS, { pk: 'PAUSELOCK', sk: key }, { setIfMissing: { nonce, ttl: ttl(1) } });
-      return got?.nonce === nonce;
+    /** One holder at a time per office, on the real clock. Frees itself if the holder dies. */
+    async leasePause(officeId, owner, ms) {
+      const t = Date.now();
+      return !!(await kv.update(ITEMS, { pk: 'PAUSELOCK', sk: officeId }, { set: { owner, until: t + ms }, condition: { before: ['until', t] } }));
     },
+    releasePause: (officeId, owner) => kv.update(ITEMS, { pk: 'PAUSELOCK', sk: officeId }, { set: { until: 0 }, condition: { equals: ['owner', owner] } }),
     getRinging: (key) => get('RINGING', key),
+    listRinging: async (officeId, nowIso) => (await all('RINGING', ['sk', 'begins_with', `${officeId}#`])).filter((x) => x.until > nowIso),
     setRinging: (key, until, patch = {}) => set('RINGING', key, { until, ...patch, ttl: ttl(1) }),
 
     // ---- Retention ----
-    getRetention: (officeId) => get('RETENTION', officeId),
+    getRetention: (officeId) => get('RETENTION', officeId, { consistent: true }),
     setRetention: (officeId, patch) => set('RETENTION', officeId, { ...patch, office_id: officeId }),
     retentionReady: async () => (await get('OPSCONFIG', 'retention'))?.ready === true,
     setRetentionReady: (ready) => set('OPSCONFIG', 'retention', { ready, at: new Date().toISOString() }),

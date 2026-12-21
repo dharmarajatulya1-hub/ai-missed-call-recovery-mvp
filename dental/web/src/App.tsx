@@ -111,7 +111,8 @@ function Shell() {
             <div className="truncate text-[13px] font-semibold text-white">{office.name}</div>
             <div className="text-[11.5px] text-white/55">{office.booking_mode === 'live' ? 'Books into your schedule' : 'Takes visit requests'}</div>
           </div>
-          <div className="flex items-center gap-2 px-2 text-[12.5px]">{pause?.paused || pause?.unsure
+          <div className="flex items-center gap-2 px-2 text-[12.5px]">{!pause ? <><i className="size-2 flex-none rounded-full bg-white/40" /><span className="text-white/70">Checking who answers</span></>
+            : pause.paused || pause.unsure
             ? <><i className="size-2 flex-none rounded-full bg-[#fbbf24]" /><span className="text-white/85">{pause.unsure ? 'Checking who answers' : `${aiName} is paused`}</span></>
             : <><i className="pulse-dot size-2 flex-none rounded-full bg-[#4ade80]" /><span className="text-white/85">{aiName} is answering calls</span></>}</div>
           <div className="px-2 text-[11.5px] text-white/50">{lastCall ? `Last call ${new Date(lastCall).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : 'No calls in the last 30 days'}</div>

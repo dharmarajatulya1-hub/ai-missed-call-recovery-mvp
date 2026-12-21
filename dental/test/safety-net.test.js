@@ -255,6 +255,7 @@ async function pauseApp({ role, fail, env, clock = { t: at(0) } } = {}) {
   const app = makeApp({ env: { ...VOICE, ...OPS, ...env }, twilioVoice: tw,
     ...(role ? { staff: [{ id: 's', cognito_sub: 'dev-user', email: 'p@example.com', office_id: OFFICE, role, active: true }] } : {}) });
   await app.deps.officeStore.updateSettings(OFFICE, { dental: { pause: { enabled: true, ai_number: AI }, staff_transfer: { enabled: true, number: DESK } } });
+  await app.deps.opsStore.setJob('housekeeping', { last_ok: NOW });
   return { ...app, tw, clock };
 }
 const PAUSE = `/api/offices/${OFFICE}/ai-pause`;
@@ -339,6 +340,7 @@ test('pause: someone puts the line back on Ava outside the dashboard: we are tol
   tw.rows.get(AI).trunk_sid = 'TK1';
   await runHousekeeping({ deps, now: at(5) });
   assert.ok(mails(deps).some((m) => /not routed/.test(m.subject)));
+  assert.equal((await api(route, 'GET', PAUSE)).json.paused, false, 'the dashboard follows what is true');
 });
 
 test('paused call: rings the office, shows as a call-back, closes when someone picks up', async () => {
@@ -398,8 +400,211 @@ test('Twilio client: uses the documented calls', async () => {
   const fetchImpl = async (url, o) => { seen.push(`${o.method} ${url} ${o.body || ''}`.trim());
     return { ok: true, text: async () => (o.method === 'DELETE' ? '' : JSON.stringify({ incoming_phone_numbers: [{ sid: 'PN1', phone_number: AI, trunk_sid: 'TK9', voice_url: '' }] })) }; };
   const tw = createTwilioVoice({ accountSid: 'AC1', authToken: 't', fetchImpl });
-  assert.deepEqual(await tw.getNumber(AI), { sid: 'PN1', trunk_sid: 'TK9', voice_url: '' });
+  assert.deepEqual(await tw.getNumber(AI), { sid: 'PN1', trunk_sid: 'TK9', voice_url: '', voice_app_sid: null });
   await tw.detach('TK9', 'PN1'); await tw.attach('TK9', 'PN1');
   assert.equal(seen[1], 'DELETE https://trunking.twilio.com/v1/Trunks/TK9/PhoneNumbers/PN1');
   assert.equal(seen[2], 'POST https://trunking.twilio.com/v1/Trunks/TK9/PhoneNumbers PhoneNumberSid=PN1');
+});
+
+// ---------- Found in review ----------
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('pause and resume at the same moment: what the dashboard says is always what the line does', async () => {
+  for (let i = 0; i < 60; i++) {
+    const { route, deps, tw } = await pauseApp();
+    for (const k of ['getNumber', 'setVoiceUrl', 'detach', 'attach', 'selfTest']) { const f = tw[k]; tw[k] = async (...a) => { await wait(Math.random()); const r = await f(...a); await wait(Math.random()); return r; }; }
+    const a = api(route, 'POST', PAUSE, { paused: true, duration: '1h' });
+    await wait(Math.random() * 10);
+    const b = api(route, 'POST', PAUSE, i % 2 ? { paused: false } : { paused: true, duration: 'today' });
+    const [ra, rb] = await Promise.all([a, b]);
+    const s = await deps.opsStore.getPause(OFFICE);
+    assert.equal(!!s?.paused, tw.rows.get(AI).trunk_sid === null, `run ${i}`);
+    assert.ok([200, 409].includes(ra.status) && [200, 409].includes(rb.status)); assert.equal(mails(deps).length, 0);
+  }
+});
+
+test('pause: a server that died halfway frees the lock, and the 5-minute job puts Ava back', async () => {
+  const { route, deps, tw } = await pauseApp();
+  await deps.opsStore.leasePause(OFFICE, 'dead', 50);
+  await deps.opsStore.setPause(OFFICE, { paused: true, phase: 'pausing', trunk_sid: 'TK1', number_sid: 'PN0', ai_number: AI });
+  tw.rows.get(AI).trunk_sid = null;
+  assert.equal((await api(route, 'POST', PAUSE, { paused: false })).json.error, 'busy');
+  await wait(60);
+  await runHousekeeping({ deps, now: at(5) });
+  assert.equal(tw.rows.get(AI).trunk_sid, 'TK1'); assert.equal((await api(route, 'GET', PAUSE)).json.paused, false);
+});
+
+test('pause: Ava off the line while the dashboard says she is on gets repaired, or shown as unsure', async () => {
+  const { route, deps, tw } = await pauseApp();
+  await api(route, 'POST', PAUSE, { paused: true, duration: '1h' }); await api(route, 'POST', PAUSE, { paused: false });
+  tw.rows.get(AI).trunk_sid = null;
+  await runHousekeeping({ deps, now: at(5) });
+  assert.equal(tw.rows.get(AI).trunk_sid, 'TK1'); assert.equal(mails(deps).length, 1);
+  const b = await pauseApp(); // never paused from here: we don't know which trunk she was on
+  b.tw.rows.get(AI).trunk_sid = null;
+  await runHousekeeping({ deps: b.deps, now: at(5) });
+  assert.equal((await api(b.route, 'GET', PAUSE)).json.unsure, true);
+  b.tw.rows.get(AI).trunk_sid = 'TK1';
+  await runHousekeeping({ deps: b.deps, now: at(10) });
+  assert.equal((await api(b.route, 'GET', PAUSE)).json.unsure, false);
+});
+
+test('pause: a timed pause is refused when the job that ends it is not running', async () => {
+  const { route, deps } = await pauseApp();
+  await deps.opsStore.setJob('housekeeping', { last_ok: at(-30).toISOString() });
+  assert.equal((await api(route, 'GET', PAUSE)).json.timers, false);
+  assert.equal((await api(route, 'POST', PAUSE, { paused: true, duration: '1h' })).json.error, 'timer_off');
+  assert.equal((await api(route, 'POST', PAUSE, { paused: true, duration: 'until_resumed' })).status, 200);
+});
+
+test('pause: someone extends it just as the timer runs out: the extension wins', async () => {
+  const { route, deps, tw } = await pauseApp();
+  await api(route, 'POST', PAUSE, { paused: true, duration: '1h' });
+  const real = deps.opsStore.leasePause; let once = true;
+  deps.opsStore.leasePause = async (...a) => { if (once) { once = false; await deps.opsStore.setPause(OFFICE, { until: null }); } return real(...a); };
+  await runHousekeeping({ deps, now: at(61) });
+  assert.equal(tw.rows.get(AI).trunk_sid, null); assert.equal((await api(route, 'GET', PAUSE)).json.paused, true);
+});
+
+test('paused call: a forward that comes back under the office\'s own number still leaves a call-back', async () => {
+  for (const From of [DESK, AI]) {
+    const { route, deps } = await pauseApp();
+    const p = { CallSid: 'CA1', From: '+15555550123', To: AI };
+    await voice(route, p);
+    assert.ok(!/<Dial/.test((await voice(route, { CallSid: 'CA2', From, To: AI })).body));
+    await voice(route, { ...p, DialCallStatus: 'completed', DialCallDuration: '18' }, '/twilio/voice/after');
+    assert.equal((await deps.phi.getCall('twilio_CA1')).follow_up_status, 'open');
+  }
+});
+
+test('paused call: hidden numbers do not block each other, and are not promised a call back', async () => {
+  for (const From of ['anonymous', '+266696687']) {
+    const { route, deps } = await pauseApp();
+    assert.match((await voice(route, { CallSid: 'CA1', From, To: AI })).body, /<Dial/);
+    assert.match((await voice(route, { CallSid: 'CA2', From, To: AI })).body, /<Dial/);
+    await voice(route, { CallSid: 'CA1', From, To: AI, DialCallStatus: 'completed', DialCallDuration: '60' }, '/twilio/voice/after');
+    assert.equal((await deps.phi.getCall('twilio_CA1')).follow_up_status, 'none');
+    const r = await voice(route, { CallSid: 'CA2', From, To: AI, DialCallStatus: 'no-answer' }, '/twilio/voice/after');
+    assert.ok(!/call you back at this number/.test(r.body)); assert.match(r.body, /call us again/);
+  }
+});
+
+test('paused call and tools: database down and email slow never keeps the caller waiting', async () => {
+  const { route, deps } = await pauseApp();
+  deps.opsStore.claimAlert = async () => { throw new Error('ddb'); };
+  deps.officeStore.getByNumber = async () => { throw new Error('ddb'); };
+  let sent = 0; deps.alerter.sendDigest = async () => { sent++; await wait(3000); return true; };
+  const t = Date.now();
+  assert.match((await voice(route, { CallSid: 'CA5', From: '+15555550123', To: AI })).body, /<Say/);
+  assert.ok(Date.now() - t < 1000); assert.equal(sent, 0);
+  await deps.ops.flush(); assert.equal(sent, 1);
+});
+
+test('two visits on one call: the first yes does not hide the second', async () => {
+  const { route, deps } = slow();
+  await book(route); await book(route);
+  const [a, b] = deps.nex.appointments.map((x) => x.id);
+  await runHousekeeping({ deps, now: at(16) });
+  await nx(route, 'appointment_insertion.complete', a);
+  let c = await deps.phi.getCall('call_1');
+  assert.ok(c.booking_stuck_at); assert.equal(c.follow_up_status, 'open'); assert.equal(c.outcome, 'pending_confirmation');
+  await nx(route, 'appointment_insertion.complete', b);
+  c = await deps.phi.getCall('call_1');
+  assert.equal(c.booking_stuck_at, null); assert.equal(c.follow_up_status, 'booked'); assert.equal(c.outcome, 'booked');
+});
+
+test('a late yes keeps the call open when a message or an unanswered text is waiting', async () => {
+  const a = slow();
+  await tool(a.route, 'take_message', { name: 'Maria Lopez', callback_number: '5555550123', reason: 'billing', note: 'About my bill' });
+  await book(a.route);
+  await nx(a.route, 'appointment_insertion.complete', a.deps.nex.appointments[0].id);
+  assert.equal((await a.deps.phi.getCall('call_1')).outcome, 'booked'); assert.equal((await a.deps.phi.getCall('call_1')).follow_up_status, 'open');
+  const b = slow();
+  await book(b.route); await b.deps.phi.upsertCall('call_1', { last_text_at: at(3).toISOString() });
+  await nx(b.route, 'appointment_insertion.complete', b.deps.nex.appointments[0].id);
+  assert.equal((await b.deps.phi.getCall('call_1')).follow_up_status, 'open');
+});
+
+test('no, then yes: the "please book it" note is taken back; if staff already acted they are warned', async () => {
+  const a = slow(); await book(a.route); let id = a.deps.nex.appointments[0].id;
+  await nx(a.route, 'appointment_insertion.timed_out', id); await nx(a.route, 'appointment_insertion.complete', id);
+  let c = await a.deps.phi.getCall('call_1');
+  assert.equal(c.outcome, 'booked'); assert.equal(c.follow_up_status, 'booked');
+  assert.equal((await a.deps.phi.listMessages(OFFICE)).filter((m) => m.status === 'new').length, 0);
+  const b = slow(); await book(b.route); id = b.deps.nex.appointments[0].id;
+  await nx(b.route, 'appointment_insertion.timed_out', id);
+  c = await b.deps.phi.getCall('call_1'); await b.deps.phi.setFollowUp(c.id, 'booked', 'u', 'a@example.com');
+  await nx(b.route, 'appointment_insertion.complete', id);
+  assert.equal((await b.deps.phi.getCall('call_1')).follow_up_status, 'open');
+  assert.ok((await b.deps.phi.listMessages(OFFICE)).some((m) => /remove the double/.test(m.note)));
+});
+
+test('yes, then no: the visit stays, one note asks a person to check', async () => {
+  const { route, deps } = slow(); await book(route); const id = deps.nex.appointments[0].id;
+  await nx(route, 'appointment_insertion.complete', id);
+  await nx(route, 'appointment_insertion.failed', id); await nx(route, 'appointment_insertion.failed', id);
+  const c = await deps.phi.getCall('call_1');
+  assert.equal(c.outcome, 'booked'); assert.equal(c.follow_up_status, 'open');
+  assert.equal((await deps.phi.listMessages(OFFICE)).filter((m) => /reported a problem/.test(m.note)).length, 1);
+});
+
+async function changeApp(o = {}) {
+  const app = slow(o);
+  const cur = await app.deps.officeStore.getById(OFFICE);
+  await app.deps.officeStore.updateSettings(OFFICE, { dental: { booking_rules: { self_cancel: true, self_reschedule: true, change_min_hours: 0 }, ...(o.sandbox ? { nexhealth: { ...cur.dental.nexhealth, sandbox: true } } : {}) } });
+  app.deps.nex.updateAppointment = async () => ({});
+  app.cancel = async (callId) => {
+    await app.deps.phi.upsertCall(callId, { office_id: OFFICE, from_number: '+15555550123' });
+    await app.deps.phi.putRef(callId, 'appt_1', { appointment_id: 777, start_time: at(7200).toISOString(), end_time: at(7230).toISOString() });
+    return tool(app.route, 'change_appointment', { action: 'cancel', appointment_ref: 'appt_1' }, { callId });
+  };
+  return app;
+}
+
+test('the same cancel failing twice reaches the team twice', async () => {
+  const { route, deps, cancel } = await changeApp();
+  assert.equal((await cancel('c1')).status, 'cancelled'); await nx(route, 'appointment_updated.failed', 777);
+  await wait(3); await cancel('c2');
+  await nx(route, 'appointment_updated.failed', 777); await nx(route, 'appointment_updated.failed', 777);
+  assert.equal((await deps.phi.getCall('c2')).follow_up_status, 'open');
+  assert.equal((await deps.phi.listMessages(OFFICE)).filter((m) => m.retell_call_id === 'c2').length, 1);
+});
+
+test('sandbox office: a cancel or booking that times out is not an alert or a failure', async () => {
+  const { route, deps, cancel } = await changeApp({ sandbox: true, env: { NEXHEALTH_KEY_MODE: 'sandbox' } });
+  await cancel('c1'); await nx(route, 'appointment_updated.timed_out', 777);
+  assert.equal((await deps.phi.getCall('c1')).follow_up_status, 'none');
+  await book(route); const id = deps.nex.appointments[0].id; await nx(route, 'appointment_insertion.timed_out', id);
+  assert.equal((await deps.phi.getBookingByAppointment(id)).status, 'confirmed'); assert.equal(mails(deps).length, 0);
+});
+
+test('cleanup: choosing "keep" while it runs stops it at once', async () => {
+  const { route, deps } = makeApp();
+  await deps.opsStore.setRetentionReady(true);
+  for (let i = 0; i < 60; i++) await oldCall(deps, `k${i}`, 200 + i);
+  await deps.opsStore.setRetention(OFFICE, { days: 90, starts_at: at(-1).toISOString() });
+  const real = deps.recordings.expire;
+  deps.recordings.expire = async (x) => { if (deps.recordings.expired.length === 4) await api(route, 'PUT', `/api/offices/${OFFICE}/retention`, { days: null }); return real(x); };
+  await runHousekeeping({ deps, now: at(0) });
+  assert.equal(deps.recordings.expired.length, 5);
+  assert.equal((await api(route, 'GET', `/api/offices/${OFFICE}/retention`)).json.last_run, null);
+});
+
+test('alerts: a code that could be about a person is not sent, and a crash mid-send loses only that try', async () => {
+  const { safeCode } = require('../src/notify/ops');
+  for (const c of ['Maria Lopez', '+1 (555) 555-0123', '15555550123', '555-555-0123', 'a@b.co']) assert.equal(safeCode(c), 'unlisted_error');
+  for (const c of ['twilio_500', 'pms_write_timed_out', 'verify_ECONNRESET']) assert.equal(safeCode(c), c);
+  const { deps } = makeApp({ env: OPS });
+  await deps.ops.report('job_failed', { code: 'x', defer: true });
+  const row = (await deps.opsStore.listAlerts())[0];
+  assert.equal(await deps.opsStore.claimAlertTry(row.sk, 1, at(-20).toISOString()), true); // then the server died
+  await deps.ops.flush();
+  assert.equal(mails(deps).length, 1);
+});
+
+test('reports: a paused call nobody picked up is not "hung up"', async () => {
+  const { computeOverview } = require('../src/dashboard/overview');
+  const call = { retell_call_id: 'twilio_CA1', direction: 'inbound', outcome: 'abandoned', follow_up_status: 'open', started_at: at(-10).toISOString() };
+  const o = computeOverview([call, { ...call, retell_call_id: 'x' }], { timezone: 'America/New_York' }, { now: at(0) });
+  assert.equal(o.now.hung_up, 1); assert.equal(o.resolution.needs_call_back, 1);
 });

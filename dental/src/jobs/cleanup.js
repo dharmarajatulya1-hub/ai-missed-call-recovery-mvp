@@ -38,6 +38,9 @@ async function cleanupOffice({ officeId, state, deps, now, deadline }) {
   for (;;) {
     const page = await phi.callsForCleanup(officeId, { from, before: cutoff, limit: PAGE });
     for (const c of page.rows) {
+      // Someone may change their mind while this runs, and a deletion can't be undone: look again before each one.
+      const cur = await opsStore.getRetention(officeId);
+      if (cur?.days !== state.days || cur?.changed_at !== state.changed_at) return { removed, failed, done: false };
       try {
         if (c.recording_s3_key) await recordings.expire({ key: c.recording_s3_key });
         await phi.upsertCall(c.retell_call_id, { transcript: null, recording_s3_key: null, recording_deleted_at: now.toISOString() });

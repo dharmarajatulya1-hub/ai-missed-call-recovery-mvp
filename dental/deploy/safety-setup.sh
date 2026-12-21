@@ -45,9 +45,10 @@ echo "4. Crash alarms"
 if [ -n "${OPS_ALERT_EMAIL:-}" ]; then
   TOPIC="arn:aws:sns:$REGION:$ACCOUNT:$PREFIX-ops"
   run aws sns create-topic --name "$PREFIX-ops"
-  if ! aws sns list-subscriptions-by-topic --topic-arn "$TOPIC" --query 'Subscriptions[].Endpoint' --output text 2>/dev/null | grep -qF "$OPS_ALERT_EMAIL"; then
-    run aws sns subscribe --topic-arn "$TOPIC" --protocol email --notification-endpoint "$OPS_ALERT_EMAIL"
-  fi
+  HAVE=$(aws sns list-subscriptions-by-topic --topic-arn "$TOPIC" --query 'Subscriptions[].Endpoint' --output text 2>/dev/null || true)
+  for TO in ${OPS_ALERT_EMAIL//,/ }; do
+    printf '%s\n' $HAVE | grep -qxF "$TO" || run aws sns subscribe --topic-arn "$TOPIC" --protocol email --notification-endpoint "$TO"
+  done
   for M in Errors Throttles; do
     run aws cloudwatch put-metric-alarm --alarm-name "$FN-$M" --namespace AWS/Lambda --metric-name "$M" --dimensions "Name=FunctionName,Value=$FN" \
       --statistic Sum --period 300 --evaluation-periods 1 --threshold 1 --comparison-operator GreaterThanOrEqualToThreshold \

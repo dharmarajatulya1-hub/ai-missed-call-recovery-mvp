@@ -23,13 +23,14 @@ function createTwilioVoice({ accountSid, authToken, fetchImpl = globalThis.fetch
     return text ? JSON.parse(text) : {};
   }
   return {
-    /** { sid, trunk_sid | null, voice_url } or null when the number isn't in this account. */
+    /** { sid, trunk_sid | null, voice_url, voice_app_sid } or null when the number isn't in this account. A voice app makes Twilio ignore the voice URL. */
     async getNumber(e164) {
       const out = await call('GET', `${API}/IncomingPhoneNumbers.json?PhoneNumber=${encodeURIComponent(e164)}`);
       const n = (out.incoming_phone_numbers || []).find((x) => x.phone_number === e164);
-      return n ? { sid: n.sid, trunk_sid: n.trunk_sid || null, voice_url: n.voice_url || '' } : null;
+      return n ? { sid: n.sid, trunk_sid: n.trunk_sid || null, voice_url: n.voice_url || '', voice_app_sid: n.voice_application_sid || null } : null;
     },
-    setVoiceUrl: (numberSid, url) => call('POST', `${API}/IncomingPhoneNumbers/${numberSid}.json`, { VoiceUrl: url, VoiceMethod: 'POST' }),
+    /** `fallback`: optional, what Twilio plays when our own server does not answer (a TwiML Bin). */
+    setVoiceUrl: (numberSid, url, fallback) => call('POST', `${API}/IncomingPhoneNumbers/${numberSid}.json`, { VoiceUrl: url, VoiceMethod: 'POST', ...(fallback ? { VoiceFallbackUrl: fallback, VoiceFallbackMethod: 'POST' } : {}) }),
     detach: (trunkSid, numberSid) => call('DELETE', `${TRUNKING}/Trunks/${trunkSid}/PhoneNumbers/${numberSid}`),
     attach: (trunkSid, numberSid) => call('POST', `${TRUNKING}/Trunks/${trunkSid}/PhoneNumbers`, { PhoneNumberSid: numberSid }),
     /** Send our own voice endpoint one signed request, so a wrong URL or key is found before any caller is. */

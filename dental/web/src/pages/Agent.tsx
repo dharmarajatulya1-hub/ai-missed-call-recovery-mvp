@@ -41,7 +41,7 @@ export function AgentPage({ go }: { go: (v: View, id?: string | null) => void })
           <h1 className="text-[22px] font-bold tracking-tight">AI voice agent</h1>
           <p className="mt-0.5 text-muted-foreground">How {aiName} answers, what it may say and when it hands a call to your team.</p>
         </div>
-        <Pill tone={pause?.paused || pause?.unsure ? 'amber' : active ? 'green' : 'grey'} dot>{pause?.unsure ? 'Checking who answers' : pause?.paused ? `${aiName} is paused` : active ? `${aiName} is answering` : 'No calls this week'}</Pill>
+        <Pill tone={!pause ? 'grey' : pause.paused || pause.unsure ? 'amber' : active ? 'green' : 'grey'} dot>{!pause || pause.unsure ? 'Checking who answers' : pause?.paused ? `${aiName} is paused` : active ? `${aiName} is answering` : 'No calls this week'}</Pill>
         {canEdit && <Button size="sm" variant="outline" onClick={() => go('settings')}><ExternalLink /> Change in Settings</Button>}
       </div>
 

@@ -2,7 +2,7 @@
 
 `src/notify/ops.js` emails us when a call, booking, webhook, text, recording copy or scheduled job fails. An email holds the kind of
 problem, the office's name, a code and the time. **Never patient details**: the email provider has no BAA. New report sites must pass only
-error codes, never messages or request data.
+error codes, never messages or request data. A code with spaces, an @ or a phone-length number is replaced by `unlisted_error`.
 
 - To: `OPS_ALERT_EMAIL` (comma-separated), or else the people in `SVARAA_ADMIN_SUBS`.
 - At most one email an hour for the same problem at the same office. A failed send is tried again every 5 minutes, 5 times.

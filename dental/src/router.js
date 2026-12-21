@@ -23,7 +23,8 @@ const { createDashboard } = require('./dashboard/api');
 const { handleIncomingSms, verifyTwilioSignature, parseForm } = require('./sms/inbound');
 const { publicHost } = require('./lib/public-host');
 const { report } = require('./notify/ops');
-const { settleConfirmed, settleFailed, settleChangeConfirmed } = require('./booking/settle');
+const { settleConfirmed, settleFailed, settleConflict, settleChangeConfirmed } = require('./booking/settle');
+const { isSandbox } = require('./lib/sandbox');
 const { handleVoice, handleAfter } = require('./voice/calls');
 const { voiceUrl } = require('./voice/pause');
 
@@ -175,15 +176,28 @@ async function handleNexHealthEvent(evt, deps) {
   if (!name.startsWith('appointment_insertion')) return;
   const before = await phi.getBookingByAppointment(apptId);
   if (!before) return; // booked by the office itself
+  const was = before.status;
   if (name === 'appointment_insertion.complete') {
     const booking = await phi.updateBookingByAppointment(apptId, { status: 'confirmed' });
-    await settleConfirmed(booking || before, deps); // safe to repeat: does nothing once the call is settled
+    await settleConfirmed(booking || before, deps, { wasFailed: was === 'failed' }); // safe to repeat: does nothing once the call is settled
     return;
   }
   const reason = name.endsWith('.timed_out') ? 'pms_write_timed_out' : name.endsWith('.incomplete') ? 'pms_write_incomplete' : 'pms_write_failed';
-  if (before.status === 'failed') return; // a repeat delivery: the team already has it
+  if (was === 'failed') return; // a repeat delivery: the team already has it
+  if (await fromSandbox(before, deps)) return;
+  if (was === 'confirmed') {
+    if (before.failure_reason) return; // already handed to the team
+    await phi.updateBookingByAppointment(apptId, { failure_reason: reason });
+    return settleConflict(before, deps, reason);
+  }
   const booking = await phi.updateBookingByAppointment(apptId, { status: 'failed', failure_reason: reason });
   await settleFailed(booking || before, deps, reason);
+}
+
+/** The demo practice has no schedule behind it, so NexHealth always times out there. That is not a failure. */
+async function fromSandbox(row, deps) {
+  const office = row.office_id ? await deps.officeStore.getById(row.office_id) : null;
+  return !!office && isSandbox(office, deps.env);
 }
 
 // A cancel or move the AI sent (change_appointment, keyed `change:<id>`). Only failures need anyone:
@@ -197,7 +211,7 @@ async function handleChangeResult(name, apptId, deps) {
     await settleChangeConfirmed(change, deps);
     return;
   }
-  if (change.status === 'failed') return;
+  if (change.status !== 'pending' || await fromSandbox(change, deps)) return;
   await phi.updateBookingByAppointment(`change:${apptId}`, { status: 'failed', failure_reason: 'pms_change_failed' });
   await report(deps, 'change_failed', { officeId: change.office_id, code: 'pms_change_failed' });
   await phi.addMessage({ office_id: change.office_id, retell_call_id: change.retell_call_id, reason: 'callback', urgency: 'high',

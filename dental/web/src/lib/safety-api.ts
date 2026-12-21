@@ -13,6 +13,8 @@ async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T>
 export type PauseLength = '1h' | 'today' | 'until_resumed';
 export type PauseState = {
   available: boolean; reason?: 'not_set_up' | 'not_configured'; paused: boolean; unsure: boolean; number: string | null; until: string | null; by: string | null; at: string | null;
+  /** The job that ends a timed pause is running. When not, only "until we turn it back on" is offered. */
+  timers: boolean;
   can_change: boolean; can_change_number: boolean;
 };
 export type Retention = {
@@ -31,6 +33,7 @@ const PAUSE_ERR: Record<string, string> = {
   bad_number: 'Add a US phone number to ring.', number_is_ai_line: 'That number is answered by an AI. Pick a phone your team answers.',
   busy: 'Someone else is changing this right now. Try again in a minute.', pause_failed: 'Could not pause. Your AI is still answering. Svaraa has been told.',
   resume_failed: 'Could not turn it back on yet. Calls still ring your team. We keep trying every 5 minutes, and Svaraa has been told.',
+  timer_off: 'Timed pauses are not working right now. Pick “Until we turn it back on”.',
   not_set_up: 'Pausing is not set up for this office yet.', not_configured: 'Pausing is not set up for this office yet.', forbidden: 'Your role does not allow this.'
 };
 export const pauseError = (e: unknown) => {

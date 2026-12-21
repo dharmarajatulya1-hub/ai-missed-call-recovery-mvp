@@ -51,10 +51,24 @@ function untilFor(duration, office, now) {
 
 const fail = (error, status = 409) => ({ error, status });
 
-/** One change at a time per office. A crashed change frees itself within a minute. */
-async function lock(store, officeId, state, now) {
-  const key = `${officeId}#${(state?.seq || 0) + 1}#${Math.floor(now.getTime() / 60000)}`;
-  return store.claimPause(key, crypto.randomUUID());
+const LEASE_MS = 120000; // longer than every Twilio call of one change timing out in a row
+const TIMER_FRESH_MS = 15 * 60000;
+
+/**
+ * One change at a time per office: `fn` gets the state as it is once nobody else is changing it. If the server dies
+ * halfway, the lease runs out and the 5-minute job finishes or undoes the change.
+ */
+async function withLease(officeId, deps, fn) {
+  const owner = crypto.randomUUID();
+  if (!(await deps.opsStore.leasePause(officeId, owner, LEASE_MS))) return fail('busy');
+  try { return await fn(await deps.opsStore.getPause(officeId)); }
+  finally { await deps.opsStore.releasePause(officeId, owner).catch(() => {}); }
+}
+
+/** Is the 5-minute job that ends a timed pause really running? */
+async function timersRunning(deps) {
+  const last = (await deps.opsStore?.getJob('housekeeping').catch(() => null))?.last_ok;
+  return !!last && (deps.now ? deps.now() : new Date()).getTime() - Date.parse(last) < TIMER_FRESH_MS;
 }
 
 async function pause({ office, duration, number, by, deps, now = new Date() }) {
@@ -62,54 +76,55 @@ async function pause({ office, duration, number, by, deps, now = new Date() }) {
   const why = unavailable(office, deps);
   if (why) return fail(why);
   if (!DURATIONS.includes(duration)) return fail('bad_duration', 400);
+  if (duration !== 'until_resumed' && !(await timersRunning(deps))) return fail('timer_off');
   const to = number ? toE164(number) : defaultNumber(office);
   if (!to || !US.test(to)) return fail('bad_number', 400);
   // Ringing an AI line would send the caller straight back to an AI (or round in a circle).
-  if (to === aiNumber(office) || await officeStore.getByNumber(to)) return fail('number_is_ai_line', 400);
+  const line = aiNumber(office);
+  if (to === line || await officeStore.getByNumber(to)) return fail('number_is_ai_line', 400);
 
-  const state = await opsStore.getPause(office.id);
-  const until = untilFor(duration, office, now);
-  if (state?.paused && !state.unsure && !state.phase) { // already paused: only who rings and until when change
-    return { state: await opsStore.setPause(office.id, { number: to, until, by, at: now.toISOString() }) };
-  }
-  if (!(await lock(opsStore, office.id, state, now))) return fail('busy');
+  return withLease(office.id, deps, async (state) => {
+    const until = untilFor(duration, office, now);
+    if (state?.paused && !state.unsure && !state.phase) { // already paused: only who rings and until when change
+      return { state: await opsStore.setPause(office.id, { number: to, until, by, at: now.toISOString() }) };
+    }
+    let pn;
+    try { pn = await tw.getNumber(line); } catch (e) { return stopped(office, deps, `pause_lookup_${e.code || e.name}`); }
+    if (!pn) return stopped(office, deps, 'pause_number_not_found');
+    if (!pn.trunk_sid) return stopped(office, deps, 'pause_not_on_trunk');
+    const url = voiceUrl(env);
+    if (!(await tw.selfTest(url, line))) return stopped(office, deps, 'pause_self_test');
 
-  let pn;
-  try { pn = await tw.getNumber(aiNumber(office)); } catch (e) { return stopped(office, deps, `pause_lookup_${e.code || e.name}`); }
-  if (!pn) return stopped(office, deps, 'pause_number_not_found');
-  if (!pn.trunk_sid) return stopped(office, deps, 'pause_not_on_trunk');
-  const url = voiceUrl(env);
-  if (!(await tw.selfTest(url, aiNumber(office)))) return stopped(office, deps, 'pause_self_test');
-
-  // Saved first, so the very first call after the switch already knows who to ring.
-  const seq = (state?.seq || 0) + 1;
-  await opsStore.setPause(office.id, { paused: true, phase: 'pausing', unsure: false, number: to, until, by, at: now.toISOString(),
-    trunk_sid: pn.trunk_sid, number_sid: pn.sid, seq });
-  try {
-    await tw.setVoiceUrl(pn.sid, url);
-    await tw.detach(pn.trunk_sid, pn.sid);
-    const after = await tw.getNumber(aiNumber(office));
-    if (after?.trunk_sid || after?.voice_url !== url) throw Object.assign(new Error('not applied'), { code: 'not_applied' });
-    return { state: await opsStore.setPause(office.id, { phase: null }) };
-  } catch (e) {
-    const back = await putBack(tw, office, pn.trunk_sid, pn.sid);
-    await opsStore.setPause(office.id, back ? { paused: false, phase: null, unsure: false } : { phase: null, unsure: true });
-    return stopped(office, deps, `pause_${e.code || e.name}${back ? '' : '_not_undone'}`);
-  }
+    // Saved first, so the very first call after the switch already knows who to ring.
+    await opsStore.setPause(office.id, { paused: true, phase: 'pausing', unsure: false, number: to, until, by, at: now.toISOString(),
+      ai_number: line, trunk_sid: pn.trunk_sid, number_sid: pn.sid });
+    try {
+      await tw.setVoiceUrl(pn.sid, url, env.TWILIO_VOICE_FALLBACK_URL);
+      await tw.detach(pn.trunk_sid, pn.sid);
+      const after = await tw.getNumber(line);
+      if (!after || after.trunk_sid || after.voice_app_sid || after.voice_url !== url) throw Object.assign(new Error('not applied'), { code: 'not_applied' });
+      return { state: await opsStore.setPause(office.id, { phase: null }) };
+    } catch (e) {
+      const back = await putBack(tw, office.id, line, pn.trunk_sid, pn.sid);
+      await opsStore.setPause(office.id, back ? { paused: false, phase: null, unsure: false } : { phase: null, unsure: true });
+      return stopped(office, deps, `pause_${e.code || e.name}${back ? '' : '_not_undone'}`);
+    }
+  });
 }
 
-async function resume({ office, by, deps, now = new Date() }) {
+/** `only(state)`: checked again once nobody else is changing it, so the timer never undoes a pause someone just extended. */
+async function resume({ office, by, deps, now = new Date(), only }) {
   const { opsStore, twilioVoice: tw } = deps;
-  const state = await opsStore.getPause(office.id);
-  if (!state?.paused && !state?.unsure) return { state };
   if (!tw) return fail('not_configured');
-  if (!(await lock(opsStore, office.id, state, now))) return fail('busy');
-  // Twilio is told with the ids saved when it was paused, so this works even if the setting changed since.
-  if (!(await putBack(tw, office, state.trunk_sid, state.number_sid))) {
-    await opsStore.setPause(office.id, { unsure: true, seq: (state.seq || 0) + 1 });
-    return stopped(office, deps, 'resume_not_applied');
-  }
-  return { state: await opsStore.setPause(office.id, { paused: false, phase: null, unsure: false, until: null, resumed_by: by, resumed_at: now.toISOString(), seq: (state.seq || 0) + 1 }) };
+  return withLease(office.id, deps, async (state) => {
+    if ((!state?.paused && !state?.unsure) || (only && !only(state))) return { state, unchanged: true };
+    // The line and ids saved when it was paused, so this works even if the setting changed since.
+    if (!(await putBack(tw, office.id, state.ai_number || aiNumber(office), state.trunk_sid, state.number_sid))) {
+      await opsStore.setPause(office.id, { unsure: true, phase: null });
+      return stopped(office, deps, 'resume_not_applied');
+    }
+    return { state: await opsStore.setPause(office.id, { paused: false, phase: null, unsure: false, until: null, resumed_by: by, resumed_at: now.toISOString() }) };
+  });
 }
 
 async function stopped(office, deps, code) {
@@ -117,42 +132,62 @@ async function stopped(office, deps, code) {
   return fail(code.startsWith('resume') ? 'resume_failed' : 'pause_failed', 502);
 }
 
-/** Put the number on Ava's trunk and check. True only when Twilio says it is there. */
-async function putBack(tw, office, trunkSid, numberSid) {
+/** Put the number on Ava's trunk and check. True only when Twilio says it is on a trunk. */
+async function putBack(tw, officeId, line, trunkSid, numberSid) {
   for (let i = 0; i < 2; i++) {
     try {
-      const pn = await tw.getNumber(aiNumber(office));
-      if (pn?.trunk_sid === trunkSid) return true;
+      if ((await tw.getNumber(line))?.trunk_sid) return true;
       await tw.attach(trunkSid, numberSid);
-      if ((await tw.getNumber(aiNumber(office)))?.trunk_sid === trunkSid) return true;
-    } catch (e) { log.warn('attach failed', { office_id: office.id, error_code: e.code || e.name }); }
+      if ((await tw.getNumber(line))?.trunk_sid) return true;
+    } catch (e) { log.warn('attach failed', { office_id: officeId, error_code: e.code || e.name }); }
   }
   return false;
 }
 
-/** Every 5 minutes: turn Ava back on when time is up, finish or undo half-done changes, and check the rest. */
+/** Every 5 minutes: turn Ava back on when time is up, finish or undo half-done changes, and check every line that can be paused. */
 async function sweepPauses({ deps, now = new Date() }) {
-  const { opsStore, officeStore, twilioVoice: tw } = deps;
+  const { opsStore, officeStore, twilioVoice: tw, phi } = deps;
   const out = { paused: 0, resumed: 0, mismatched: 0 };
   if (!opsStore || !tw) return out;
-  for (const s of await opsStore.listPaused()) {
-    out.paused++;
+  const ids = new Set([...(await officeStore.listDental()).map((o) => o.id), ...(await opsStore.listPaused()).map((s) => s.office_id)]);
+  const due = (s) => s.unsure || s.phase || (s.until && now.toISOString() >= s.until);
+  const mismatch = async (office, code) => { out.mismatched++; await report(deps, 'pause_mismatch', { office, code }); };
+  for (const id of ids) {
     try {
-      const office = await officeStore.getById(s.office_id);
-      if (!office || !aiNumber(office)) { await report(deps, 'pause_mismatch', { officeId: s.office_id, code: 'setting_removed_while_paused' }); out.mismatched++; continue; }
-      if (s.phase && now.getTime() - Date.parse(s.updated_at) < 120000) continue; // being changed right now
-      if (s.unsure || s.phase || (s.until && now.toISOString() >= s.until)) {
-        const r = await resume({ office, by: 'timer', deps, now });
-        if (!r.error) { out.resumed++; await deps.phi.logAccess({ actor: 'system', action: 'resume_ai', target_type: 'office', target_id: office.id, office_id: office.id }); }
-        continue;
+      const office = await officeStore.getById(id);
+      const s = await opsStore.getPause(id);
+      const isPaused = s?.paused || s?.unsure;
+      if (isPaused) out.paused++;
+      else if (!office || unavailable(office, deps)) continue;
+      const target = office || { id };
+      if (isPaused && due(s)) {
+        const r = await resume({ office: target, by: 'timer', deps, now, only: due });
+        if (!r.error && !r.unchanged) { out.resumed++; await phi.logAccess({ actor: 'system', action: 'resume_ai', target_type: 'office', target_id: id, office_id: id }); }
+        continue; // 'busy' = someone is changing it right now
       }
-      if ((await tw.getNumber(aiNumber(office)))?.trunk_sid) { out.mismatched++; await report(deps, 'pause_mismatch', { office, code: 'ava_answering_while_paused' }); }
+      const line = (isPaused && s.ai_number) || aiNumber(target);
+      const pn = await tw.getNumber(line);
+      const wrong = isPaused ? !!pn?.trunk_sid : !!pn && !pn.trunk_sid;
+      if (!wrong) continue;
+      // Look again with nobody else changing it: a pause or resume may have finished since the first look.
+      const r = await withLease(id, deps, async (cur) => {
+        const nowPaused = !!(cur?.paused || cur?.unsure);
+        const real = await tw.getNumber(line);
+        if (!real || nowPaused !== !!isPaused || nowPaused !== !!real.trunk_sid) return null;
+        // Somebody moved the line at the phone provider. The dashboard follows what is true.
+        if (nowPaused) { await opsStore.setPause(id, { paused: false, phase: null, unsure: false, until: null, resumed_by: 'outside', resumed_at: now.toISOString() }); return 'ava_answering_while_paused'; }
+        // The dashboard says Ava is on but callers reach our paused endpoint (or nothing). Put her back if we know where she was.
+        if (cur?.trunk_sid && cur.ai_number === line && real.voice_url === voiceUrl(deps.env) && await putBack(tw, id, line, cur.trunk_sid, cur.number_sid)) return 'ava_was_off_now_back';
+        await opsStore.setPause(id, { unsure: true, ai_number: line, number_sid: real.sid, trunk_sid: cur?.ai_number === line ? cur.trunk_sid || null : null });
+        return 'ava_off_the_line';
+      });
+      if (typeof r === 'string') await mismatch(target, r);
     } catch (e) {
       out.mismatched++;
-      await report(deps, 'pause_failed', { officeId: s.office_id, code: `check_${e.code || e.name}` });
+      await report(deps, 'pause_failed', { officeId: id, code: `check_${e.code || e.name}` });
     }
   }
   return out;
 }
 
-module.exports = { pause, resume, sweepPauses, pauseView, unavailable, voiceUrl, aiNumber, defaultNumber, DURATIONS };
+module.exports = { pause, resume, sweepPauses, pauseView, unavailable, voiceUrl, aiNumber, defaultNumber, timersRunning, DURATIONS };

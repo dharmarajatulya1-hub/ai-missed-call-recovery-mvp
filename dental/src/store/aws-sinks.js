@@ -36,7 +36,7 @@ function createAwsSinks(env, { fetchImpl = globalThis.fetch } = {}) {
         const { S3Client, PutObjectTaggingCommand } = require('@aws-sdk/client-s3');
         try {
           await new S3Client({ region }).send(new PutObjectTaggingCommand({ Bucket: env.RECORDINGS_BUCKET, Key: key, Tagging: { TagSet: [{ Key: 'expire', Value: 'yes' }] } }));
-        } catch (e) { if (e.name !== 'NoSuchKey') throw e; } // already gone
+        } catch (e) { if (!['NoSuchKey', 'MethodNotAllowed'].includes(e.name)) throw e; } // already gone (MethodNotAllowed = only its delete marker is left)
       }
     };
   }

@@ -71,10 +71,13 @@ export function AppProvider({ me, children }: { me: Me; children: React.ReactNod
   }, [office?.id]);
 
   const wanted = React.useRef(office?.id); wanted.current = office?.id;
+  const pauseAt = React.useRef(0);
   const reloadPause = React.useCallback(async () => {
     if (!office) return;
     const p = await safetyApi.pause(office.id).catch(() => null);
-    if (wanted.current === office.id && p) setPause(p); // a failed refresh keeps the last known answer
+    if (wanted.current !== office.id) return;
+    if (p) { setPause(p); pauseAt.current = Date.now(); }
+    else if (Date.now() - pauseAt.current > 150000) setPause(null); // two failed refreshes: stop claiming who answers
   }, [office?.id]);
 
   React.useEffect(() => {

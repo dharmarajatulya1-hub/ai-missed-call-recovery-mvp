@@ -31,6 +31,7 @@ const LIST_COLUMNS = ['id', 'office_id', 'retell_call_id', 'direction', 'from_nu
   'assigned_to', 'assigned_at', 'callback_count', 'last_callback_at', 'last_callback_result', 'last_text_at',
   'last_text_out_at', 'last_auto_reply_at', 'ai_paused', 'booking_stuck_at', 'ended_at'];
 const CALLBACK_RESULTS = ['reached', 'no_answer', 'voicemail', 'texted'];
+const { pickBooking } = require('./phi-store');
 const FOLLOW_UP = ['none', 'open', 'booked', 'called_back', 'closed'];
 const SCOPE_RANK = { appointments: 1, appointments_and_recall: 2, marketing: 3 };
 const SIX_YEARS_S = 6 * 365 * 86400;
@@ -120,17 +121,24 @@ function createDynamoPhiStore({ kv, prefix = 'svaraa-dental' }) {
       await kv.put(ITEMS, item);
       return row;
     },
-    async getBookingByAppointment(apptId) {
-      const { items } = await kv.query(ITEMS, { index: 'gsi1', pk: ['gsi1pk', `APPT#${apptId}`], limit: 1 });
-      return items[0] ? strip(items[0]) : null;
+    async getBookingByAppointment(apptId, callId) {
+      const rows = (await queryAll(ITEMS, { index: 'gsi1', pk: ['gsi1pk', `APPT#${apptId}`] })).filter((r) => !callId || r.retell_call_id === callId);
+      const row = pickBooking(rows);
+      return row ? strip(row) : null;
+    },
+    /** The "please book it" notes about one booking, once it turned out fine. Returns the ones it closed. */
+    async closeBookingMessages(rid, ref) {
+      const rows = (await queryAll(ITEMS, { pk: ['pk', callPk(rid)], sk: ['sk', 'begins_with', 'MSG#'] })).filter((m) => m.booking_ref === String(ref) && m.status !== 'done');
+      for (const m of rows) await kv.update(ITEMS, { pk: m.pk, sk: m.sk }, { set: { status: 'done', updated_at: nowIso() } });
+      return rows.map(strip);
     },
     async updateBookingByAppointment(apptId, patch) {
-      const { items } = await kv.query(ITEMS, { index: 'gsi1', pk: ['gsi1pk', `APPT#${apptId}`], limit: 1 });
-      if (!items[0]) return null;
+      const row = pickBooking(await queryAll(ITEMS, { index: 'gsi1', pk: ['gsi1pk', `APPT#${apptId}`] }));
+      if (!row) return null;
       const set = { updated_at: nowIso() };
       if (patch.status) set.status = patch.status;
       if (patch.failure_reason) set.failure_reason = patch.failure_reason;
-      return strip(await kv.update(ITEMS, { pk: items[0].pk, sk: items[0].sk }, { set }));
+      return strip(await kv.update(ITEMS, { pk: row.pk, sk: row.sk }, { set }));
     },
     async addConsent(c) {
       const ts = nowIso(); const id = crypto.randomUUID();

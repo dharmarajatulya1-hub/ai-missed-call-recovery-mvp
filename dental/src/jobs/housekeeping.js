@@ -27,6 +27,7 @@ async function runHousekeeping({ deps, now = new Date() }) {
     try { out[name] = await fn({ deps, now }); }
     catch (e) { log.error('job failed', { reason: name, error_code: e.code || e.name }); await report(deps, 'job_failed', { code: `${name}_${e.code || e.name}` }); }
   }
+  if (out.pauses) await deps.opsStore.setJob('housekeeping', { last_ok: now.toISOString() }).catch(() => {}); // pause timers rely on this (voice/pause.js)
   out.alerts = await deps.ops.flush();
   return out;
 }

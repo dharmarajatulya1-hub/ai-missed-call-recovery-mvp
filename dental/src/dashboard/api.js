@@ -61,7 +61,7 @@ const { texting } = require('../sms/texting');
 const { zonedTimeToUtc } = require('../lib/time');
 const { forwardedPublicHost } = require('../lib/public-host');
 const { isStuck } = require('../booking/settle');
-const { pause, resume, pauseView, defaultNumber } = require('../voice/pause');
+const { pause, resume, pauseView, defaultNumber, timersRunning } = require('../voice/pause');
 const { retentionView, setRetention, validDays } = require('../jobs/cleanup');
 const { toE164 } = require('../lib/phone');
 
@@ -334,7 +334,8 @@ function createDashboard(deps) {
           const p = v.value.dental.pause;
           const cur = (await officeStore.getById(officeId))?.dental?.pause || {};
           const changed = p.enabled !== (cur.enabled === true) || (p.ai_number || '') !== (cur.ai_number || '');
-          if (changed && (await deps.opsStore?.getPause(officeId))?.paused) return json(400, { error: 'invalid', errors: ['Turn the AI back on before changing its pause settings'] });
+          const cp = changed ? await deps.opsStore?.getPause(officeId) : null;
+          if (cp?.paused || cp?.unsure) return json(400, { error: 'invalid', errors: ['Turn the AI back on before changing its pause settings'] });
           if (changed && p.ai_number && (await officeStore.getByNumber(p.ai_number))?.id !== officeId) return json(400, { error: 'invalid', errors: ['The AI line is not a number that belongs to this office'] });
         }
         const office = await officeStore.updateSettings(officeId, v.value);
@@ -353,7 +354,7 @@ function createDashboard(deps) {
       const office = await officeStore.getById(officeId);
       if (!office) return json(404, { error: 'not_found' });
       const may = can(user, officeId, 'manage_appointments') || can(user, officeId, 'change_ai');
-      const view = async () => ({ ...pauseView(office, await deps.opsStore?.getPause(officeId), deps), can_change: may, can_change_number: can(user, officeId, 'change_ai') });
+      const view = async () => ({ ...pauseView(office, await deps.opsStore?.getPause(officeId), deps), timers: await timersRunning(deps), can_change: may, can_change_number: can(user, officeId, 'change_ai') });
       if (req.method === 'GET') return json(200, await view());
       if (req.method !== 'POST') return json(405, { error: 'method_not_allowed' });
       if (!may) return json(403, DENIED);

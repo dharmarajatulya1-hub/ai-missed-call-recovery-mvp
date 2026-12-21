@@ -11,7 +11,7 @@ const { toE164 } = require('../lib/phone');
 const { localDate, zonedParts } = require('../lib/time');
 const log = require('../lib/log');
 const { report } = require('../notify/ops');
-const { settleConfirmed, settleFailed } = require('../booking/settle');
+const { settleConfirmed, settleFailed, rest } = require('../booking/settle');
 
 const KINDS = ['new_patient_exam', 'hygiene_recall', 'emergency_exam', 'consult', 'follow_up'];
 
@@ -238,7 +238,7 @@ const handlers = {
       throw e;
     }
 
-    await phi.saveBooking({
+    const saved = await phi.saveBooking({
       office_id: office.id, retell_call_id: callId, nexhealth_appointment_id: String(appt.id),
       nexhealth_patient_id: String(patientId), appointment_kind: kind, start_time: slot.time, status: 'pending'
     });
@@ -261,22 +261,24 @@ const handlers = {
       await new Promise((r) => setTimeout(r, 100));
     }
     await phi.addEvent(callId, 'tool.book_appointment', status, { kind });
+    // An earlier visit that failed, or a message for the team, still needs someone even when this one is booked.
+    const more = status === 'confirmed' ? await rest(await phi.getCall(callId) || {}, { id: saved?.id }, phi) : null;
     await phi.upsertCall(callId, {
       outcome: status === 'confirmed' ? 'booked' : status === 'failed' ? 'failed' : 'pending_confirmation',
       reason: `${args.new_patient ? 'New patient' : 'Existing patient'}: ${KIND_LABEL[kind]}`,
       // A confirmed booking needs nothing from the desk; anything else does.
-      follow_up_status: status === 'confirmed' ? 'booked' : 'open'
+      follow_up_status: status === 'confirmed' && !more.waiting ? 'booked' : 'open'
     });
     if (status === 'pending') {
       // The answer may have landed between the last look and the line above.
       const b = await phi.getBookingByAppointment(appt.id);
       if (b?.status === 'confirmed') await settleConfirmed(b, ctx);
-      else if (b?.status === 'failed') await settleFailed(b, ctx, b.failure_reason || 'pms_write_failed');
+      else if (b?.status === 'failed') await settleFailed(b, ctx, b.failure_reason || 'pms_write_failed', { defer: true });
     }
     const when = spokenTime(slot.time, office.timezone);
     if (status === 'confirmed') return { ok: true, status, time: when };
     if (status === 'failed') {
-      await phi.addMessage({ office_id: office.id, retell_call_id: callId, reason: 'callback', urgency: 'high', note: `Booking write-back failed for ${when}` });
+      await phi.addMessage({ office_id: office.id, retell_call_id: callId, reason: 'callback', urgency: 'high', booking_ref: String(appt.id), caller_expects_call: true, note: `Booking write-back failed for ${when}` });
       return { ok: false, status, say: 'The schedule did not accept it. Tell the caller the team will call shortly to lock in a time.' };
     }
     return { ok: true, status: 'pending', time: when, say: 'Say it has been sent to the schedule and a text will confirm.' };
@@ -352,7 +354,7 @@ const handlers = {
     }
     // Keyed apart from bookings so the NexHealth result webhook can find the call (router.js handleChangeResult).
     await phi.saveBooking({ office_id: office.id, retell_call_id: callId, nexhealth_appointment_id: `change:${appt.appointment_id}`,
-      appointment_kind: action, start_time: slot?.time || appt.start_time, status: 'pending' });
+      appointment_kind: action, start_time: slot?.time || appt.start_time, status: isSandbox(office, ctx.env) ? 'confirmed' : 'pending' });
     // The sandbox practice never answers, so only real ones are watched for an answer.
     if (!isSandbox(office, ctx.env)) await track(ctx, `change:${appt.appointment_id}`);
     await phi.addEvent(callId, 'tool.change_appointment', action, {});

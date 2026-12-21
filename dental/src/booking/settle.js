@@ -9,7 +9,6 @@
  */
 const log = require('../lib/log');
 const { report } = require('../notify/ops');
-const { isSandbox } = require('../lib/sandbox');
 
 const STUCK_AFTER_MS = 15 * 60000;
 const IN_CALL_MS = 10000; // younger than this, book_appointment is still on the line and handles the answer itself
@@ -23,14 +22,44 @@ function isStuck(call, now = Date.now()) {
   return call.outcome === 'pending_confirmation' && now - Date.parse(call.ended_at || call.started_at) >= STUCK_AFTER_MS;
 }
 
-/** The practice system confirmed the visit after Ava stopped waiting. */
-async function settleConfirmed(booking, deps) {
+const isChange = (r) => String(r.nexhealth_appointment_id || '').startsWith('change:');
+
+/** What else on this call still needs someone, apart from `booking`. One call can hold two visits, a message and a text. */
+async function rest(call, booking, phi) {
+  const d = phi.callDetail ? await phi.callDetail(call.retell_call_id) : { requests: [], messages: [] };
+  const others = d.requests.filter((r) => r.id !== booking?.id);
+  const visits = others.filter((r) => !isChange(r));
+  const out = {
+    pending: visits.some((r) => r.status === 'pending'),
+    failed: visits.some((r) => r.status === 'failed'),
+    flagged: !!call.booking_stuck_at && others.some((r) => r.status === 'pending')
+  };
+  const text = !!call.last_text_at && (!call.last_text_out_at || call.last_text_at > call.last_text_out_at);
+  out.waiting = out.pending || others.some((r) => ['failed', 'requested'].includes(r.status)) || out.flagged || text || !!call.emergency_tier ||
+    d.messages.some((m) => m.status === 'new' && !m.send_status && !/^text/.test(m.reason || ''));
+  return out;
+}
+
+/** The practice system confirmed the visit after Ava stopped waiting. `wasFailed`: it had said no first. */
+async function settleConfirmed(booking, deps, { wasFailed = false } = {}) {
   const { phi, officeStore } = deps;
   const call = booking?.retell_call_id ? await phi.getCall(booking.retell_call_id) : null;
-  if (!call || (call.outcome !== 'pending_confirmation' && !call.booking_stuck_at)) return;
-  const patch = { booking_stuck_at: null };
-  if (call.outcome === 'pending_confirmation') patch.outcome = 'booked';
-  if (call.follow_up_status === 'open' && !touched(call)) patch.follow_up_status = 'booked';
+  if (!call || (call.outcome !== 'pending_confirmation' && !call.booking_stuck_at && !(wasFailed && call.outcome === 'failed'))) return;
+  let recheck = false;
+  if (wasFailed) {
+    // The team was told to book it by hand. Take that back before someone books it twice.
+    const told = phi.closeBookingMessages ? await phi.closeBookingMessages(call.retell_call_id, booking.nexhealth_appointment_id) : [];
+    recheck = touched(call) || told.some((m) => m.caller_expects_call);
+    if (recheck) {
+      await phi.addMessage({ office_id: booking.office_id, retell_call_id: call.retell_call_id, reason: 'callback', urgency: 'high',
+        note: 'This visit is in the schedule after all. If someone already booked it by hand, remove the double. Then let the patient know the time.' });
+    }
+  }
+  const more = await rest(call, booking, phi);
+  const patch = { booking_stuck_at: more.flagged ? call.booking_stuck_at : null };
+  if (['pending_confirmation', 'failed'].includes(call.outcome)) patch.outcome = more.failed ? 'failed' : more.pending ? 'pending_confirmation' : 'booked';
+  if (recheck) patch.follow_up_status = 'open';
+  else if (call.follow_up_status === 'open' && !touched(call) && !more.waiting) patch.follow_up_status = 'booked';
   const updated = await phi.upsertCall(call.retell_call_id, patch);
   // The confirmation text normally goes out when the call summary arrives. If that already happened, send it now
   // (same switches and once-per-call claim; off unless texting is on for this office).
@@ -42,21 +71,29 @@ async function settleConfirmed(booking, deps) {
   }
 }
 
-/** The practice system refused the visit after Ava told the caller it was sent. */
-async function settleFailed(booking, deps, reason) {
-  const { phi, officeStore } = deps;
-  // The demo practice has no schedule behind it, so NexHealth always times out there. That is not a failed booking.
-  const office = booking?.office_id ? await officeStore.getById(booking.office_id) : null;
-  if (office && isSandbox(office, deps.env)) return;
-  await report(deps, 'booking_failed', { officeId: booking?.office_id, code: reason });
+/** The practice system refused the visit after Ava told the caller it was sent. `defer`: a caller is still on the line. */
+async function settleFailed(booking, deps, reason, { defer = false } = {}) {
+  const { phi } = deps;
+  await report(deps, 'booking_failed', { officeId: booking?.office_id, code: reason, defer });
   const call = booking?.retell_call_id ? await phi.getCall(booking.retell_call_id) : null;
   if (!call) return;
   const inCall = call.outcome !== 'pending_confirmation' && Date.now() - Date.parse(booking.created_at || 0) < IN_CALL_MS;
   if (inCall) return; // book_appointment sees this answer itself and tells the caller
-  await phi.addMessage({ office_id: booking.office_id, retell_call_id: call.retell_call_id, reason: 'callback', urgency: 'high',
+  await phi.addMessage({ office_id: booking.office_id, retell_call_id: call.retell_call_id, reason: 'callback', urgency: 'high', booking_ref: String(booking.nexhealth_appointment_id),
     note: 'The visit did not reach the schedule, but the caller was told it was sent. Please book it and call the patient.' });
+  const more = await rest(call, booking, phi);
   await phi.upsertCall(call.retell_call_id, { outcome: ['pending_confirmation', 'booked'].includes(call.outcome) ? 'failed' : call.outcome,
-    follow_up_status: 'open', booking_stuck_at: null });
+    follow_up_status: 'open', booking_stuck_at: more.flagged ? call.booking_stuck_at : null });
+}
+
+/** It said yes, then no. We can't tell which is true, so a person looks. */
+async function settleConflict(booking, deps, reason) {
+  const { phi } = deps;
+  await report(deps, 'booking_failed', { officeId: booking.office_id, code: `after_confirmed_${reason}` });
+  if (!booking.retell_call_id) return;
+  await phi.addMessage({ office_id: booking.office_id, retell_call_id: booking.retell_call_id, reason: 'callback', urgency: 'high',
+    note: 'The practice system confirmed this visit, then reported a problem with it. Please check it is in the schedule.' });
+  await phi.upsertCall(booking.retell_call_id, { follow_up_status: 'open' });
 }
 
 /** A cancel or move Ava made was confirmed, maybe after it was marked stuck. */
@@ -64,7 +101,9 @@ async function settleChangeConfirmed(change, deps) {
   const { phi } = deps;
   const call = change?.retell_call_id ? await phi.getCall(change.retell_call_id) : null;
   if (!call?.booking_stuck_at) return;
-  await phi.upsertCall(call.retell_call_id, { booking_stuck_at: null, ...(call.follow_up_status === 'open' && !touched(call) ? { follow_up_status: 'none' } : {}) });
+  const more = await rest(call, change, phi);
+  await phi.upsertCall(call.retell_call_id, { booking_stuck_at: more.flagged ? call.booking_stuck_at : null,
+    ...(call.follow_up_status === 'open' && !touched(call) && !more.waiting ? { follow_up_status: 'none' } : {}) });
 }
 
 /** Every 5 minutes: bookings and changes with no answer after 15 minutes go to the team. */
@@ -73,7 +112,7 @@ async function sweepStuck({ deps, now = new Date() }) {
   const out = { waiting: 0, stuck: 0, settled: 0 };
   for (const p of await opsStore.pendingBookings(new Date(now.getTime() - STUCK_AFTER_MS).toISOString())) {
     out.waiting++;
-    const b = await phi.getBookingByAppointment(p.appointment_id);
+    const b = await phi.getBookingByAppointment(p.appointment_id, p.retell_call_id);
     if (!b || b.status !== 'pending') { await opsStore.closeBooking(p.sk, b?.status || 'gone'); out.settled++; continue; }
     const call = p.retell_call_id ? await phi.getCall(p.retell_call_id) : null;
     // Someone already closed this one by hand after checking the schedule: leave their answer alone.
@@ -87,4 +126,4 @@ async function sweepStuck({ deps, now = new Date() }) {
   return out;
 }
 
-module.exports = { isStuck, settleConfirmed, settleFailed, settleChangeConfirmed, sweepStuck, STUCK_AFTER_MS };
+module.exports = { isStuck, rest, settleConfirmed, settleFailed, settleConflict, settleChangeConfirmed, sweepStuck, STUCK_AFTER_MS };

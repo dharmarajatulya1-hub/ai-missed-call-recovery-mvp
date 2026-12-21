@@ -72,7 +72,7 @@ export function inSegment(c: CallRow, s: Segment): boolean {
     case 'outbound': return c.direction === 'outbound';
     case 'texts': return c.direction === 'sms';
     case 'transferred': return TRANSFERRED.includes(c.outcome || '');
-    case 'hung_up': return c.outcome === 'abandoned';
+    case 'hung_up': return c.outcome === 'abandoned' && !whilePaused(c);
     case 'after_hours': return c.direction === 'inbound' && afterHours(c.started_at);
     case 'urgent': return isUrgent(c);
     default: return true;
