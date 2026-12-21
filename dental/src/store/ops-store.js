@@ -9,7 +9,7 @@
  *   JOBRUN      <job>                             last time a scheduled job finished
  *   PAUSELOCK   <office id>                       one pause / resume at a time: { owner, until }
  *   RINGING     <office id>#<caller key>          loop guard while Ava is paused (ttl)
- *   PAGE        <call>#<kind>#<window>            an urgent page: who was texted, the number to call back, has anyone taken it (ttl)
+ *   PAGE        <call>#<n>                        an urgent page: who was texted, the number to call back, has anyone taken it (ttl)
  *   TEXTALERT   <call>[#urgent]                   staff alert about a patient's text: quiet until, and is one still owed (ttl)
  *   OPSCONFIG   retention                         { ready: true } once deploy/safety-setup.sh set up the bucket rule
  */
@@ -75,9 +75,11 @@ function createOpsStore({ kv, prefix = 'svaraa-dental' }) {
       return got?.nonce === nonce ? null : got;
     },
     setPage: (key, patch) => set('PAGE', key, patch),
+    pageTtl: () => ttl(2),
+    listPages: () => all('PAGE'),
     openPages: async () => (await all('PAGE')).filter((x) => !x.done_at),
     async claimPageStep(key, n, at) {
-      return !!(await kv.update(ITEMS, { pk: 'PAGE', sk: key }, { set: { [`step_${n}`]: at, step: n }, condition: { notExists: `step_${n}` } }));
+      return !!(await kv.update(ITEMS, { pk: 'PAGE', sk: key }, { set: { [`step_${n}`]: at, step: n, last_sent_at: at }, condition: { notExists: `step_${n}` } }));
     },
 
     // ---- Alerts about patient texts ----

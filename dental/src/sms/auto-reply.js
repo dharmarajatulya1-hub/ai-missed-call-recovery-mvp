@@ -33,14 +33,32 @@ const EMERGENCY = [
   /\b(broken|broke|fractured)\s+(my\s+)?jaw\b|\bhead injury\b|\bhit (my|his|her) head\b|\bpassed out\b|\bfainted\b|\bunconscious\b/,
   /\ballergic reaction\b|\banaphyla/,
   /\bfever\b[^.?!]*\bswell|\bswell\w*\b[^.?!]*\bfever\b/,
-  /\b911\b/
+  /(?<![\d-])\b911\b(?![\d-])(?!\s+(\w+\s+){1,3}(st|street|ave|avenue|rd|road|dr|drive|ln|lane|blvd|way|ct|court|hwy|pl|place)\b)/,
+  // Spanish (accents are removed before matching)
+  /\b(no puedo|no puede|me cuesta|le cuesta|dificultad para|problemas para)\s+(respirar|tragar)\b/,
+  /\bhincha\w*\b[^.?!]*\b(ojos?|cuello|garganta|lengua)\b|\b(ojos?|cuello|garganta|lengua)\b[^.?!]*\bhincha\w*/,
+  /\bno (para|deja|paro) de sangrar\b|\breaccion alergica\b|\binconsciente\b|\b(me|se) desmay\w+/,
+  /\bmandibula (rota|fracturada|quebrada)\b|\bgolpe\w* (en )?la cabeza\b|\bfiebre\b[^.?!]*\bhincha|\bhincha\w*\b[^.?!]*\bfiebre\b/
 ];
 // Tier 2: needs a dentist soon. Flagged urgent and handed to the team.
 const URGENT = [
-  /\bknocked out\b|\btooth (fell|came) out\b/, /\b(severe|extreme|unbearable|excruciating|really bad|terrible|awful)\s+(tooth\s*)?(pain|ache|toothache)\b/,
+  /\bknocked out\b|\bknocked (my|his|her|a|out)( front)? (tooth|teeth)\b|\b(tooth|teeth) (fell|came) out\b/, /\b(severe|extreme|unbearable|excruciating|really bad|terrible|awful)\s+(tooth\s*)?(pain|ache|toothache)\b/,
   /\babscess\b|\bpus\b/, /\bswollen\b|\bswelling\b/, /\b(broken|broke|cracked|chipped)\s+(a\s+|my\s+)?tooth\b/, /\bbleeding\b/,
-  /\bemergency\b|\burgent\b|\basap\b/
+  /\bemergency\b|\burgent(ly)?\b/,
+  /\b(tooth\w*|pain\w*|hurts?|ache|aching|seen|see (a|the|my) dentist)\b[^.?!]*\basap\b|\basap\b[^.?!]*\b(tooth\w*|pain\w*|hurts?)\b/,
+  /\b(pain|hurts?|hurting|ache|toothache)\b[^.?!]*\b(8|9|10|eight|nine|ten)\s*(\/|out of|of)\s*(10|ten)\b/,
+  /\b(pain|tooth|teeth|jaw|gums?|mouth)\b[^.?!]*\bkilling me\b|\bkilling me\b[^.?!]*\b(pain|tooth|teeth|jaw|gums?|mouth)\b/,
+  /\b(so much|a lot of|lots of|extreme|severe|terrible|horrible|unbearable|bad|worst|agonizing|intense) pain\b|\bagony\b/,
+  /\b(hurts?|hurting) (so |really |very |too |pretty )*(bad(ly)?|much|a lot)\b|\bhurts? like (hell|crazy)\b/,
+  /\b(pain|hurts?|tooth\w*|ache)\b[^.?!]*\b(can'?t|cannot|couldn'?t) (sleep|eat|open my mouth|take it|stand it)\b|\b(can'?t|cannot|couldn'?t) (sleep|eat|open my mouth|take it|stand it)\b[^.?!]*\b(pain|hurts?|tooth\w*|ache)\b/,
+  // Spanish
+  /\bhincha(do|da|dos|das|zon)\b|\bsangr(a|o|ando|ado) mucho\b|\bsangrando\b|\babsceso\b/,
+  /\b(emergencia|urgente|urgencia)\b|\b(mucho|muchisimo|fuerte|horrible|insoportable|terrible) dolor\b/,
+  /\b(dolor|duelen?)\b[^.?!]*\b(mucho|muchisimo|fuerte|horrible|insoportable|terrible|severo|no aguanto|demasiado)\b|\bno aguanto (el|este) dolor\b/,
+  /\b(diente|muela)s? (rot[oa]|quebrad[oa]|partid[oa])s?\b|\bse me (rompio|quebro|partio|cayo)\b[^.?!]*\b(diente|muela)\b/
 ];
+// "Not urgent", "no emergency", "no swelling": said to calm us down, so not counted as the word itself.
+const NOT_URGENT = /\b(not|isn'?t|no|non|nothing|without|sin|no es|no hay)[ -]+((an?|any|really|that|very|una?|more)\s+)*(urgent|emergency|swelling|swollen|bleeding|pus|fever|urgente|emergencia|urgencia|hinchazon|fiebre)\b/g;
 // Not for automation: symptoms and treatment, medication, money, insurance, complaints, records.
 const SENSITIVE = /\b(pain|painful|hurts?|hurting|ache|aching|sore|sensitiv\w*|tooth|teeth|gums?|filling|crown|root canal|extraction|implant|braces|denture|infect\w*|fever|medicine|medication|meds|antibiotics?|prescri\w*|ibuprofen|advil|tylenol|motrin|pills?|numb\w*|x-?rays?|diagnos\w*|results?|cost|costs|price|prices|pricing|how much|fees?|charge[sd]?|bill|billing|invoice|pay|paid|payment|balance|insurance|insured|coverage|covered|cover|copay|co-pay|deductible|in-network|out-of-network|plan|complain\w*|refund|unhappy|upset|angry|rude|worst|lawyer|sue|records?|pregnan\w*|surgery|sedation|anesthe\w*)\b|\$/;
 const ACK = /^((ok(ay)?|k|kk|thanks?|thank you|thank u|thx|ty|great|cool|got it|sounds good|perfect|will do|see you|bye)[\s.!,]*)+$/;
@@ -57,7 +75,7 @@ const BOOKING = {
   book: /\b(book|schedule|make|set up|get|need|want|like|request)\s+(an?\s+|my\s+|a new\s+|another\s+)?(appointment|appt|visit|cleaning|check-?up|exam)\b|\bcan i come in\b/
 };
 
-const norm = (t) => String(t || '').toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim();
+const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim();
 
 /**
  * Sort one text into what auto mode may do with it.
@@ -66,8 +84,9 @@ const norm = (t) => String(t || '').toLowerCase().replace(/[’‘]/g, "'").repl
 function classify(text) {
   const t = norm(text).replace(/\bteeth cleaning\b/g, 'cleaning');
   if (!t) return { intent: 'handoff', topics: [], booking: null, why: 'empty' };
-  if (EMERGENCY.some((r) => r.test(t))) return { intent: 'emergency', topics: [], booking: null };
-  if (URGENT.some((r) => r.test(t))) return { intent: 'urgent', topics: [], booking: null };
+  const u = t.replace(NOT_URGENT, ' ');
+  if (EMERGENCY.some((r) => r.test(u))) return { intent: 'emergency', topics: [], booking: null };
+  if (URGENT.some((r) => r.test(u))) return { intent: 'urgent', topics: [], booking: null };
   if (SENSITIVE.test(t)) return { intent: 'handoff', topics: [], booking: null, why: 'sensitive' };
   if (t.length > MAX_LEN) return { intent: 'handoff', topics: [], booking: null, why: 'too_long' };
   if (ACK.test(t)) return { intent: 'ack', topics: [], booking: null };

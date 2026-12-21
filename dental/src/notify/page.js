@@ -1,24 +1,32 @@
 /**
  * Reach a person NOW about an urgent call or text: a text to the on-call phone, then a phone call if nobody answers it.
  *
- *   page()   right away: one text. Says whether it went out, so Ava only promises a call back when someone was told.
- *   sweep()  every 5 minutes: nobody has it yet after 5 minutes -> text again and ring the on-call phone;
- *            after 15 minutes -> once more, and an alert to the Svaraa team.
- *   ack()    the on-call person texted back "1" (src/sms/inbound.js). Working the call in the dashboard also stops it.
+ *   page()    right away: one text. Says whether it went out, so Ava only promises a call back when someone was told.
+ *   sweep()   every 5 minutes: nobody has it yet after 5 minutes -> text again and ring the on-call phone;
+ *             after 15 minutes -> once more, and an alert to the Svaraa team.
+ *   ack()     the on-call person texted back "1" (src/sms/inbound.js): the patient we texted them about last is theirs.
+ *   settle()  the caller was connected to a person after all.
+ *
+ * The chase stops only when a PERSON has it: a "1", or the follow-up closed, the patient reached, or a text answered in
+ * the dashboard. Nothing Ava does later in the call stops it, and neither does assigning it or logging "no answer".
+ * One page per call or thread at a time. A new one goes out when it got worse, or 15 minutes after someone took the last
+ * one, or an hour after an unanswered one.
  *
  * Who: the office's on-call number when that is switched on (Settings), else the phones that get "Emergency call" texts
  * (Settings > Notifications, or the older after-call list). Those are texted again but never rung.
  * The text carries the number to call back and nothing else about the patient: no name, no reason, no message.
  * It needs the staff text sender (STAFF_TEXT_ALERTS=1 and STAFF_ALERT_FROM), like the after-call texts.
+ * Time: a caller is waiting on the line, so every step has a limit; page() takes at most about 4.5 seconds.
  */
 const { toE164 } = require('../lib/phone');
 const log = require('../lib/log');
 const { report, within } = require('./ops');
 const { textPhones } = require('./prefs');
 
-const SEND_MS = 3000; const STORE_MS = 1500;
+const SEND_MS = 2800; const STORE_MS = 1000; const RECORD_MS = 700;
 const AGAIN_MS = [5 * 60000, 15 * 60000];
 const DROP_MS = 2 * 3600000;
+const AFTER_TAKEN_MS = 15 * 60000; const AFTER_SENT_MS = 60 * 60000;
 
 const pretty = (e164) => { const d = String(e164 || '').replace(/\D/g, '').slice(-10); return d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : null; };
 const link = (env) => env.STAFF_ALERT_LINK || (env.DASHBOARD_URL ? `${env.DASHBOARD_URL.replace(/\/$/, '')}/app` : '');
@@ -28,14 +36,20 @@ function onCallNumber(office) {
   return c.enabled === true ? toE164(c.transfer_number) : null;
 }
 
-/** Has someone on the team picked this call or thread up since `at`? */
-function handledSince(call, at) {
-  if (!call) return true;
-  return call.follow_up_status !== 'open' || [call.follow_up_at, call.last_callback_at, call.assigned_at].some((t) => t && t >= at);
+/** Has a person on the team dealt with this since `at`? Only things staff do count, never what Ava recorded. */
+function takenSince(call, at) {
+  const since = (t) => !!t && t >= at;
+  return !!call && ((since(call.follow_up_at) && call.follow_up_status !== 'open')
+    || (since(call.last_callback_at) && call.last_callback_result === 'reached')
+    || (since(call.last_text_out_at) && call.ai_paused === true)); // ai_paused: a staff member wrote it
 }
+
+/** The number, said digit by digit. */
+const spoken = (e164) => { const d = String(e164 || '').replace(/\D/g, '').slice(-10); return d.length === 10 ? [d.slice(0, 3), d.slice(3, 6), d.slice(6)].map((x) => x.split('').join(' ')).join(', ') : null; };
 
 const WHAT = {
   urgent_dental: 'A patient needs an urgent call back',
+  urgent_connecting: 'An urgent patient is being connected to you now. If you miss them, please call back',
   emergency_er_advised: 'A caller was told to call 911 or go to the ER. Please check on them',
   urgent_text: 'A patient sent an urgent text. Please call them'
 };
@@ -55,35 +69,55 @@ function createPager(deps) {
     return done.filter((d) => d.status === 'fulfilled').length;
   }
 
-  /** -> { reached, on_call }. Never throws. `phone`: the number to call back. `window`: page again for the same thread in a new window. */
-  async function page(office, { kind, callId, phone, window = '' }) {
+  /** This call's pages, oldest first. */
+  const pagesFor = async (callId) => (await deps.opsStore.listPages()).filter((r) => r.retell_call_id === callId).sort((a, b) => (a.at < b.at ? -1 : 1));
+
+  /**
+   * -> { reached, on_call, to? }. Never throws. `phone`: the number to call back. `tier`: 1 is worse than 2.
+   * `once`: only if this call was never paged. `to` lists the phones texted just now (absent when an earlier page stands).
+   */
+  async function page(office, { kind, callId, phone, tier = 2, once = false }) {
     const onCall = onCallNumber(office);
     try {
-      pages.push({ office_id: office.id, kind, callId }); if (pages.length > 50) pages.shift();
-      const at = (deps.now ? deps.now() : new Date()).toISOString();
-      let to = onCall ? [onCall] : [];
-      if (!to.length) {
-        const staff = deps.phi.listStaff ? await within(deps.phi.listStaff(office.id), STORE_MS).catch(() => []) : [];
-        to = textPhones(office, 'emergency_call', staff);
-      }
+      const now = deps.now ? deps.now() : new Date(); const at = now.toISOString();
       const fail = async (code) => { await report(deps, 'page_failed', { office, code, defer: true }); return { reached: false, on_call: !!onCall }; };
+      const row = { office_id: office.id, retell_call_id: callId, kind, tier, on_call: !!onCall, at, last_sent_at: at, ...(phone ? { phone } : {}) };
+
+      async function claim() { // -> { key } to send, or { standing: true } when an earlier page is still good
+        const all = await pagesFor(callId); const prior = all.at(-1);
+        let n = all.length + 1;
+        if (prior?.sent > 0) {
+          const worse = tier < (prior.tier || 2);
+          const age = (t) => now.getTime() - Date.parse(t);
+          const again = !once && (worse || (prior.done_at ? age(prior.done_at) >= AFTER_TAKEN_MS : age(prior.at) >= AFTER_SENT_MS));
+          if (!again) return { standing: true };
+          if (!prior.done_at) await deps.opsStore.setPage(prior.sk, { done_at: at }); // the new one takes over the chase
+        } else if (prior) n = all.length; // nobody was reached last time: try that one again
+        const key = `${callId}#${n}`;
+        const got = await deps.opsStore.claimPage(key, row);
+        return got?.sent > 0 ? { standing: true } : { key };
+      }
+
+      const [staff, claimed] = await Promise.all([
+        onCall || !deps.phi.listStaff ? [] : within(deps.phi.listStaff(office.id), STORE_MS).catch(() => []),
+        deps.opsStore ? within(claim(), STORE_MS).catch(() => ({})) : {} // the database is down or slow: text anyway
+      ]);
+      if (claimed.standing) return { reached: true, on_call: !!onCall };
+      pages.push({ office_id: office.id, kind, callId }); if (pages.length > 50) pages.shift();
+      const to = onCall ? [onCall] : textPhones(office, 'emergency_call', staff);
       if (!to.length) return await fail('nobody_set_up');
       if (!deps.staffSms) return await fail('staff_texts_off');
-      const key = `${callId}#${kind}#${window}`;
-      let stored = !!deps.opsStore;
-      if (stored) {
-        try {
-          const prior = await within(deps.opsStore.claimPage(key, { office_id: office.id, retell_call_id: callId, kind, to, on_call: !!onCall, at, ...(phone ? { phone } : {}) }), STORE_MS);
-          if (prior?.sent > 0 || prior?.done_at) return { reached: true, on_call: !!onCall }; // already paged. A try that reached nobody is made again.
-        } catch { stored = false; } // the database is down: text anyway
-      }
       const sent = await sendAll(to, pageBody(office.name, { kind, phone }, link(deps.env)));
-      try {
-        if (stored) await within(deps.opsStore.setPage(key, { sent }), STORE_MS);
-        if (sent) await within(deps.phi.upsertCall(callId, { paged_at: at }), STORE_MS);
-      } catch (e) { log.warn('page not recorded', { call_id: callId, error_code: e.code || e.name }); }
+      const track = async () => {
+        if (!deps.opsStore) return;
+        const key = claimed.key || `${callId}#${at}`;
+        await deps.opsStore.setPage(key, { ...row, to, sent, ttl: deps.opsStore.pageTtl() }); // the whole row: it may not have been saved before
+      };
+      const saved = await Promise.allSettled([within(track(), RECORD_MS), sent ? within(deps.phi.upsertCall(callId, { paged_at: at, page_acked_at: null }), RECORD_MS) : null]);
+      if (saved.some((x) => x.status === 'rejected')) log.warn('page not recorded', { call_id: callId });
+      if (sent && saved[0].status === 'rejected') await report(deps, 'page_failed', { office, code: 'not_tracked', defer: true }); // told once, but nothing will chase it
       log.info('page', { office_id: office.id, call_id: callId, kind, sent });
-      return sent ? { reached: true, on_call: !!onCall } : await fail('text_failed');
+      return sent ? { reached: true, on_call: !!onCall, to } : await fail('text_failed');
     } catch (e) {
       log.error('page failed', { office_id: office.id, call_id: callId, error_code: e.code || e.name });
       await report(deps, 'page_failed', { office, code: e.code || e.name, defer: true });
@@ -99,17 +133,18 @@ function createPager(deps) {
         const age = now.getTime() - Date.parse(row.at);
         const step = row.step || 0;
         const call = await deps.phi.getCall(row.retell_call_id);
-        if (age > DROP_MS || handledSince(call, row.at)) { await deps.opsStore.setPage(row.sk, { done_at: now.toISOString() }); out.closed++; continue; }
-        if (step >= AGAIN_MS.length || age < AGAIN_MS[step]) continue;
+        if (age > DROP_MS || takenSince(call, row.at)) { await deps.opsStore.setPage(row.sk, { done_at: now.toISOString() }); out.closed++; continue; }
+        if (row.sent === undefined || step >= AGAIN_MS.length || age < AGAIN_MS[step]) continue;
         if (!(await deps.opsStore.claimPageStep(row.sk, step + 1, now.toISOString()))) continue; // an overlapping run has it
         const office = await deps.officeStore.getById(row.office_id);
         if (!office) continue;
         const sent = deps.staffSms ? await sendAll(row.to, pageBody(office.name, { kind: row.kind, phone: row.phone, again: true }, link(deps.env))) : 0;
+        if (sent && !row.sent) await deps.opsStore.setPage(row.sk, { sent }); // the first try had reached nobody
         let rang = false;
         if (row.on_call && deps.twilioVoice?.ring && deps.env.STAFF_ALERT_FROM) {
           try {
             await deps.twilioVoice.ring({ to: row.to[0], from: deps.env.STAFF_ALERT_FROM,
-              say: `This is Svaraa, for ${office.name}. A patient needs an urgent call back. The number is in the text we just sent you. Please reply 1 to that text when you have it.` });
+              say: `This is Svaraa, for ${office.name}. A patient needs an urgent call back. ${spoken(row.phone) ? `The number is ${spoken(row.phone)}. Again, ${spoken(row.phone)}.` : 'Please open Svaraa to see the call.'} Please reply 1 to our text when you have it.` });
             rang = true;
           } catch (e) { log.warn('page ring failed', { office_id: office.id, error_code: e.code || e.name }); }
         }
@@ -121,20 +156,31 @@ function createPager(deps) {
     return out;
   }
 
-  /** The newest page still waiting on this phone is theirs. One reply, one patient. */
+  /** The patient we texted this phone about last is theirs. One reply, one patient; we text back which one. */
   async function ack(from, now = new Date()) {
     if (!deps.opsStore) return null;
     const cutoff = new Date(now.getTime() - DROP_MS).toISOString();
-    const mine = (await deps.opsStore.openPages()).filter((r) => r.to.includes(from) && r.at >= cutoff).sort((a, b) => (a.at < b.at ? 1 : -1))[0];
+    const [mine, ...rest] = (await deps.opsStore.openPages()).filter((r) => r.to?.includes(from) && r.at >= cutoff)
+      .sort((a, b) => (a.last_sent_at < b.last_sent_at ? 1 : -1));
     if (!mine) return null;
     const at = now.toISOString();
     await deps.opsStore.setPage(mine.sk, { acked_at: at, done_at: at });
     await deps.phi.upsertCall(mine.retell_call_id, { page_acked_at: at });
     await deps.phi.addEvent(mine.retell_call_id, 'page.acked', 'ok', {});
+    if (deps.staffSms) {
+      const name = (r) => pretty(r.phone) || 'the caller with no number';
+      await sendAll([from], `Thanks. You have ${name(mine)}.${rest.length ? ` Still waiting: ${rest.map(name).join(', ')}. Reply 1 to take ${rest.length > 1 ? 'the next one' : 'that one too'}.` : ''}`);
+    }
     return { office_id: mine.office_id };
   }
 
-  return { pages, page, sweep, ack };
+  /** The caller got through to the front desk. Not used for a transfer to the on-call cell: its voicemail also counts as "connected". */
+  async function settle(callId, now = new Date()) {
+    if (!deps.opsStore) return;
+    for (const r of await pagesFor(callId)) if (!r.done_at && r.kind !== 'urgent_connecting') await deps.opsStore.setPage(r.sk, { done_at: now.toISOString() });
+  }
+
+  return { pages, page, sweep, ack, settle };
 }
 
-module.exports = { createPager, pageBody, onCallNumber, handledSince, link };
+module.exports = { createPager, pageBody, onCallNumber, takenSince, link };

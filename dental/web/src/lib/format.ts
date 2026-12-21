@@ -136,7 +136,7 @@ export function downloadCallsCsv(rows: CallRow[], officeName: (id: string) => st
  * text really went out) and answered, and whether the office's "new call" email went out.
  */
 export function urgentNote(c: Pick<CallRow, 'emergency_tier' | 'outcome' | 'paged_at' | 'page_acked_at' | 'direction'>, emailed: boolean): string {
-  const told = c.page_acked_at ? 'The person we texted replied that they have it.' : c.paged_at ? 'Someone was texted right away and has not replied yet.' : 'Nobody was texted right away.';
+  const told = c.page_acked_at && c.page_acked_at >= (c.paged_at || '') ? 'The person we texted replied that they have it.' : c.paged_at ? 'Someone was texted right away and has not replied yet.' : 'Nobody was texted right away.';
   if (c.direction === 'sms') return `The patient sent an urgent text. ${told} Call this patient now.`;
   const did = c.outcome === 'transferred' || c.outcome === 'warm_transfer' ? 'Ava transferred the call to the team.'
     : Number(c.emergency_tier) === 1 || c.outcome === 'advised_er' ? 'Ava told the caller to call 911 or go to the nearest emergency room. ' + told

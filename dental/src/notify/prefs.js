@@ -128,7 +128,16 @@ function textPhones(office, event, staff) {
   const who = recipientsForEvents(office, [event], staff);
   if (who) return who.texts;
   const old = office?.dental?.staff_text_alerts || {};
-  return old.enabled === true ? (Array.isArray(old.to) ? old.to : []).map((n) => toE164(n)).filter(Boolean) : [];
+  const list = old.enabled === true ? (Array.isArray(old.to) ? old.to : []).map((n) => toE164(n)).filter(Boolean) : [];
+  // Nothing set up either way: the people Settings already shows as texted for this.
+  return list.length ? list : (recipientsForEvents({ dental: { notifications: { roles: {}, numbers: [] } } }, [event], staff).texts);
+}
+
+/** Every phone that belongs to the office's own people, so a text from one is never taken for a patient's. */
+function staffNumbers(office, staff) {
+  const d = office?.dental || {};
+  return new Set([d.on_call?.transfer_number, d.staff_transfer?.number, d.office_transfer_number, ...(d.staff_text_alerts?.to || []),
+    ...(saved(office)?.numbers || []).map((n) => n.number), ...(staff || []).map((s) => s.phone)].map((n) => toE164(n)).filter(Boolean));
 }
 
 /** Events this role sees in the bell. */
@@ -137,4 +146,4 @@ function inAppEvents(office, role) {
   return EVENTS.filter((e) => (r[e] || []).includes('in_app'));
 }
 
-module.exports = { EVENTS, EVENT_LABEL, CHANNELS, DEFAULT_ROLES, eventsForCall, notificationPrefs, validatePrefs, recipientsFor, recipientsForEvents, textPhones, inAppEvents };
+module.exports = { EVENTS, EVENT_LABEL, CHANNELS, DEFAULT_ROLES, eventsForCall, notificationPrefs, validatePrefs, recipientsFor, recipientsForEvents, textPhones, staffNumbers, inAppEvents };

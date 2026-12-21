@@ -13,7 +13,7 @@ const { inQuietHours } = require('./texting');
 const { staffTextAlerts } = require('./staff-alerts');
 const { recipientsForEvents } = require('../notify/prefs');
 const { report, within } = require('../notify/ops');
-const { handledSince, link, onCallNumber } = require('../notify/page');
+const { takenSince, link } = require('../notify/page');
 const log = require('../lib/log');
 
 const QUIET_MS = 15 * 60000;
@@ -44,13 +44,12 @@ async function recipients(office, urgent, deps) {
   return { texts: old.enabled ? old.to : [], emails: office.alerts_enabled && office.alert_email ? [office.alert_email] : [] };
 }
 
-async function send({ office, call, urgent, deps, texts = true, emails = true }) {
+async function send({ office, call, urgent, deps, texts = true, emails = true, skip = [] }) {
   const who = await recipients(office, urgent, deps);
   const w = wording(office, call, urgent, deps.env);
   const textsOn = deps.env.STAFF_TEXT_ALERTS === '1' && !!deps.staffSms;
-  const paged = urgent ? onCallNumber(office) : null; // already got the page
   const jobs = [
-    ...(texts && textsOn ? who.texts.filter((n) => n !== paged).map((to) => ['text_failed', () => deps.staffSms.send({ to, body: w.sms })]) : []),
+    ...(texts && textsOn ? who.texts.filter((n) => !skip.includes(n)).map((to) => ['text_failed', () => deps.staffSms.send({ to, body: w.sms })]) : []),
     ...(emails && deps.alerter?.sendDigest ? who.emails.map((to) => ['email_failed', () => deps.alerter.sendDigest({ id: office.id, name: office.name, alert_email: to }, w.mail)]) : [])
   ];
   let sent = 0;
@@ -65,10 +64,9 @@ async function send({ office, call, urgent, deps, texts = true, emails = true })
 async function alertPatientText({ office, call, tier, triage, phone, deps, now = new Date() }) {
   try {
     if (tier) {
-      const window = String(Math.floor(now.getTime() / 3600000)); // a new page at most once an hour per thread
-      const p = deps.notifier ? await deps.notifier.page(office, { kind: 'urgent_text', callId: call.retell_call_id, phone, window }) : { reached: false };
-      const first = !deps.opsStore || await deps.opsStore.leaseTextAlert(`${call.retell_call_id}#urgent`, { office_id: office.id }, now.getTime(), QUIET_MS);
-      return { paged: p.reached, sent: first ? await send({ office, call, urgent: true, deps }) : 0 };
+      const p = deps.notifier ? await deps.notifier.page(office, { kind: 'urgent_text', callId: call.retell_call_id, phone, tier }) : { reached: false };
+      const first = !deps.opsStore || await deps.opsStore.leaseTextAlert(`${call.retell_call_id}#urgent${tier}`, { office_id: office.id }, now.getTime(), QUIET_MS);
+      return { paged: p.reached, sent: first ? await send({ office, call, urgent: true, deps, skip: p.to || [] }) : 0 }; // the phones just paged already know
     }
     if (triage?.intent === 'ack') return { skipped: 'ack' };
     const night = inQuietHours(now, office.timezone);
@@ -90,13 +88,18 @@ async function alertPatientText({ office, call, tier, triage, phone, deps, now =
 async function sweepTextAlerts({ deps, now = new Date() }) {
   const out = { sent: 0 };
   for (const row of await deps.opsStore.dueTextAlerts()) {
-    const office = await deps.officeStore.getById(row.office_id);
-    const call = await deps.phi.getCall(row.retell_call_id);
-    if (!office || handledSince(call, row.due_at)) { await deps.opsStore.setTextAlert(row.sk, { due: null }); continue; }
-    const night = inQuietHours(now, office.timezone);
-    if (row.until > now.getTime() || (night && row.due === 'texts')) continue;
-    if (!(await deps.opsStore.takeTextAlert(row.sk, row.due_at, { due: night ? 'texts' : null, until: now.getTime() + QUIET_MS }))) continue;
-    out.sent += await send({ office, call, urgent: false, deps, texts: !night, emails: row.due === 'all' });
+    try {
+      const office = await deps.officeStore.getById(row.office_id);
+      const call = await deps.phi.getCall(row.retell_call_id);
+      if (!office || !call || call.follow_up_status !== 'open' || takenSince(call, row.due_at)) { await deps.opsStore.setTextAlert(row.sk, { due: null }); continue; }
+      const night = inQuietHours(now, office.timezone);
+      if (row.until > now.getTime() || (night && row.due === 'texts')) continue;
+      if (!(await deps.opsStore.takeTextAlert(row.sk, row.due_at, { due: night ? 'texts' : null, until: now.getTime() + QUIET_MS }))) continue;
+      out.sent += await send({ office, call, urgent: false, deps, texts: !night, emails: row.due === 'all' });
+    } catch (e) { // one bad row must not hold up the others
+      log.warn('text alert sweep failed', { office_id: row.office_id, error_code: e.code || e.name });
+      await report(deps, 'text_failed', { officeId: row.office_id, code: `patient_text_${e.code || e.name}` });
+    }
   }
   return out;
 }

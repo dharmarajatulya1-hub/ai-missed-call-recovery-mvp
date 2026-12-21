@@ -10,7 +10,7 @@ const { newRef } = require('../lib/ids');
 const { toE164 } = require('../lib/phone');
 const { localDate, zonedParts } = require('../lib/time');
 const log = require('../lib/log');
-const { report } = require('../notify/ops');
+const { report, within } = require('../notify/ops');
 const { settleConfirmed, settleFailed, rest } = require('../booking/settle');
 
 const KINDS = ['new_patient_exam', 'hygiene_recall', 'emergency_exam', 'consult', 'follow_up'];
@@ -359,38 +359,47 @@ const handlers = {
     if (!isSandbox(office, ctx.env)) await track(ctx, `change:${appt.appointment_id}`);
     await phi.addEvent(callId, 'tool.change_appointment', action, {});
     const was = spokenTime(appt.start_time, office.timezone);
-    await phi.upsertCall(callId, { intent: 'reschedule_cancel', outcome: action === 'cancel' ? 'cancelled' : 'rescheduled', follow_up_status: 'none',
-      reason: action === 'cancel' ? 'Cancelled appointment' : 'Moved appointment' });
+    await phi.upsertCall(callId, { intent: 'reschedule_cancel', outcome: action === 'cancel' ? 'cancelled' : 'rescheduled',
+      ...((await phi.getCall(callId))?.emergency_tier ? {} : { follow_up_status: 'none', reason: action === 'cancel' ? 'Cancelled appointment' : 'Moved appointment' }) }); // an urgent caller still needs a person
     if (action === 'cancel') return { ok: true, status: 'cancelled', was, say: 'Say the appointment is cancelled and they will get a text confirming. Offer to book a new time.' };
     return { ok: true, status: 'rescheduled', was, time: spokenTime(slot.time, office.timezone), say: 'Say it is moved to the new time and a text will confirm.' };
   },
 
+  // The caller is waiting and Retell gives up after 7 seconds, so telling a person comes first: the records are written
+  // alongside, every step has a time limit, and a record that fails is reported but never stops the page.
   async escalate_emergency(args, ctx) {
     const { office, callId, phi, notifier, now } = ctx;
     const d = office.dental || {}; const onCall = d.on_call || {};
-    const call = await phi.getCall(callId);
+    const quick = (p, or) => within(p, 800).catch(() => or);
+    const [call, triedRef] = await Promise.all([quick(phi.getCall(callId), null), quick(phi.getRef(callId, 'urgent_transfer_tried'), null)]);
     const desk = toE164((d.staff_transfer?.enabled && d.staff_transfer.number) || d.office_transfer_number);
-    const phone = toE164(args.callback_number) || toE164(call?.from_number) || null;
+    const from = call?.from_number || newCallRow(office, ctx.call).from_number;
+    const phone = toE164(args.callback_number) || toE164(from) || null;
     const cell = onCall.enabled ? toE164(onCall.transfer_number) : null;
     const tier = Number(args.tier) === 1 ? 1 : 2;
-    await phi.addMessage({
-      office_id: office.id, retell_call_id: callId, reason: 'callback', urgency: 'emergency',
-      caller_name: args.patient_name, callback_number: toE164(args.callback_number) || call?.from_number,
-      note: `Tier ${tier}: ${String(args.summary || '').slice(0, 200)}`
-    });
-    await phi.upsertCall(callId, { intent: 'emergency', emergency_tier: tier, follow_up_status: 'open',
-      reason: tier === 1 ? 'Emergency: sent to ER / 911' : 'Urgent dental problem', ...(args.patient_name ? { caller_name: String(args.patient_name).slice(0, 80) } : {}) });
+    const sentToEr = tier === 1 || call?.emergency_tier === 1; // once told to go to the ER, the call stays marked that way
+    const facts = { ...(call ? {} : newCallRow(office, ctx.call)), intent: 'emergency', emergency_tier: sentToEr ? 1 : 2, follow_up_status: 'open',
+      reason: sentToEr ? 'Emergency: sent to ER / 911' : 'Urgent dental problem', ...(args.patient_name ? { caller_name: String(args.patient_name).slice(0, 80) } : {}) };
+    const records = Promise.allSettled([
+      phi.addMessage({ office_id: office.id, retell_call_id: callId, reason: 'callback', urgency: 'emergency',
+        caller_name: args.patient_name, callback_number: toE164(args.callback_number) || from,
+        note: `Tier ${tier}: ${String(args.summary || '').slice(0, 200)}` }),
+      phi.upsertCall(callId, facts)
+    ]);
     const { isOpen } = require('../lib/time');
     const open = isOpen(office.business_hours, office.timezone, now());
+    // One try per call: a phone that rang out is not rung again.
+    const number = tier !== 2 || triedRef ? null : open ? desk : onCall.mode === 'transfer' ? cell : null;
+    const toCell = !!number && !open;
+    // Connecting to the on-call cell: text it too. Its voicemail would look like "connected" to us.
+    const page = notifier && (!number || toCell)
+      ? await notifier.page(office, { kind: tier === 1 ? 'emergency_er_advised' : toCell ? 'urgent_connecting' : 'urgent_dental', callId, phone, tier }) : null;
     let result;
-    const tried = tier === 2 && await phi.getRef(callId, 'urgent_transfer_tried'); // one try per call: a phone that rang out is not rung again
-    const number = tried ? null : open ? desk : onCall.mode === 'transfer' ? cell : null;
-    if (tier === 2 && number) {
-      await phi.putRef(callId, 'urgent_transfer_tried', { phone });
+    if (number) {
+      await quick(phi.putRef(callId, 'urgent_transfer_tried', { phone }));
       result = { action: 'transfer', transfer_number: number, say: 'Say you are connecting them and use transfer_call. If it does not connect, call escalate_emergency again with tier 2.' };
     } else {
       // Only promise a call back once a person has really been told (src/notify/page.js).
-      const page = notifier ? await notifier.page(office, { kind: tier === 1 ? 'emergency_er_advised' : 'urgent_dental', callId, phone }) : null;
       const worse = 'If it gets worse, go to urgent care or the ER.';
       if (tier === 1) result = { action: 'advised_er' };
       else if (page?.reached && page.on_call) {
@@ -401,8 +410,12 @@ const handlers = {
           : `Say you marked this urgent for the team and they will call back today. Do not promise a time. ${worse}` };
       } else result = { action: 'flagged_for_team', say: 'Advise urgent care or ER if it worsens; the team will call when the office opens. Do not promise a call back tonight.' };
     }
-    await phi.addEvent(callId, 'tool.escalate_emergency', result.action, { tier });
-    await phi.upsertCall(callId, { outcome: result.action === 'transfer' ? 'transferred' : tier === 1 ? 'advised_er' : 'message_taken' });
+    // The facts again, in case the first write failed.
+    const last = Promise.allSettled([phi.addEvent(callId, 'tool.escalate_emergency', result.action, { tier }),
+      records.then(() => phi.upsertCall(callId, { ...facts, outcome: number ? 'transferred' : sentToEr ? 'advised_er' : 'message_taken' }))]);
+    const done = await quick(Promise.all([records, last]), null);
+    const lost = !done || done[0][0].status === 'rejected' || done[1][1].status === 'rejected';
+    if (lost) await report(ctx, 'tool_failed', { office, code: 'escalate_emergency_record', defer: true });
     log.info('emergency escalated', { call_id: callId, office_id: office.id, tier, outcome: result.action });
     return { ok: true, ...result };
   },
@@ -448,6 +461,11 @@ const handlers = {
     if (!call?.reason) patch.reason = `Message: ${String(args.reason || 'other').replace(/_/g, ' ')}`;
     if (args.name && !call?.caller_name) patch.caller_name = String(args.name).slice(0, 80);
     await phi.upsertCall(callId, patch);
+    // An urgent transfer rang out and Ava took a message instead of escalating again: tell a person now.
+    if (call?.emergency_tier && ctx.notifier && await phi.getRef(callId, 'urgent_transfer_tried')) {
+      const p = await ctx.notifier.page(office, { kind: 'urgent_dental', callId, phone: toE164(args.callback_number) || toE164(call.from_number), once: true });
+      if (p.reached) return { ok: true, say: 'Say the team has been alerted and will call back as soon as they can. If it gets worse, go to urgent care or the ER.' };
+    }
     return { ok: true, say: 'Confirm the team will call back, and when (next business day if closed).' };
   },
 
@@ -601,4 +619,10 @@ function cleanEmail(v) {
   return /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(e) ? e : null;
 }
 
-module.exports = { runTool, handlers, SMS_CONSENT_TEXT, SCHEDULE_READS, bookingRules };
+/** The first record of a call, from what Retell sends with every request. The patient is always "from". */
+function newCallRow(office, call = {}) {
+  const out = call.direction === 'outbound';
+  return { office_id: office.id, direction: call.direction || 'inbound', from_number: out ? call.to_number : call.from_number, to_number: out ? call.from_number : call.to_number };
+}
+
+module.exports = { runTool, newCallRow, handlers, SMS_CONSENT_TEXT, SCHEDULE_READS, bookingRules };
