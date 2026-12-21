@@ -40,6 +40,8 @@ export const teamApi = {
 };
 
 const ACTION: Record<string, string> = {
+  pause_ai: 'Paused the AI', pause_ai_failed: 'Tried to pause the AI (failed)', resume_ai: 'Turned the AI back on', resume_ai_failed: 'Tried to turn the AI back on (failed)',
+  retention_keep: 'Set recordings to be kept', cleanup_recordings: 'Deleted old recordings and transcripts',
   view_call: 'Opened a call', list_calls: 'Opened the call list', export_calls: 'Exported calls', play_recording: 'Played a recording',
   add_note: 'Added a note', assign_call: 'Took a call-back', unassign_call: 'Released a call-back', send_text: 'Texted a patient',
   view_schedule: 'Opened the schedule', view_office_settings: 'Opened AI settings', update_office_settings: 'Changed AI settings',
@@ -52,6 +54,7 @@ const ACTION: Record<string, string> = {
 const ROLE_NAME: Record<string, string> = { practice_owner: 'Practice Owner', office_manager: 'Office Manager', receptionist: 'Receptionist', dentist: 'Dentist', billing_staff: 'Billing Staff' };
 export function actionText(e: AuditEntry) {
   const [a, arg] = e.action.split(':');
+  if (a === 'retention_days') return `Set recordings and transcripts to be deleted after ${arg} days`;
   if (a === 'invite_user') return `Invited ${e.target || 'a user'} as ${ROLE_NAME[arg] || arg}`;
   if (a === 'change_role') return `Changed ${e.target || 'a user'} to ${ROLE_NAME[arg] || arg}`;
   if (a === 'disable_user' || a === 'enable_user' || a === 'edit_user') return `${ACTION[a]}: ${e.target || 'a user'}`;

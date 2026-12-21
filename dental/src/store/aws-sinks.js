@@ -30,6 +30,13 @@ function createAwsSinks(env, { fetchImpl = globalThis.fetch } = {}) {
           log.warn('recording copy failed', { call_id: callId, error_code: e.code || e.name });
           return null;
         }
+      },
+      /** Mark a recording for deletion. The bucket's lifecycle rule (deploy/safety-setup.sh) removes it and its old versions. */
+      async expire({ key }) {
+        const { S3Client, PutObjectTaggingCommand } = require('@aws-sdk/client-s3');
+        try {
+          await new S3Client({ region }).send(new PutObjectTaggingCommand({ Bucket: env.RECORDINGS_BUCKET, Key: key, Tagging: { TagSet: [{ Key: 'expire', Value: 'yes' }] } }));
+        } catch (e) { if (!['NoSuchKey', 'MethodNotAllowed'].includes(e.name)) throw e; } // already gone (MethodNotAllowed = only its delete marker is left)
       }
     };
   }

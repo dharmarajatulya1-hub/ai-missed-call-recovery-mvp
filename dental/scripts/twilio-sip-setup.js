@@ -97,6 +97,10 @@ function sipLogin() {
   const nums = await tw('GET', `${API}/IncomingPhoneNumbers.json?PhoneNumber=${encodeURIComponent(NUMBER)}`);
   const pn = (nums.incoming_phone_numbers || [])[0];
   if (!pn) throw new Error(`${NUMBER} not found in this Twilio account`);
+  // Off the trunk with our voice URL = someone paused Ava in the dashboard. Re-attaching would silently switch her back on.
+  if (!pn.trunk_sid && /\/twilio\/voice$/.test(pn.voice_url || '') && !process.argv.includes('--force')) {
+    throw new Error(`${NUMBER} looks paused from the dashboard. Turn the AI back on there first, or run again with --force.`);
+  }
   if (pn.trunk_sid !== state.trunk_sid) {
     await tw('POST', `${TRUNKING}/Trunks/${state.trunk_sid}/PhoneNumbers`, { PhoneNumberSid: pn.sid });
   }

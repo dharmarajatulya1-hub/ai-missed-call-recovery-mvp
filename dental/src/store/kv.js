@@ -8,7 +8,9 @@
  * Operations
  *   get(table, key)                                  -> item | null
  *   put(table, item)
- *   update(table, key, { set, setIfMissing, condition: { notExists } }) -> item | null (null when condition fails)
+ *   get(table, key, { consistent })                  -> same, but never an older copy
+ *   update(table, key, { set, setIfMissing, condition }) -> item | null (null when the condition fails)
+ *       condition: { notExists: attr } on an existing row | { before: [attr, v] } attr missing or < v | { equals: [attr, v] }
  *   query(table, { index, pk: [attr, val], sk: [attr, op, val], desc, limit, filter: [attr, val], startKey })
  *                                                    -> { items, lastKey }
  *       op is one of '=', '<', '>=', 'begins_with'
@@ -34,9 +36,9 @@ function createDynamoKv({ region, client } = {}) {
     return cmds;
   }
   return {
-    async get(table, key) {
+    async get(table, key, { consistent } = {}) {
       const { GetCommand } = sdk();
-      return (await doc.send(new GetCommand({ TableName: table, Key: key }))).Item || null;
+      return (await doc.send(new GetCommand({ TableName: table, Key: key, ...(consistent ? { ConsistentRead: true } : {}) }))).Item || null;
     },
     async put(table, item) {
       const { PutCommand } = sdk();
@@ -56,6 +58,8 @@ function createDynamoKv({ region, client } = {}) {
       const params = { TableName: table, Key: key, ReturnValues: 'ALL_NEW', UpdateExpression: `SET ${parts.join(', ')}`,
         ExpressionAttributeNames: names, ExpressionAttributeValues: values };
       if (condition?.notExists) { names['#c0'] = condition.notExists; params.ConditionExpression = 'attribute_exists(#k0) AND attribute_not_exists(#c0)'; names['#k0'] = Object.keys(key)[0]; }
+      if (condition?.before) { names['#c1'] = condition.before[0]; values[':c1'] = condition.before[1]; params.ConditionExpression = 'attribute_not_exists(#c1) OR #c1 < :c1'; }
+      if (condition?.equals) { names['#c2'] = condition.equals[0]; values[':c2'] = condition.equals[1]; params.ConditionExpression = '#c2 = :c2'; }
       try {
         return (await doc.send(new UpdateCommand(params))).Attributes || null;
       } catch (e) {
@@ -104,6 +108,8 @@ function createMemoryKv(schema) {
       const k = id(t, key);
       const cur = tables[t].get(k);
       if (condition?.notExists && (!cur || cur[condition.notExists] !== undefined)) return null;
+      if (condition?.before && cur?.[condition.before[0]] !== undefined && !(cur[condition.before[0]] < condition.before[1])) return null;
+      if (condition?.equals && cur?.[condition.equals[0]] !== condition.equals[1]) return null;
       const next = { ...(cur || key) };
       for (const [a, v] of Object.entries(setIfMissing)) if (v !== undefined && next[a] === undefined && !(a in set)) next[a] = v;
       for (const [a, v] of Object.entries(set)) if (v !== undefined) next[a] = v;

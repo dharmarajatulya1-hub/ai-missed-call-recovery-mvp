@@ -16,6 +16,7 @@ const { toE164 } = require('../lib/phone');
 const log = require('../lib/log');
 const { isSpamCall } = require('../lib/spam');
 const { recipientsFor } = require('../notify/prefs');
+const { report } = require('../notify/ops');
 
 const MAX = 600; // ~4 SMS segments
 
@@ -63,12 +64,12 @@ async function maybeStaffText({ office, call, deps }) {
     if (texts.length) {
       const body = staffAlertBody(office, call, alertLink(env));
       for (const to of texts) {
-        try { await staffSms.send({ to, body }); sent++; } catch (e) { log.warn('staff text failed', { office_id: office.id, error_code: e.code || e.name }); }
+        try { await staffSms.send({ to, body }); sent++; } catch (e) { log.warn('staff text failed', { office_id: office.id, error_code: e.code || e.name }); await report(deps, 'text_failed', { office, code: `staff_${e.code || e.name}` }); }
       }
     }
     for (const to of emails) {
       try { if (await alerter.callAlert(office, { callLogId: call.id, urgent: !!call.emergency_tier, call, waiting, to })) emailed++; }
-      catch (e) { log.warn('staff email failed', { office_id: office.id, error_code: e.code || e.name }); }
+      catch (e) { log.warn('staff email failed', { office_id: office.id, error_code: e.code || e.name }); await report(deps, 'email_failed', { office, code: `staff_${e.code || e.name}` }); }
     }
     log.info('staff notify', { office_id: office.id, sent, emailed, events: who.events.join(',') });
     return { sent, emailed };
@@ -84,7 +85,7 @@ async function maybeStaffText({ office, call, deps }) {
   let sent = 0;
   for (const to of cfg.to) {
     try { await staffSms.send({ to, body }); sent++; }
-    catch (e) { log.warn('staff text failed', { office_id: office.id, error_code: e.code || e.name }); }
+    catch (e) { log.warn('staff text failed', { office_id: office.id, error_code: e.code || e.name }); await report(deps, 'text_failed', { office, code: `staff_${e.code || e.name}` }); }
   }
   log.info('staff text', { office_id: office.id, sent });
   return { sent };

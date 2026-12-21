@@ -150,7 +150,7 @@ function createTeamApi(deps) {
       const rows = await phi.listAccess({ days, limit: 2000 }); // the log is stamped with the real clock
       const entries = rows.filter((r) => r.office_id === officeId || who.has(r.actor) || String(r.target_id || '').includes(officeId))
         .slice(0, 300)
-        .map((r) => ({ at: r.created_at, who: who.get(r.actor) || (r.actor === user.sub ? user.email : 'Svaraa admin'), action: r.action,
+        .map((r) => ({ at: r.created_at, who: who.get(r.actor) || (r.actor === 'system' ? 'Automatic' : r.actor === user.sub ? user.email : 'Svaraa admin'), action: r.action,
           target_type: r.target_type, target: r.target_type === 'user' ? (who.get(r.target_id) || 'a user') : null }));
       await audit(user, 'view_audit_log', 'office', officeId, req, officeId);
       return json(200, { days, entries });

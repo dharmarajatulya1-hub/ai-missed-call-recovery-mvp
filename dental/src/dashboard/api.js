@@ -19,6 +19,8 @@
  *   GET  /api/texts/summary?office_id= texts received / sent today (counts only)
  *   GET  /api/offices/:id/settings     what the AI knows about an office (owners of that office, or Svaraa admins)
  *   PUT  /api/offices/:id/settings     save it; the next inbound call uses it (no redeploy)
+ *   GET|POST /api/offices/:id/ai-pause   is Ava paused; { paused, duration?: '1h' | 'today' | 'until_resumed', number? }
+ *   GET|PUT  /api/offices/:id/retention  how long recordings and transcripts are kept; { days: null | 30-3650 }
  *   GET  /api/verifications?office_id=&from=&to=   insurance verification sheets for upcoming visits (default: next 7 days)
  *   GET  /api/verifications/:office/:sheet         one full sheet (sheet id = "<visit date>#<appointment id>", URL-encoded)
  *   POST /api/verifications/:office/:sheet/review  { "status": "verified" | "needs_attention" | "called_payer", "note"?: "..." }
@@ -58,6 +60,10 @@ const { textingState, sendStaffText, messageView, textCounts, MAX_TEXT, WINDOW }
 const { texting } = require('../sms/texting');
 const { zonedTimeToUtc } = require('../lib/time');
 const { forwardedPublicHost } = require('../lib/public-host');
+const { isStuck } = require('../booking/settle');
+const { pause, resume, pauseView, defaultNumber, timersRunning } = require('../voice/pause');
+const { retentionView, setRetention, validDays } = require('../jobs/cleanup');
+const { toE164 } = require('../lib/phone');
 
 const ADMIN_GROUP = 'svaraa-admins';
 const BACKFILL_PER_REQUEST = 10;
@@ -322,12 +328,66 @@ function createDashboard(deps) {
           const cur = (await officeStore.getById(officeId))?.dental?.texting || {};
           v.value.dental.texting = { ...cur, ...v.value.dental.texting };
         }
+        // Pausing Ava: Svaraa admins set it up, and only for a line that really is this office's. Not while she is paused.
+        if (v.value.dental.pause && !user.isAdmin) delete v.value.dental.pause;
+        if (v.value.dental.pause) {
+          const p = v.value.dental.pause;
+          const cur = (await officeStore.getById(officeId))?.dental?.pause || {};
+          const changed = p.enabled !== (cur.enabled === true) || (p.ai_number || '') !== (cur.ai_number || '');
+          const cp = changed ? await deps.opsStore?.getPause(officeId) : null;
+          if (cp?.paused || cp?.unsure) return json(400, { error: 'invalid', errors: ['Turn the AI back on before changing its pause settings'] });
+          if (changed && p.ai_number && (await officeStore.getByNumber(p.ai_number))?.id !== officeId) return json(400, { error: 'invalid', errors: ['The AI line is not a number that belongs to this office'] });
+        }
         const office = await officeStore.updateSettings(officeId, v.value);
         if (!office) return json(404, { error: 'not_found' });
         await audit(user, 'update_office_settings', 'office', officeId, req);
         return json(200, settingsView(office));
       }
       return json(405, { error: 'method_not_allowed' });
+    }
+
+    // Pause Ava. Anyone in the office can see it; the front desk can take calls back; only "Change the AI agent" may send them to another number.
+    const pausePath = /^\/api\/offices\/([^/]+)\/ai-pause$/.exec(path);
+    if (pausePath) {
+      const officeId = pausePath[1];
+      if (!UUID.test(officeId) || !officeIds.includes(officeId)) return json(403, { error: 'forbidden' });
+      const office = await officeStore.getById(officeId);
+      if (!office) return json(404, { error: 'not_found' });
+      const may = can(user, officeId, 'manage_appointments') || can(user, officeId, 'change_ai');
+      const view = async () => ({ ...pauseView(office, await deps.opsStore?.getPause(officeId), deps), timers: await timersRunning(deps), can_change: may, can_change_number: can(user, officeId, 'change_ai') });
+      if (req.method === 'GET') return json(200, await view());
+      if (req.method !== 'POST') return json(405, { error: 'method_not_allowed' });
+      if (!may) return json(403, DENIED);
+      let body;
+      try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
+      if (typeof body.paused !== 'boolean') return json(400, { error: 'bad_paused' });
+      const other = body.number && toE164(body.number) !== defaultNumber(office);
+      if (body.paused && other && !can(user, officeId, 'change_ai')) return json(403, DENIED);
+      const now = deps.now ? deps.now() : new Date();
+      const out = body.paused
+        ? await pause({ office, duration: body.duration, number: body.number, by: user.email, deps, now })
+        : await resume({ office, by: user.email, deps, now });
+      await audit(user, `${body.paused ? 'pause_ai' : 'resume_ai'}${out.error ? '_failed' : ''}`, 'office', officeId, req, officeId);
+      if (out.error) return json(out.status, { error: out.error, ...(await view()) });
+      return json(200, await view());
+    }
+
+    // How long recordings and transcripts are kept. Deleting is permanent, so it needs "Manage users and security".
+    const keepPath = /^\/api\/offices\/([^/]+)\/retention$/.exec(path);
+    if (keepPath) {
+      const officeId = keepPath[1];
+      if (!UUID.test(officeId)) return json(404, { error: 'not_found' });
+      if (!(await canManageUsers(user)(officeId))) return json(403, { error: 'forbidden' });
+      if (!deps.opsStore) return json(501, { error: 'not_supported' });
+      if (req.method === 'GET') return json(200, await retentionView(officeId, deps));
+      if (req.method !== 'PUT') return json(405, { error: 'method_not_allowed' });
+      let body;
+      try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
+      if (!('days' in body) || !validDays(body.days)) return json(400, { error: 'bad_days' });
+      if (body.days !== null && !(await retentionView(officeId, deps)).ready) return json(409, { error: 'not_ready' });
+      await setRetention({ officeId, days: body.days, by: user.email, deps, now: deps.now ? deps.now() : new Date() });
+      await audit(user, body.days === null ? 'retention_keep' : `retention_days:${body.days}`, 'office', officeId, req, officeId);
+      return json(200, await retentionView(officeId, deps));
     }
 
     if (path === '/api/outreach' || path.startsWith('/api/campaigns')) {
@@ -540,7 +600,8 @@ function createDashboard(deps) {
       const calls = (await phi.listCalls(ids, { status: q.status, before, limit: Math.min(Number(q.limit) || 50, 200) })).filter((c) => canSeeCall(user, c));
       // Bulk export is logged as its own action so the access log shows who took PHI off-platform.
       await audit(user, q.purpose === 'export' ? 'export_calls' : 'list_calls', 'office', q.office_id || officeIds.join(','), req);
-      return json(200, { calls });
+      const at = (deps.now ? deps.now() : new Date()).getTime();
+      return json(200, { calls: calls.map((c) => ({ ...c, booking_stuck: isStuck(c, at) })) });
     }
 
     const one = /^\/api\/calls\/([^/]+)(\/follow-up|\/notes|\/recording|\/assign|\/callback|\/text|\/ai)?$/.exec(path);
@@ -562,7 +623,7 @@ function createDashboard(deps) {
         const office = await officeStore.getById(call.office_id);
         const state = office ? await textingState({ office, call, deps, now: deps.now ? deps.now() : new Date() }) : { can_send: false, reason: 'sending_off' };
         return json(200, {
-          call: { ...rest, has_recording: !!rec, office_emailed: !!_a }, // _a: the office's "new call" email was sent
+          call: { ...rest, booking_stuck: isStuck(call, (deps.now ? deps.now() : new Date()).getTime()), has_recording: !!rec, office_emailed: !!_a }, // _a: the office's "new call" email was sent
           texting: { ...state, max: MAX_TEXT, window: WINDOW, auto_reply: !!office && texting(office).auto_reply, ai_paused: !!call.ai_paused,
             auto_replies: Number(call.auto_reply_count) || 0 },
           notes: notes || [],

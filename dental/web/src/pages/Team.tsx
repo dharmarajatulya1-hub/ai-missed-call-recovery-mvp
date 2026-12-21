@@ -3,6 +3,7 @@ import { Lock, Plus, Save, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { Empty, Pill } from '@/components/bits';
 import { Card } from '@/components/dash';
+import { RetentionCard } from '@/components/retention';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -293,6 +294,7 @@ export function SecurityPanel() {
             ].map((t) => <li key={t} className="flex gap-2"><Lock className="mt-0.5 size-4 flex-none text-faint" />{t}</li>)}
           </ul>
         </Card>
+        {canManage && <RetentionCard key={office.id} />}
         <Card title="You">
           <div className="flex flex-wrap items-center gap-2 text-[14px]">{me.email}<Pill tone="blue">{o.role_label || 'Staff'}</Pill>{me.is_admin && <Pill tone="green">Svaraa admin</Pill>}</div>
         </Card>

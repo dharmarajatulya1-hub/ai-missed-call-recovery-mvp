@@ -10,6 +10,8 @@ const { newRef } = require('../lib/ids');
 const { toE164 } = require('../lib/phone');
 const { localDate, zonedParts } = require('../lib/time');
 const log = require('../lib/log');
+const { report } = require('../notify/ops');
+const { settleConfirmed, settleFailed, rest } = require('../booking/settle');
 
 const KINDS = ['new_patient_exam', 'hygiene_recall', 'emergency_exam', 'consult', 'follow_up'];
 
@@ -20,6 +22,13 @@ const SMS_CONSENT_TEXT = {
 
 function spokenTime(iso, tz) {
   return new Date(iso).toLocaleString('en-US', { timeZone: tz, weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+/** Remember a booking or change until the practice system answers. A failure here must not cost the caller their visit. */
+async function track(ctx, appointmentId) {
+  if (!ctx.opsStore) return;
+  try { await ctx.opsStore.trackBooking({ appointmentId, officeId: ctx.office.id, callId: ctx.callId, at: ctx.now ? ctx.now().toISOString() : undefined }); }
+  catch (e) { log.warn('booking not tracked', { call_id: ctx.callId, error_code: e.code || e.name }); }
 }
 
 function nexLoc(office) {
@@ -36,9 +45,7 @@ function isLive(office) {
 // The NexHealth demo practice never sends appointment_insertion. Honoured only when the
 // deployment runs on a sandbox key (NEXHEALTH_KEY_MODE=sandbox), so a stray flag on a real
 // office can't make the AI claim a booking that never reached Dentrix.
-function isSandbox(office, env = {}) {
-  return office.dental?.nexhealth?.sandbox === true && env.NEXHEALTH_KEY_MODE === 'sandbox';
-}
+const { isSandbox } = require('../lib/sandbox');
 
 /**
  * Per-office booking rules (ai_config.dental.booking_rules, set in Settings):
@@ -196,6 +203,7 @@ const handlers = {
       } catch (e) {
         await phi.addEvent(callId, 'tool.book_appointment', 'patient_create_failed', { error_code: e.code || 'error', status: e.status || null });
         log.warn('create patient failed', { call_id: callId, error_code: e.code || e.name, status: e.status || null });
+        await report(ctx, 'booking_failed', { office, code: `patient_create_${e.code || e.name}`, defer: true });
         return { ok: false, status: 'request_instead', say: 'The schedule could not add a new patient right now. Don\'t apologize at length: call book_appointment again without slot_id, with preferred_times set to the time they picked, so the team confirms it.' };
       }
       patientId = created.id;
@@ -222,15 +230,20 @@ const handlers = {
         await phi.addMessage({ office_id: office.id, retell_call_id: callId, reason: 'callback', urgency: 'high', note: `Schedule was slow; check whether ${when} was booked and confirm with the caller` });
         await phi.upsertCall(callId, { outcome: 'pending_confirmation', follow_up_status: 'open',
           reason: `${args.new_patient ? 'New patient' : 'Existing patient'}: ${KIND_LABEL[kind]}` });
+        await report(ctx, 'booking_timeout', { office, code: 'nexhealth_timeout', defer: true });
         return { ok: true, status: 'requested', say: `Say you've asked for ${when} and the team will text or call to confirm it.` };
       }
+      // Anything else: Ava takes a message, and the call stays open even if the caller hangs up before leaving one.
+      await phi.upsertCall(callId, { outcome: 'failed', follow_up_status: 'open', reason: `${args.new_patient ? 'New patient' : 'Existing patient'}: ${KIND_LABEL[kind]}` });
       throw e;
     }
 
-    await phi.saveBooking({
+    const saved = await phi.saveBooking({
       office_id: office.id, retell_call_id: callId, nexhealth_appointment_id: String(appt.id),
       nexhealth_patient_id: String(patientId), appointment_kind: kind, start_time: slot.time, status: 'pending'
     });
+    // Watched until the practice system answers (booking/settle.js). Before the wait, so a crash mid-call is still caught.
+    if (!isSandbox(office, ctx.env)) await track(ctx, appt.id);
 
     // Wait briefly for NexHealth's appointment_insertion.complete webhook.
     // Sandbox demo practice: no PMS behind it, so that webhook never fires. A 201 there is
@@ -248,16 +261,24 @@ const handlers = {
       await new Promise((r) => setTimeout(r, 100));
     }
     await phi.addEvent(callId, 'tool.book_appointment', status, { kind });
+    // An earlier visit that failed, or a message for the team, still needs someone even when this one is booked.
+    const more = status === 'confirmed' ? await rest(await phi.getCall(callId) || {}, { id: saved?.id }, phi) : null;
     await phi.upsertCall(callId, {
       outcome: status === 'confirmed' ? 'booked' : status === 'failed' ? 'failed' : 'pending_confirmation',
       reason: `${args.new_patient ? 'New patient' : 'Existing patient'}: ${KIND_LABEL[kind]}`,
       // A confirmed booking needs nothing from the desk; anything else does.
-      follow_up_status: status === 'confirmed' ? 'booked' : 'open'
+      follow_up_status: status === 'confirmed' && !more.waiting ? 'booked' : 'open'
     });
+    if (status === 'pending') {
+      // The answer may have landed between the last look and the line above.
+      const b = await phi.getBookingByAppointment(appt.id);
+      if (b?.status === 'confirmed') await settleConfirmed(b, ctx);
+      else if (b?.status === 'failed') await settleFailed(b, ctx, b.failure_reason || 'pms_write_failed', { defer: true });
+    }
     const when = spokenTime(slot.time, office.timezone);
     if (status === 'confirmed') return { ok: true, status, time: when };
     if (status === 'failed') {
-      await phi.addMessage({ office_id: office.id, retell_call_id: callId, reason: 'callback', urgency: 'high', note: `Booking write-back failed for ${when}` });
+      await phi.addMessage({ office_id: office.id, retell_call_id: callId, reason: 'callback', urgency: 'high', booking_ref: String(appt.id), caller_expects_call: true, note: `Booking write-back failed for ${when}` });
       return { ok: false, status, say: 'The schedule did not accept it. Tell the caller the team will call shortly to lock in a time.' };
     }
     return { ok: true, status: 'pending', time: when, say: 'Say it has been sent to the schedule and a text will confirm.' };
@@ -333,7 +354,9 @@ const handlers = {
     }
     // Keyed apart from bookings so the NexHealth result webhook can find the call (router.js handleChangeResult).
     await phi.saveBooking({ office_id: office.id, retell_call_id: callId, nexhealth_appointment_id: `change:${appt.appointment_id}`,
-      appointment_kind: action, start_time: slot?.time || appt.start_time, status: 'pending' });
+      appointment_kind: action, start_time: slot?.time || appt.start_time, status: isSandbox(office, ctx.env) ? 'confirmed' : 'pending' });
+    // The sandbox practice never answers, so only real ones are watched for an answer.
+    if (!isSandbox(office, ctx.env)) await track(ctx, `change:${appt.appointment_id}`);
     await phi.addEvent(callId, 'tool.change_appointment', action, {});
     const was = spokenTime(appt.start_time, office.timezone);
     await phi.upsertCall(callId, { intent: 'reschedule_cancel', outcome: action === 'cancel' ? 'cancelled' : 'rescheduled', follow_up_status: 'none',
@@ -554,11 +577,13 @@ async function runTool(name, args, ctx) {
     const out = await Promise.race([work, late]).finally(() => clearTimeout(timer));
     if (out === SLOW) {
       log.warn('tool slow', { tool: name, call_id: ctx.callId });
+      await report(ctx, 'tool_failed', { office: ctx.office, code: `${name}_slow`, defer: true });
       await ctx.phi.addEvent(ctx.callId, `tool.${name}`, 'timeout', {});
     }
     return out;
   } catch (e) {
     log.error('tool failed', { tool: name, call_id: ctx.callId, error_code: e.code || e.name });
+    await report(ctx, name === 'book_appointment' ? 'booking_failed' : 'tool_failed', { office: ctx.office, code: `${name}_${e.code || e.name}`, defer: true });
     if (e.code === 'timeout' && SCHEDULE_READS.has(name)) return SLOW;
     return { ok: false, say: 'Apologize once, then take a message with take_message.' };
   }

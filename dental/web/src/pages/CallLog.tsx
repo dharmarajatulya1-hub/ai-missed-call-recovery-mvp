@@ -11,7 +11,7 @@ import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { Empty, Pill } from '@/components/bits';
 import { HeadIcon, IconChip, pct, TOPIC_LABEL } from '@/components/dash';
 import { callerName, downloadCallsCsv, fmtDur, fmtPhone, fmtWhen, isOpen, isUrgent } from '@/lib/format';
-import { handledBy, inRange, inSegment, OUTCOME, outcomeOf, rangeWindow, SEGMENTS, topicOf, type Outcome, type Segment } from '@/lib/calls';
+import { handledBy, inRange, inSegment, OUTCOME, outcomeOf, rangeWindow, SEGMENTS, topicOf, type Outcome, type Segment, whilePaused } from '@/lib/calls';
 import { cn } from '@/lib/utils';
 import { Detail } from './Calls';
 
@@ -50,7 +50,7 @@ export function CallLog({ id, go, modeSwitch }: { id: string | null; go: (v: Vie
   const voice = inPeriod.filter((c) => c.direction !== 'sms');
   const inbound = voice.filter((c) => c.direction === 'inbound');
   const byAi = inbound.filter((c) => c.outcome !== 'abandoned' && !['transferred', 'warm_transfer'].includes(c.outcome || ''));
-  const hungUp = voice.filter((c) => c.outcome === 'abandoned').length;
+  const hungUp = voice.filter((c) => c.outcome === 'abandoned' && !whilePaused(c)).length;
   const open = inPeriod.filter(isOpen).length;
   const filtersOn = JSON.stringify(f) !== JSON.stringify(NONE);
 

@@ -4,6 +4,7 @@ import { api, type Me } from '@/lib/api';
 import { DEV, onSignInProblem, signOut, startIdleLogoff } from '@/lib/auth';
 import { AppProvider, RANGE_LABEL, useApp, useRoute, VIEWS, type RangeKey, type View } from '@/lib/store';
 import { ToastProvider } from '@/components/toast';
+import { PauseBanner } from '@/components/pause';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -62,7 +63,7 @@ const NAV: { view: View; icon: React.ElementType; demo?: boolean }[] = [
 ];
 
 function Shell() {
-  const { me, office, calls, aiName } = useApp();
+  const { me, office, calls, aiName, pause } = useApp();
   const [view, id, go] = useRoute();
   const [palette, setPalette] = React.useState(false);
   const openCount = calls.filter(isOpen).length;
@@ -110,7 +111,10 @@ function Shell() {
             <div className="truncate text-[13px] font-semibold text-white">{office.name}</div>
             <div className="text-[11.5px] text-white/55">{office.booking_mode === 'live' ? 'Books into your schedule' : 'Takes visit requests'}</div>
           </div>
-          <div className="flex items-center gap-2 px-2 text-[12.5px]"><i className="pulse-dot size-2 flex-none rounded-full bg-[#4ade80]" /><span className="text-white/85">{aiName} is answering calls</span></div>
+          <div className="flex items-center gap-2 px-2 text-[12.5px]">{!pause ? <><i className="size-2 flex-none rounded-full bg-white/40" /><span className="text-white/70">Checking who answers</span></>
+            : pause.paused || pause.unsure
+            ? <><i className="size-2 flex-none rounded-full bg-[#fbbf24]" /><span className="text-white/85">{pause.unsure ? 'Checking who answers' : `${aiName} is paused`}</span></>
+            : <><i className="pulse-dot size-2 flex-none rounded-full bg-[#4ade80]" /><span className="text-white/85">{aiName} is answering calls</span></>}</div>
           <div className="px-2 text-[11.5px] text-white/50">{lastCall ? `Last call ${new Date(lastCall).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : 'No calls in the last 30 days'}</div>
           <UserMenu />
         </div>
@@ -119,6 +123,7 @@ function Shell() {
       {/* Work area */}
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-ground">
         <TopBar view={view} openPalette={() => setPalette(true)} go={go} />
+        <PauseBanner />
         <div className={cn('min-h-0 flex-1 overflow-y-auto pb-16 md:pb-0', !onGround && 'bg-surface')}>{page}</div>
       </main>
 

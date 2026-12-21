@@ -35,8 +35,12 @@ const isBooked = (c) => c.outcome === 'booked' || c.follow_up_status === 'booked
 const isUrgent = (c) => !!c.emergency_tier || c.intent === 'emergency';
 const isNew = (c) => c.intent === 'new_patient' || /^new patient/i.test(c.reason || '');
 
+/** Rang the office while the AI was paused and nobody picked up (voice/calls.js): missed by the team, not hung up on the AI. */
+const missedWhilePaused = (c) => c.outcome === 'abandoned' && String(c.retell_call_id || '').startsWith('twilio_');
+
 /** What a call needed in the end, in four plain groups (the donut). */
 function resolution(c) {
+  if (missedWhilePaused(c)) return c.follow_up_status === 'open' ? 'needs_call_back' : 'team';
   if (c.outcome === 'abandoned') return 'hung_up';
   if (c.follow_up_status === 'open') return 'needs_call_back';
   if (TRANSFERRED.includes(c.outcome) || ['booked', 'called_back', 'closed'].includes(c.follow_up_status) && c.outcome !== 'booked') return 'team';
@@ -59,8 +63,8 @@ function emptyTotals() { return Object.fromEntries(METRICS.map((m) => [m, 0])); 
 function tally(t, c, values) {
   t.calls++;
   const inbound = c.direction !== 'outbound';
-  if (c.outcome === 'abandoned') t.hung_up++;
-  else if (TRANSFERRED.includes(c.outcome)) t.to_team++;
+  if (c.outcome === 'abandoned' && !missedWhilePaused(c)) t.hung_up++;
+  else if (missedWhilePaused(c) || TRANSFERRED.includes(c.outcome)) t.to_team++;
   else if (inbound) t.answered_by_ai++;
   if (isBooked(c)) { t.booked++; t.value += values[kindOf(c)] || 0; }
   if (c.outcome === 'rescheduled') t.moved++;
@@ -117,7 +121,7 @@ function computeOverview(calls, office, { now = new Date(), range = '7d' } = {})
     const h = by_hour[p.hh];
     if (c.direction === 'outbound') h.outbound++; else h.inbound++;
     const r = resolution(c); res[r]++;
-    if (r === 'hung_up') h.hung_up++; else if (r === 'team') h.team++; else h.ai++;
+    if (r === 'hung_up') h.hung_up++; else if (r === 'team' || missedWhilePaused(c)) h.team++; else h.ai++;
     const di = DOW.indexOf(p.dow); const bi = BANDS.findIndex(([a, b]) => p.hh >= a && p.hh < b);
     if (di >= 0 && bi >= 0) heat[di][bi]++;
     const tp = topic(c); topics[tp] = (topics[tp] || 0) + 1;

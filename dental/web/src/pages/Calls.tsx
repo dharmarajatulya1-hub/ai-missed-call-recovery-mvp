@@ -257,6 +257,9 @@ export function Detail({ id, go, compact }: { id: string; go: (v: View, id?: str
             </div>
           )}
 
+          {c.booking_stuck && status === 'open' && (
+            <div className="mt-4 flex gap-2.5 rounded-xl bg-amber-soft p-3 text-[13.5px]"><Clock className="mt-0.5 size-4 flex-none text-amber" /><div><span className="font-medium">Check your schedule.</span> Your practice system has not confirmed what was sent on this call. See if it is there, fix it if not, then mark this call.</div></div>
+          )}
           {status === 'open' && <NextStep c={{ ...c, ...(row || {}) }} />}
           {canAct && <AiBanner id={id} d={d} reload={load} />}
 
@@ -313,7 +316,7 @@ export function Detail({ id, go, compact }: { id: string; go: (v: View, id?: str
                   <p key={i} className="py-0.5"><b className={cn('font-semibold', t.who === 'ai' ? 'text-brand' : 'text-foreground')}>{t.who === 'ai' ? (settings?.dental?.ai_name || 'AI') : 'Caller'}:</b> <span className="text-muted-foreground">{t.text}</span></p>
                 ))}
               </div>
-            ) : <p className="text-[13px] text-muted-foreground">No transcript for this call.</p>}
+            ) : <p className="text-[13px] text-muted-foreground">{c.recording_deleted_at ? `The recording and transcript were deleted on ${dayLabel(c.recording_deleted_at)}, as your office's settings ask.` : 'No transcript for this call.'}</p>}
           </Section>}
           <Section title="Call details">
             <Box><KV rows={([

@@ -28,7 +28,7 @@ const FOLLOW_UP = ['none', 'open', 'booked', 'called_back', 'closed'];
 const LIST_COLUMNS = ['id', 'office_id', 'retell_call_id', 'direction', 'from_number', 'started_at', 'duration_seconds', 'caller_name',
   'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language', 'sentiment', 'campaign_name', 'campaign_type',
   'assigned_to', 'assigned_at', 'callback_count', 'last_callback_at', 'last_callback_result', 'last_text_at',
-  'last_text_out_at', 'last_auto_reply_at', 'ai_paused'];
+  'last_text_out_at', 'last_auto_reply_at', 'ai_paused', 'booking_stuck_at', 'ended_at'];
 // 'texted' is logged by the server when staff send a text from the dashboard (src/sms/conversation.js), never by hand.
 const CALLBACK_RESULTS = ['reached', 'no_answer', 'voicemail', 'texted'];
 const LIST_CAP = 200; // notes and history are each capped; oldest drop first
@@ -37,6 +37,15 @@ const pick = (o, cols) => Object.fromEntries(cols.map((c) => [c, o[c] ?? null]))
 const USAGE_COLUMNS = ['id', 'office_id', 'started_at', 'duration_seconds', 'direction', 'intent', 'outcome', 'disconnection_reason',
   'language', 'emergency_tier', 'follow_up_status', 'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms',
   'latency_p90_ms', 'retell_call_id'];
+
+/**
+ * The same visit can be changed more than once (a cancel that failed, then another try), so an appointment id can have
+ * several rows. An answer from the practice system belongs to the newest one still waiting, else to the newest.
+ */
+function pickBooking(rows) {
+  const newest = (l) => l.reduce((a, b) => (!a || String(b.created_at) >= String(a.created_at) ? b : a), null);
+  return newest(rows.filter((r) => r.status === 'pending')) || newest(rows);
+}
 
 function createMemoryPhiStore({ staff = [] } = {}) {
   const calls = new Map(); const events = []; const refs = new Map(); const patientNames = new Map();
@@ -57,12 +66,16 @@ function createMemoryPhiStore({ staff = [] } = {}) {
     async getRef(id, ref) { return refs.get(`${id}:${ref}`) || null; },
     async addMessage(m) { const row = { id: crypto.randomUUID(), status: 'new', created_at: new Date().toISOString(), ...m }; messages.push(row); return row; },
     async listMessages(officeId, { since } = {}) { return messages.filter((m) => m.office_id === officeId && (!since || m.created_at >= since)); },
-    async saveBooking(b) { const row = { id: crypto.randomUUID(), ...b }; bookings.push(row); return row; },
+    async saveBooking(b) { const row = { id: crypto.randomUUID(), created_at: new Date().toISOString(), ...b }; bookings.push(row); return row; },
     async updateBookingByAppointment(apptId, patch) {
-      const b = bookings.find((x) => String(x.nexhealth_appointment_id) === String(apptId));
+      const b = pickBooking(bookings.filter((x) => String(x.nexhealth_appointment_id) === String(apptId)));
       if (b) Object.assign(b, patch); return b || null;
     },
-    async getBookingByAppointment(apptId) { return bookings.find((x) => String(x.nexhealth_appointment_id) === String(apptId)) || null; },
+    async getBookingByAppointment(apptId, callId) { return pickBooking(bookings.filter((x) => String(x.nexhealth_appointment_id) === String(apptId) && (!callId || x.retell_call_id === callId))); },
+    async closeBookingMessages(callId, ref) {
+      const rows = messages.filter((m) => m.retell_call_id === callId && m.booking_ref === String(ref) && m.status !== 'done');
+      rows.forEach((m) => { m.status = 'done'; }); return rows;
+    },
     async addConsent(c) { const row = { id: crypto.randomUUID(), captured_at: new Date().toISOString(), revoked_at: null, ...c }; consents.push(row); return row; },
     async activeConsent(officeId, phone, channel, scope) {
       return consents.find((c) => c.office_id === officeId && c.phone_e164 === phone && c.channel === channel &&
@@ -103,6 +116,13 @@ function createMemoryPhiStore({ staff = [] } = {}) {
       return [...calls.values()]
         .filter((c) => officeIds.includes(c.office_id) && (!status || c.follow_up_status === status) && (!before || ts(c) < before))
         .sort((a, b) => (ts(a) < ts(b) ? 1 : -1)).slice(0, limit).map((c) => pick(c, LIST_COLUMNS));
+    },
+    async callsForCleanup(officeId, { from, before, limit = 100 }) {
+      const all = [...calls.values()].filter((c) => c.office_id === officeId && c.started_at && c.started_at >= (from || '') && c.started_at < before)
+        .sort((a, b) => (a.started_at < b.started_at ? -1 : 1));
+      const page = all.slice(0, limit);
+      return { rows: page.filter((c) => c.recording_s3_key || c.transcript).map((c) => pick(c, ['retell_call_id', 'office_id', 'started_at', 'recording_s3_key'])),
+        scanned_to: page.at(-1)?.started_at || null, more: all.length > limit };
     },
     async getCallById(id) { return [...calls.values()].find((c) => c.id === id) || null; },
     async callDetail(retellCallId) {
@@ -217,8 +237,8 @@ function createPostgresPhiStore({ query }) {
         patient_name, callback_number, is_new_patient, insurance_carrier, reason)
       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning *`, [b.office_id, b.retell_call_id, b.nexhealth_appointment_id, b.nexhealth_patient_id, b.appointment_kind, b.start_time,
       JSON.stringify(b.preferred_times || null), b.status, b.patient_name || null, b.callback_number || null, b.is_new_patient ?? null, b.insurance_carrier || null, b.reason || null]),
-    updateBookingByAppointment: (a, p) => one('update phi.booking_attempts set status=coalesce($2,status), failure_reason=$3, updated_at=now() where nexhealth_appointment_id=$1 returning *', [String(a), p.status, p.failure_reason || null]),
-    getBookingByAppointment: (a) => one('select * from phi.booking_attempts where nexhealth_appointment_id=$1', [String(a)]),
+    updateBookingByAppointment: (a, p) => one('update phi.booking_attempts set status=coalesce($2,status), failure_reason=$3, updated_at=now() where id = (select id from phi.booking_attempts where nexhealth_appointment_id=$1 order by (status=\'pending\') desc, created_at desc limit 1) returning *', [String(a), p.status, p.failure_reason || null]),
+    getBookingByAppointment: (a, callId) => one("select * from phi.booking_attempts where nexhealth_appointment_id=$1 and ($2::text is null or retell_call_id=$2) order by (status='pending') desc, created_at desc limit 1", [String(a), callId || null]),
     addConsent: (c) => one(`insert into phi.contact_consents (office_id, phone_e164, channel, scope, consent_type, source, evidence_ref, disclosure_text)
       values ($1,$2,$3,$4,$5,$6,$7,$8) returning *`, [c.office_id, c.phone_e164, c.channel, c.scope, c.consent_type, c.source, c.evidence_ref, c.disclosure_text]),
     activeConsent: (o, p, ch, scope) => one(`select * from phi.contact_consents where office_id=$1 and phone_e164=$2 and channel=$3 and revoked_at is null
@@ -277,4 +297,4 @@ function createPostgresPhiStore({ query }) {
   };
 }
 
-module.exports = { createMemoryPhiStore, createPostgresPhiStore, CALLBACK_RESULTS };
+module.exports = { createMemoryPhiStore, createPostgresPhiStore, CALLBACK_RESULTS, pickBooking };

@@ -78,6 +78,7 @@ export function bookingState(r: BookingRequest): { label: string; tone: Tone; de
     case 'confirmed': return { label: 'Booked in your schedule', tone: 'green', detail: 'Your practice system confirmed it.' };
     case 'pending': return { label: 'Booked, waiting for your system', tone: 'amber', detail: 'Sent to your practice system. It has not confirmed yet.' };
     case 'rescheduled': return { label: 'Moved in your schedule', tone: 'green', detail: 'The visit was moved to a new time.' };
+    case 'failed': return { label: 'Not in your schedule', tone: 'red', detail: 'Your practice system did not take it. Your team needs to book it.' };
     case 'cancelled': return { label: 'Cancelled', tone: 'grey', detail: 'The visit was cancelled on the call.' };
     case 'slot_unavailable': return { label: 'Not booked', tone: 'amber', detail: 'The time was taken. Your team needs to offer another one.' };
     default: return { label: 'Not booked', tone: 'amber', detail: 'A request only. Your team needs to confirm a time.' };

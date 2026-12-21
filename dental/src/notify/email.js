@@ -70,7 +70,7 @@ function createResendAlerter({ apiKey, from, appUrl, fetchImpl = globalThis.fetc
       if (!to) return false;
       const { subject, text, html } = alertEmail(office, evt, appUrl);
       const res = await fetchImpl('https://api.resend.com/emails', {
-        method: 'POST',
+        method: 'POST', signal: AbortSignal.timeout(8000),
         headers: { Authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
         body: JSON.stringify({ from, to: [to], subject, text, html })
       });
@@ -81,7 +81,7 @@ function createResendAlerter({ apiKey, from, appUrl, fetchImpl = globalThis.fetc
     async sendDigest(office, { subject, text, html }) {
       if (!office.alert_email) return false;
       const res = await fetchImpl('https://api.resend.com/emails', {
-        method: 'POST',
+        method: 'POST', signal: AbortSignal.timeout(8000),
         headers: { Authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
         body: JSON.stringify({ from, to: [office.alert_email], subject, text, html })
       });

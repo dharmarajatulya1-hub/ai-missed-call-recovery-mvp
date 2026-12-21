@@ -1,53 +1,53 @@
-# "Pause the AI": what it would take (not built yet)
+# Pause Ava
 
-The new dashboard has no Pause button. It stays hidden until the routing change below exists and has passed the
-test plan on a test number. A button that says "paused" while calls still reach the AI is worse than no button.
-
-## How calls are routed today
+Staff can send an office's calls to a real phone and bring Ava back, from **AI voice agent > Pause Ava**.
+Off for every office until a Svaraa admin turns it on.
 
 ```
-Caller → office's Twilio number → Elastic SIP trunk (svaraa-dental-…) → Retell agent → our Lambda (webhooks/tools)
+Normal   caller -> Twilio number -> SIP trunk -> Ava
+Paused   caller -> Twilio number -> POST /twilio/voice -> the office's phone
 ```
 
-Set up by `scripts/twilio-sip-setup.js`: the number is attached to the SIP trunk (its `TrunkSid`), and the trunk's
-origination URI points at Retell. Our Lambda never sees the call until Retell sends it.
+We did not use the "our webhook always in front" design from the first draft of this page: Retell's plain "dial to SIP
+URI" setup cannot transfer calls, so Ava would lose her front-desk transfer. The number stays on the trunk while she is on.
 
-## The change
+## What happens
 
-Pausing means the number stops going to the trunk and rings people instead. Two ways, preferred first:
+- **Pause** (1 hour, rest of today, or until turned back on): we test our own endpoint, set the number's voice URL, take
+  the number off the trunk, and read it back from Twilio. If any step fails it is undone, the dashboard says so, and we get an email.
+- **A paused call** rings the office's phone for 25 seconds. Nobody answers: the caller hears that the team will call back,
+  and to call 911 in an emergency. The call waits in Calls as a call-back. There is no recording or transcript.
+- **Coming back**: by button, or by itself when the time is up (checked every 5 minutes, retried until it works).
+- One change at a time: a second click while one is running is told to wait.
+- Every 5 minutes we compare each line with Twilio. If they disagree we get an email, and the dashboard follows what is true. If our own
+  pause left Ava off the line, we put her back. If someone moved the line by hand in Twilio, we leave it and show "we can't confirm who is
+  answering"; "Turn Ava back on" puts her back.
 
-1. **Our own voice webhook in front (recommended).** Detach the number from the trunk once, and set its
-   `VoiceUrl` to a new signed endpoint, e.g. `POST /twilio/voice` on the Lambda. That endpoint reads
-   `ai_config.dental.ai_paused` for the office that owns the called number and returns TwiML:
-   - not paused: `<Dial><Sip>sip:{number}@{retell sip domain}</Sip></Dial>` (same Retell agent as today);
-   - paused: `<Dial timeout="25">{staff_transfer.number}</Dial>`, falling back to `<Say>` plus `<Record>` voicemail
-     if nobody answers.
+Limits: an office voicemail that picks up counts as "answered", because the phone company cannot tell us the difference.
+Outreach calls, texts and campaigns are not paused. Missed calls show in the dashboard and the daily digest; there is no separate email for each.
+Three or more callers can ring at once, but someone who calls again within 35 seconds hears the message instead of ringing twice.
 
-   The Pause button then only flips a setting (owner/admin, audited like other settings saves), so it takes effect
-   on the next call with no Twilio API call from the dashboard. The endpoint must check Twilio's
-   `X-Twilio-Signature` (we already check signatures for Retell and NexHealth) and fail **open to the front desk**,
-   never to silence, if the office lookup fails.
-2. **Flip Twilio directly.** The button calls the Twilio API to swap the number between `TrunkSid` (AI) and a
-   `VoiceUrl` / TwiML Bin that dials the front desk. It needs no new endpoint, but it puts Twilio credentials behind
-   a dashboard action and can leave the number half-switched if a call fails. Not recommended.
+Who can: people with "Book and change appointments" can pause to the saved front desk number and resume. Only people with
+"Change the AI agent" can send calls to a different number. Every change is in the audit log.
 
-Cost of option 1: a few milliseconds of Lambda per call, and Twilio bills the `<Dial><Sip>` leg the same way as
-trunk origination. Retell still receives the caller's number, so caller ID behaviour is unchanged. Recordings stay
-with Retell, as today.
+## Turning it on for an office
 
-## Testing it safely
+0. Once per AWS account: run `deploy/safety-setup.sh --apply` (admin login). Its 5-minute job is what ends a timed pause and checks the lines.
+   Without it (or the outreach tick) only "until we turn it back on" can be picked, and the dashboard says so.
+1. Settings > "Who picks up when a caller needs a person?": fill in the front desk number. It must be a phone someone answers,
+   and not one that always forwards to Ava's line.
+2. Same place, Svaraa admins only: "Let this office pause the AI" and the AI line's number.
+3. The Lambda needs `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_SMS_WEBHOOK_URL` or `DASHBOARD_URL` (or
+   `TWILIO_VOICE_WEBHOOK_URL`) for the endpoint's address.
+4. Recommended: make a TwiML Bin in Twilio with a short "please call back later" message and set its URL as `TWILIO_VOICE_FALLBACK_URL`.
+   Twilio plays it if our server does not answer at all while Ava is paused.
 
-Use only a spare test number that no patient has, never an office's real number.
+## Test on a line first (not done yet)
 
-1. Unit tests for `/twilio/voice`: bad signature gives 403; unknown number gives the front-desk fallback;
-   paused gives `<Dial>` to the front desk; not paused gives `<Dial><Sip>` to Retell; a missing `staff_transfer.number`
-   while paused gives voicemail, never an empty response.
-2. Point the **test number only** at the new endpoint (`VoiceUrl`), with the test office's front desk set to a
-   team member's own phone.
-3. Call it with the switch off: Retell answers as today. Turn the switch on in the dashboard, call again: the team
-   phone rings. Let it ring out: you hear the voicemail prompt. Turn it off again: Retell answers again.
-4. Check that the dashboard shows "AI paused" everywhere (sidebar, Today), and that an audit row exists for each flip.
-5. Only then move real office numbers, one at a time, during open hours, with the office told in advance. Roll back
-   by re-attaching the number to the trunk (`TrunkSid`), which `twilio-sip-setup.js` already does idempotently.
+1. Pause for 1 hour. Call the line: the front desk phone rings, showing your number.
+2. Call again and let it ring out: you hear the message, and the call is waiting in Calls.
+3. Turn Ava back on. Call: she answers, and can still transfer to the front desk.
+4. Pause for 1 hour and leave it: she is back within 5 minutes of the hour.
 
-Nothing in this file has been run. No Twilio setting was changed.
+By hand, if everything else fails: Twilio console > Elastic SIP Trunking > the trunk > Numbers > add the number.
+`scripts/twilio-sip-setup.js` refuses to re-attach a number that looks paused unless you pass `--force`.

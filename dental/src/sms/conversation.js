@@ -20,6 +20,7 @@
 const { toE164 } = require('../lib/phone');
 const { sendingOn, inQuietHours } = require('./texting');
 const log = require('../lib/log');
+const { report } = require('../notify/ops');
 
 const MAX_TEXT = 320; // two SMS segments; the dashboard shows a counter
 const WINDOW = { start: '8 AM', end: '9 PM' };
@@ -52,6 +53,7 @@ async function deliver({ office, call, body, kind, by, deps, now = new Date() })
   } catch (e) {
     status = 'failed'; error = String(e.code || e.name || 'send_failed').slice(0, 40);
     log.warn('text send failed', { office_id: office.id, kind, error_code: error });
+    await report(deps, 'text_failed', { office, code: `${kind}_${error}` });
   }
   const msg = await phi.addMessage({
     office_id: office.id, retell_call_id: call.retell_call_id, reason: kind === 'staff' ? 'text_out' : 'text_auto', urgency: 'normal',

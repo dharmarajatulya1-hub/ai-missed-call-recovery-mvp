@@ -1,6 +1,6 @@
 import type { CallRow } from '@/lib/api';
 import { callerName, isOpen, isUrgent, KIND_LABEL, kindOf } from '@/lib/format';
-import { outcomeOf } from '@/lib/calls';
+import { outcomeOf, whilePaused } from '@/lib/calls';
 
 /*
  * The to-do side of the Communication Hub (this replaced the separate Tasks page). Every open conversation is a task.
@@ -23,6 +23,9 @@ export function nextStep(c: CallRow): string {
   const o = outcomeOf(c);
   if (isUrgent(c)) return `Call ${name} back${c.reason ? ` about ${c.reason.toLowerCase()}` : ' (urgent)'}`;
   if (c.last_text_at && (!c.last_text_out_at || c.last_text_at > c.last_text_out_at)) return `Reply to ${name}'s text`;
+  if (c.booking_stuck) return `Check the visit is in your schedule, then tell ${name}`;
+  if (c.outcome === 'failed') return `Book the visit in your schedule and call ${name}`;
+  if (whilePaused(c)) return `Call ${name} back: nobody picked up`;
   if (o === 'request') return `Confirm a time: ${KIND_LABEL[kindOf(c)].toLowerCase()}`;
   if (o === 'message') return `Return ${name}'s message`;
   if (o === 'hung_up') return `Call back after a dropped call`;
@@ -45,8 +48,8 @@ export type Group = 'first' | 'today' | 'later';
 export const GROUP_LABEL: Record<Group, string> = { first: 'Do first', today: 'Due today', later: 'Coming up' };
 export const groupOf = (c: CallRow, now = Date.now()): Group => {
   const d = due(c, now);
-  return isUrgent(c) || d.overdue ? 'first' : d.today ? 'today' : 'later';
+  return isUrgent(c) || c.booking_stuck || d.overdue ? 'first' : d.today ? 'today' : 'later';
 };
 /** Open conversations in the order to work them: urgent, then by due time. */
 export const workOrder = (calls: CallRow[]) => calls.filter(isOpen)
-  .sort((a, b) => Number(isUrgent(b)) - Number(isUrgent(a)) || dueOf(a).getTime() - dueOf(b).getTime());
+  .sort((a, b) => Number(isUrgent(b)) - Number(isUrgent(a)) || Number(!!b.booking_stuck) - Number(!!a.booking_stuck) || dueOf(a).getTime() - dueOf(b).getTime());

@@ -25,6 +25,8 @@ export type CallRow = {
   sentiment?: 'positive' | 'neutral' | 'negative' | null; campaign_name: string | null; campaign_type: string | null;
   assigned_to: string | null; assigned_at: string | null; callback_count: number | null; last_callback_at: string | null; last_callback_result: string | null;
   last_text_at?: string | null; last_text_out_at?: string | null; last_auto_reply_at?: string | null; ai_paused?: boolean | null;
+  /** A visit or change the practice system has not confirmed (15 minutes or more). */
+  booking_stuck?: boolean; recording_deleted_at?: string | null;
 };
 export type TextMessage = {
   id: string; reason: string | null; urgency: string | null; caller_name: string | null; callback_number: string | null; note: string | null; status: string; created_at?: string;
@@ -118,6 +120,7 @@ export type Settings = {
     emergency_policy?: string; faq?: string; approved_first_aid?: string[];
     on_call?: { enabled?: boolean; transfer_number?: string; mode?: string; callback_minutes?: number };
     staff_transfer?: { enabled?: boolean; number?: string };
+    pause?: { enabled?: boolean; ai_number?: string };
     visit_values?: Record<string, number>;
     booking_rules?: { bookable_kinds?: string[]; self_cancel?: boolean; self_reschedule?: boolean; change_min_hours?: number };
     texting?: { missed_call_textback?: boolean; reminders?: boolean; auto_reply?: boolean; booking_confirmation?: boolean };

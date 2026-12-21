@@ -13,6 +13,7 @@
 const { toE164 } = require('../lib/phone');
 const { texting, sendingOn, inQuietHours, officePhone, logSms } = require('./texting');
 const log = require('../lib/log');
+const { report } = require('../notify/ops');
 
 const testNumbers = (env) => String(env.SMS_TEST_NUMBERS || '').split(',').map((x) => toE164(x.trim())).filter(Boolean);
 
@@ -41,6 +42,7 @@ async function maybeBookingText({ office, call, deps, now = new Date() }) {
     await sms.send({ to: phone, body: bookingTextBody(office, booking.start_time) });
   } catch (e) {
     log.warn('booking text failed', { office_id: office.id, error_code: e.code || e.name });
+    await report(deps, 'text_failed', { office, code: `booking_${e.code || e.name}` });
     await logSms(phi, office, phone, 'booking_confirmation', 'failed', now, { retell_call_id: call.retell_call_id });
     return { skipped: 'send_failed' };
   }

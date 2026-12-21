@@ -1,3 +1,4 @@
+import { whilePaused } from '@/lib/calls';
 import * as React from 'react';
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, XAxis, YAxis } from 'recharts';
 import {
@@ -20,7 +21,7 @@ function hello() {
 
 /** The Command Center: how the office is doing right now, from the office's real calls. */
 export function TodayPage({ go }: { go: (v: View, id?: string | null) => void }) {
-  const { office, calls, callsLoaded, aiName, range, me } = useApp();
+  const { office, calls, callsLoaded, aiName, range, me, pause } = useApp();
   const [o, setO] = React.useState<Overview | null>(null);
   const [err, setErr] = React.useState(false);
 
@@ -42,7 +43,7 @@ export function TodayPage({ go }: { go: (v: View, id?: string | null) => void })
       <section className="hero-navy overflow-hidden rounded-2xl p-5 text-white shadow-card md:p-7">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center">
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.12em] text-white/75"><i className="pulse-dot size-2 rounded-full bg-[#4ade80]" />{aiName} is answering calls</div>
+            <div className="flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.12em] text-white/75"><i className={!pause ? 'size-2 rounded-full bg-white/40' : pause.paused || pause.unsure ? 'size-2 rounded-full bg-[#fbbf24]' : 'pulse-dot size-2 rounded-full bg-[#4ade80]'} />{!pause || pause.unsure ? 'Checking who answers calls' : pause?.paused ? `${aiName} is paused` : `${aiName} is answering calls`}</div>
             <h2 className="mt-2 text-[26px] font-bold leading-tight tracking-tight md:text-[30px]">{hello()}</h2>
             <p className="mt-1 text-[15px] font-semibold text-white/90">{office.name} at a glance</p>
             <p className="mt-1 max-w-[520px] text-[13px] text-white/70">
@@ -275,6 +276,7 @@ function event(c: CallRow, ai: string): { text: string; tone: 'green' | 'red' | 
   if (c.outcome === 'rescheduled') return { text: 'Visit moved', tone: 'blue' };
   if (c.outcome === 'cancelled') return { text: 'Visit cancelled', tone: 'amber' };
   if (c.outcome === 'transferred' || c.outcome === 'warm_transfer') return { text: 'Passed to your team', tone: 'blue' };
+  if (whilePaused(c) && c.outcome === 'abandoned') return { text: 'Nobody picked up', tone: 'amber' };
   if (c.outcome === 'abandoned') return { text: 'Caller hung up early', tone: 'grey' };
   if (['requested', 'pending_confirmation', 'needs_review', 'callback_requested'].includes(c.outcome || '')) return { text: 'Visit request taken', tone: 'amber' };
   if (c.outcome === 'message_taken') return { text: 'Message taken for the team', tone: 'amber' };
