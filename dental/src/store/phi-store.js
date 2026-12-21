@@ -28,7 +28,7 @@ const FOLLOW_UP = ['none', 'open', 'booked', 'called_back', 'closed'];
 const LIST_COLUMNS = ['id', 'office_id', 'retell_call_id', 'direction', 'from_number', 'started_at', 'duration_seconds', 'caller_name',
   'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language', 'sentiment', 'campaign_name', 'campaign_type',
   'assigned_to', 'assigned_at', 'callback_count', 'last_callback_at', 'last_callback_result', 'last_text_at',
-  'last_text_out_at', 'last_auto_reply_at', 'ai_paused'];
+  'last_text_out_at', 'last_auto_reply_at', 'ai_paused', 'booking_stuck_at', 'ended_at'];
 // 'texted' is logged by the server when staff send a text from the dashboard (src/sms/conversation.js), never by hand.
 const CALLBACK_RESULTS = ['reached', 'no_answer', 'voicemail', 'texted'];
 const LIST_CAP = 200; // notes and history are each capped; oldest drop first
@@ -57,7 +57,7 @@ function createMemoryPhiStore({ staff = [] } = {}) {
     async getRef(id, ref) { return refs.get(`${id}:${ref}`) || null; },
     async addMessage(m) { const row = { id: crypto.randomUUID(), status: 'new', created_at: new Date().toISOString(), ...m }; messages.push(row); return row; },
     async listMessages(officeId, { since } = {}) { return messages.filter((m) => m.office_id === officeId && (!since || m.created_at >= since)); },
-    async saveBooking(b) { const row = { id: crypto.randomUUID(), ...b }; bookings.push(row); return row; },
+    async saveBooking(b) { const row = { id: crypto.randomUUID(), created_at: new Date().toISOString(), ...b }; bookings.push(row); return row; },
     async updateBookingByAppointment(apptId, patch) {
       const b = bookings.find((x) => String(x.nexhealth_appointment_id) === String(apptId));
       if (b) Object.assign(b, patch); return b || null;
@@ -103,6 +103,13 @@ function createMemoryPhiStore({ staff = [] } = {}) {
       return [...calls.values()]
         .filter((c) => officeIds.includes(c.office_id) && (!status || c.follow_up_status === status) && (!before || ts(c) < before))
         .sort((a, b) => (ts(a) < ts(b) ? 1 : -1)).slice(0, limit).map((c) => pick(c, LIST_COLUMNS));
+    },
+    async callsForCleanup(officeId, { from, before, limit = 100 }) {
+      const all = [...calls.values()].filter((c) => c.office_id === officeId && c.started_at && c.started_at >= (from || '') && c.started_at < before)
+        .sort((a, b) => (a.started_at < b.started_at ? -1 : 1));
+      const page = all.slice(0, limit);
+      return { rows: page.filter((c) => c.recording_s3_key || c.transcript).map((c) => pick(c, ['retell_call_id', 'office_id', 'started_at', 'recording_s3_key'])),
+        scanned_to: page.at(-1)?.started_at || null, more: all.length > limit };
     },
     async getCallById(id) { return [...calls.values()].find((c) => c.id === id) || null; },
     async callDetail(retellCallId) {

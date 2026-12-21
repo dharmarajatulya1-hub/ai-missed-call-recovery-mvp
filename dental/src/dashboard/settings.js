@@ -112,6 +112,14 @@ function validateSettings(body) {
     dental.staff_transfer = { enabled, ...(num ? { number: num } : {}) };
   }
 
+  // Pause Ava (src/voice/pause.js): which line it applies to. Off by default; Svaraa admins only (dashboard/api.js).
+  if (d.pause != null) {
+    const num = d.pause.ai_number ? toE164(d.pause.ai_number) : null;
+    if (d.pause.ai_number && !num) errors.push('the AI line must be a valid phone number');
+    if (d.pause.enabled === true && !num) errors.push('pausing needs the AI line\'s phone number');
+    dental.pause = { enabled: d.pause.enabled === true, ...(num ? { ai_number: num } : {}) };
+  }
+
   if (d.outreach != null) {
     const o = d.outreach || {};
     const out = {};
@@ -161,6 +169,7 @@ function settingsView(office) {
       staff_transfer: { enabled: !!d.staff_transfer?.enabled, number: d.staff_transfer?.number || d.office_transfer_number || '' },
       texting: { missed_call_textback: d.texting?.missed_call_textback === true, reminders: d.texting?.reminders === true, auto_reply: d.texting?.auto_reply === true,
         booking_confirmation: d.texting?.booking_confirmation === true },
+      pause: { enabled: d.pause?.enabled === true, ai_number: d.pause?.ai_number || '' },
       visit_values: require('./revenue').visitValues(office),
       booking_rules: { bookable_kinds: Array.isArray(d.booking_rules?.bookable_kinds) ? d.booking_rules.bookable_kinds : (d.nexhealth?.appointment_types ? VISIT_KINDS.filter((k) => d.nexhealth.appointment_types[k]) : VISIT_KINDS),
         self_cancel: d.booking_rules?.self_cancel === true, self_reschedule: d.booking_rules?.self_reschedule === true,

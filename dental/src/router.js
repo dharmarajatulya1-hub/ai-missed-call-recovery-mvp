@@ -9,6 +9,7 @@
  *   POST /retell/tools/:name    custom functions
  *   POST /nexhealth/webhook     appointment_insertion.complete | .failed | .timed_out | .incomplete (signed)
  *   POST /twilio/sms            incoming texts: STOP / START / HELP and replies for the team (Twilio-signed; src/sms/inbound.js)
+ *   POST /twilio/voice[/after]  calls to an office's AI line while Ava is paused (Twilio-signed; src/voice/calls.js)
  *   GET  /healthz
  *   GET  /app, /app/*, /api/*   calls dashboard (src/dashboard/api.js, Cognito sign-in)
  */
@@ -21,6 +22,10 @@ const crypto = require('node:crypto');
 const { createDashboard } = require('./dashboard/api');
 const { handleIncomingSms, verifyTwilioSignature, parseForm } = require('./sms/inbound');
 const { publicHost } = require('./lib/public-host');
+const { report } = require('./notify/ops');
+const { settleConfirmed, settleFailed, settleChangeConfirmed } = require('./booking/settle');
+const { handleVoice, handleAfter } = require('./voice/calls');
+const { voiceUrl } = require('./voice/pause');
 
 const json = (status, obj) => ({ status, headers: { 'content-type': 'application/json' }, body: obj === undefined ? '' : JSON.stringify(obj) });
 
@@ -44,6 +49,9 @@ function createRouter(deps) {
     return verifyRetellSignature(req.rawBody, env.RETELL_API_KEY, header(req.headers, 'x-retell-signature'));
   }
 
+  // Only requests that carry a signature: a bare probe from the internet is not worth an email.
+  const rejected = (who, signature) => (signature ? report(deps, 'webhook_rejected', { code: `${who}_signature` }) : null);
+
   return async function route(req) {
     const started = Date.now();
     const path = req.path.split('?')[0];
@@ -58,7 +66,7 @@ function createRouter(deps) {
       if (req.method !== 'POST') return json(405, { error: 'method_not_allowed' });
 
       if (path.startsWith('/retell/')) {
-        if (!retellAuthorized(req)) { log.warn('bad retell signature', { route: path }); return json(401, { error: 'unauthorized' }); }
+        if (!retellAuthorized(req)) { log.warn('bad retell signature', { route: path }); await rejected('retell', header(req.headers, 'x-retell-signature')); return json(401, { error: 'unauthorized' }); }
         const payload = JSON.parse(req.rawBody || '{}');
 
         if (path === '/retell/inbound') {
@@ -97,6 +105,7 @@ function createRouter(deps) {
         const url = env.TWILIO_SMS_WEBHOOK_URL || `https://${publicHost(req.headers, env)}${req.path}`;
         if (!verifyTwilioSignature(url, params, env.TWILIO_AUTH_TOKEN, header(req.headers, 'x-twilio-signature'))) {
           log.warn('bad twilio signature', { route: path });
+          await rejected('twilio_sms', header(req.headers, 'x-twilio-signature'));
           return json(401, { error: 'unauthorized' });
         }
         const res = await handleIncomingSms({ params, deps, now: now() });
@@ -105,10 +114,22 @@ function createRouter(deps) {
         return { status: 200, headers: { 'content-type': 'text/xml' }, body: '<?xml version="1.0" encoding="UTF-8"?><Response></Response>' };
       }
 
+      if (path === '/twilio/voice' || path === '/twilio/voice/after') {
+        const params = parseForm(req.rawBody);
+        const pinned = voiceUrl(env); // the URL we gave Twilio, which is also the one it signs
+        const origin = pinned ? new URL(pinned).origin : `https://${publicHost(req.headers, env)}`;
+        if (!verifyTwilioSignature(`${origin}${req.path}`, params, env.TWILIO_AUTH_TOKEN, header(req.headers, 'x-twilio-signature'))) {
+          log.warn('bad twilio signature', { route: path });
+          await rejected('twilio_voice', header(req.headers, 'x-twilio-signature'));
+          return json(401, { error: 'unauthorized' });
+        }
+        return path === '/twilio/voice' ? await handleVoice({ params, deps, now: now(), origin }) : await handleAfter({ params, deps, now: now() });
+      }
+
       if (path === '/nexhealth/webhook') {
         // NexHealth signs each delivery: header `signature` = hex HMAC-SHA256(secret_key,
         // `${timestamp}.${base64(body)}`), secret_key from POST /webhook_endpoints.
-        if (!nexHealthAuthorized(req, env)) return json(401, { error: 'unauthorized' });
+        if (!nexHealthAuthorized(req, env)) { await rejected('nexhealth', header(req.headers, 'signature')); return json(401, { error: 'unauthorized' }); }
         const evt = JSON.parse(req.rawBody || '{}');
         await handleNexHealthEvent(evt, deps);
         return json(200, { received: true });
@@ -116,6 +137,9 @@ function createRouter(deps) {
       return json(404, { error: 'not_found' });
     } catch (e) {
       log.error('route failed', { route: path, error_code: e.code || e.name });
+      const caller = path.startsWith('/retell/tools/') || path === '/retell/inbound'; // someone is on the line: email later
+      const code = `${path.split('/').slice(1, 3).join('_')}_${e.code || e.name}`;
+      await report(deps, path.startsWith('/api/') || path.startsWith('/app') ? 'api_failed' : path.startsWith('/retell/tools/') ? 'tool_failed' : 'webhook_failed', { code, defer: caller });
       // Retell retries on non-2xx; for events, a 500 is fine (idempotent). Tools get a safe message.
       if (path.startsWith('/retell/tools/')) return json(200, { ok: false, say: 'Apologize and take a message.' });
       return json(500, { error: 'internal' });
@@ -142,29 +166,43 @@ function nexHealthAuthorized(req, env) {
 }
 
 // Payload: { resource_type, event_name: 'appointment_insertion.complete' | .failed | .timed_out | .incomplete, data: { appointment: {...} } }
-async function handleNexHealthEvent(evt, { phi }) {
+async function handleNexHealthEvent(evt, deps) {
+  const { phi } = deps;
   const name = evt?.event_name || evt?.event || '';
   const apptId = evt?.data?.appointment?.id ?? evt?.data?.appointment_id ?? evt?.data?.appt?.id;
   if (!apptId) return;
-  if (name.startsWith('appointment_updated')) return handleChangeResult(name, apptId, phi);
+  if (name.startsWith('appointment_updated')) return handleChangeResult(name, apptId, deps);
   if (!name.startsWith('appointment_insertion')) return;
-  if (name === 'appointment_insertion.complete') await phi.updateBookingByAppointment(apptId, { status: 'confirmed' });
-  else {
-    const reason = name.endsWith('.timed_out') ? 'pms_write_timed_out' : name.endsWith('.incomplete') ? 'pms_write_incomplete' : 'pms_write_failed';
-    await phi.updateBookingByAppointment(apptId, { status: 'failed', failure_reason: reason });
+  const before = await phi.getBookingByAppointment(apptId);
+  if (!before) return; // booked by the office itself
+  if (name === 'appointment_insertion.complete') {
+    const booking = await phi.updateBookingByAppointment(apptId, { status: 'confirmed' });
+    await settleConfirmed(booking || before, deps); // safe to repeat: does nothing once the call is settled
+    return;
   }
+  const reason = name.endsWith('.timed_out') ? 'pms_write_timed_out' : name.endsWith('.incomplete') ? 'pms_write_incomplete' : 'pms_write_failed';
+  if (before.status === 'failed') return; // a repeat delivery: the team already has it
+  const booking = await phi.updateBookingByAppointment(apptId, { status: 'failed', failure_reason: reason });
+  await settleFailed(booking || before, deps, reason);
 }
 
 // A cancel or move the AI sent (change_appointment, keyed `change:<id>`). Only failures need anyone:
 // the caller was told it was sent, so the desk must call them.
-async function handleChangeResult(name, apptId, phi) {
+async function handleChangeResult(name, apptId, deps) {
+  const { phi } = deps;
   const change = await phi.getBookingByAppointment(`change:${apptId}`);
   if (!change) return; // a change made by the office itself
-  if (name === 'appointment_updated') { await phi.updateBookingByAppointment(`change:${apptId}`, { status: 'confirmed' }); return; }
+  if (name === 'appointment_updated') {
+    await phi.updateBookingByAppointment(`change:${apptId}`, { status: 'confirmed' });
+    await settleChangeConfirmed(change, deps);
+    return;
+  }
+  if (change.status === 'failed') return;
   await phi.updateBookingByAppointment(`change:${apptId}`, { status: 'failed', failure_reason: 'pms_change_failed' });
+  await report(deps, 'change_failed', { officeId: change.office_id, code: 'pms_change_failed' });
   await phi.addMessage({ office_id: change.office_id, retell_call_id: change.retell_call_id, reason: 'callback', urgency: 'high',
     note: `The ${change.appointment_kind === 'cancel' ? 'cancellation' : 'reschedule'} did not reach the schedule. Please update it and call the patient.` });
-  if (change.retell_call_id) await phi.upsertCall(change.retell_call_id, { follow_up_status: 'open' });
+  if (change.retell_call_id) await phi.upsertCall(change.retell_call_id, { follow_up_status: 'open', booking_stuck_at: null });
 }
 
 module.exports = { createRouter, handleNexHealthEvent, nexHealthSignature };

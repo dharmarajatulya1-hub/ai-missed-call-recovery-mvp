@@ -23,6 +23,7 @@ const { toE164 } = require('../lib/phone');
 const { summarize } = require('../store/campaign-store');
 const { outreachChannels } = require('../dashboard/settings');
 const log = require('../lib/log');
+const { report } = require('../notify/ops');
 
 // Gate results that won't change by waiting: the target is closed out as blocked.
 const PERMANENT_BLOCKS = new Set(['invalid_phone', 'already_scheduled', 'inactive_patient', 'opted_out', 'no_consent', 'no_written_consent', 'invalid_channel']);
@@ -81,6 +82,7 @@ async function dialTarget({ office, campaign, target, deps, s, now }) {
     call = await retell.createPhoneCall(req);
   } catch (e) {
     log.warn('outreach dial failed', { office_id: office.id, campaign_id: campaign.id, error_code: e.code || e.name });
+    await report(deps, 'dial_failed', { office, code: e.code || e.name });
     await campaigns.updateTarget(campaign.id, target.id, { status: 'queued', last_error: e.code || 'error', next_attempt_at: new Date(now.getTime() + 3600000).toISOString() });
     return false;
   }

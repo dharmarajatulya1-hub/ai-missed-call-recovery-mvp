@@ -17,6 +17,7 @@ const { toE164 } = require('../lib/phone');
 const { isSpamCall } = require('../lib/spam');
 const { zonedParts, localDate, zonedTimeToUtc } = require('../lib/time');
 const log = require('../lib/log');
+const { report } = require('../notify/ops');
 
 const QUIET = { start: 8 * 60, end: 21 * 60 }; // 8 AM to 9 PM, recipient (office) local time
 
@@ -102,6 +103,7 @@ async function sendReminders({ office, deps, now = new Date() }) {
       out.sent++;
     } catch (e) {
       log.warn('reminder send failed', { office_id: office.id, error_code: e.code || e.name });
+      await report(deps, 'text_failed', { office, code: `reminder_${e.code || e.name}` });
       out.skipped++;
     }
   }

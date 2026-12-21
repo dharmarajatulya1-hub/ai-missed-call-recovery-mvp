@@ -20,6 +20,9 @@ const { MockNexHealth } = require('./nexhealth/mock');
 const { createTwilioSender, createMemorySender } = require('./sms/texting');
 const { NexHealthClient } = require('./nexhealth/client');
 const { handleNexHealthEvent } = require('./router');
+const { createOpsStore } = require('./store/ops-store');
+const { createOps } = require('./notify/ops');
+const { createTwilioVoice, createMemoryTwilioVoice } = require('./voice/twilio');
 const { createCognitoVerifier } = require('./dashboard/auth');
 const { createCognitoAdmin, createMemoryCognitoAdmin } = require('./dashboard/cognito-admin');
 const { createResendAlerter } = require('./notify/email');
@@ -47,7 +50,7 @@ function loadFixture(name) {
 }
 
 function createApp(env = process.env, overrides = {}) {
-  let deps;
+  let deps; let opsKv; let opsPrefix;
   if (env.DENTAL_MOCKS === '1') {
     const offices = loadFixture('offices.json');
     const staff = overrides.staff || devStaff(offices);
@@ -64,7 +67,8 @@ function createApp(env = process.env, overrides = {}) {
       }
     }
     phi = phi || createMemoryPhiStore({ staff });
-    const sinks = createMemorySinks();
+    const sinks = { ...createMemorySinks(), ...overrides.sinks };
+    opsKv = kv;
     // Booking seed + the fictional insurance-verification schedule (fixtures/verification-seed.json).
     const vseed = loadFixture('verification-seed.json');
     const bseed = loadFixture('nexhealth-seed.json');
@@ -73,7 +77,7 @@ function createApp(env = process.env, overrides = {}) {
         insurance_coverages: vseed.insurance_coverages, timezone: 'America/New_York', now: overrides.now ? overrides.now().toISOString() : undefined },
       insertionDelayMs: Number(env.MOCK_INSERTION_DELAY_MS || 50),
       failInsertion: env.MOCK_FAIL_INSERTION === '1',
-      onWebhook: (evt) => handleNexHealthEvent(evt, { phi })
+      onWebhook: (evt) => handleNexHealthEvent(evt, deps)
     });
     deps = {
       env, phi, nex, ...sinks,
@@ -91,6 +95,7 @@ function createApp(env = process.env, overrides = {}) {
       stediMode: overrides.stediMode || (env.STEDI_API_KEY ? (env.STEDI_KEY_MODE === 'test' ? 'test' : 'unknown') : 'mock'),
       verifications: overrides.verifications || createVerificationStore({ kv: createMemoryKv(DYNAMO_SCHEMA('svaraa-dental')) }),
       sms: overrides.sms || createMemorySender(), // still needs SMS_SENDING=1 + the office switch to "send"
+      twilioVoice: overrides.twilioVoice || createMemoryTwilioVoice({ numbers: offices.map((o) => o.phone) }),
       staffSms: overrides.staffSms || createMemorySender() // still needs STAFF_TEXT_ALERTS=1 + the office's numbers
     };
   } else if (env.PHI_BACKEND === 'dynamodb') {
@@ -99,6 +104,7 @@ function createApp(env = process.env, overrides = {}) {
     const kv = overrides.kv || createDynamoKv({ region });
     const prefix = env.DDB_PREFIX || 'svaraa-dental';
     const phi = createDynamoPhiStore({ kv, prefix });
+    opsKv = kv; opsPrefix = prefix;
     deps = {
       env, phi,
       // Request-mode offices never touch NexHealth; only build the client when a key exists.
@@ -127,6 +133,8 @@ function createApp(env = process.env, overrides = {}) {
       verifications: createVerificationStore({ kv, prefix }),
       // Texting is built but off: no sender unless SMS_SENDING=1 and Twilio creds are set (A2P 10DLC approved; turning it on is a separate, explicit step).
       sms: overrides.sms || (env.SMS_SENDING === '1' ? createTwilioSender({ accountSid: env.TWILIO_ACCOUNT_SID, authToken: env.TWILIO_AUTH_TOKEN, from: env.SMS_FROM }) : null),
+      // Pause Ava (src/voice/pause.js). Does nothing until a Svaraa admin sets it up for an office.
+      twilioVoice: overrides.twilioVoice || createTwilioVoice({ accountSid: env.TWILIO_ACCOUNT_SID, authToken: env.TWILIO_AUTH_TOKEN }),
       // After-call texts to office staff only (src/sms/staff-alerts.js); independent of SMS_SENDING.
       staffSms: overrides.staffSms || (env.STAFF_TEXT_ALERTS === '1' ? createTwilioSender({ accountSid: env.TWILIO_ACCOUNT_SID, authToken: env.TWILIO_AUTH_TOKEN, from: env.STAFF_ALERT_FROM }) : null)
     };
@@ -143,6 +151,11 @@ function createApp(env = process.env, overrides = {}) {
       ...overrides.sinks,
       waitForInsertionMs: 3000
     };
+  }
+  // Error alerts, stuck bookings, pause and cleanup state. Not on the legacy Postgres path.
+  if (opsKv) {
+    deps.opsStore = createOpsStore({ kv: opsKv, prefix: opsPrefix });
+    deps.ops = createOps({ env, store: deps.opsStore, phi: deps.phi, officeStore: deps.officeStore, alerter: deps.alerter, now: deps.now });
   }
   return { route: createRouter(deps), deps };
 }

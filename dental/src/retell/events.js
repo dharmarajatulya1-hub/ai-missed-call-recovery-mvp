@@ -9,6 +9,12 @@ const { handleOutreachCallEnded } = require('../outbound/runner');
 const { maybeTextBack } = require('../sms/texting');
 const { maybeStaffText } = require('../sms/staff-alerts');
 const { maybeBookingText } = require('../sms/booking-confirm');
+const { report } = require('../notify/ops');
+
+// Retell's reasons for a call that broke rather than ended (docs: "disconnection_reason").
+const BROKEN = new Set(['concurrency_limit_reached', 'no_concurrency_fallback', 'no_valid_payment', 'credit_exhausted', 'budget_reached', 'scam_detected',
+  'registered_call_timeout', 'dial_failed', 'invalid_destination', 'sip_routing_error']);
+const isBroken = (reason) => !!reason && (BROKEN.has(reason) || /^(error_|telephony_provider_)/.test(reason));
 
 // Stored from_number is always the patient / other party (inbound: caller; outbound: who we dialed).
 function party(call) {
@@ -76,21 +82,29 @@ async function handleCallEvent(payload, deps) {
       if (!existing?.follow_up_status || existing.follow_up_status === 'none') patch.follow_up_status = 'none';
     }
     const row = await phi.upsertCall(id, patch);
+    if (isBroken(call.disconnection_reason)) await report(deps, 'call_failed', { officeId: row.office_id, code: call.disconnection_reason });
     // Missed-call text-back (off unless SMS_SENDING=1 and the office switched it on; src/sms/texting.js).
     if (row?.outcome === 'abandoned' && row.office_id && deps.sms) {
       try {
         const office = await officeStore.getById(row.office_id);
         if (office) await maybeTextBack({ office, call: row, deps, now: deps.now ? deps.now() : new Date() });
-      } catch (e) { require('../lib/log').warn('text-back failed', { call_id: id, error_code: e.code || e.name }); }
+      } catch (e) {
+        require('../lib/log').warn('text-back failed', { call_id: id, error_code: e.code || e.name });
+        await report(deps, 'text_failed', { officeId: row.office_id, code: `text_back_${e.code || e.name}` });
+      }
     }
     if (call.metadata?.campaign_id) {
       try { await handleOutreachCallEnded(call, row, deps, deps.now ? deps.now() : new Date()); }
-      catch (e) { require('../lib/log').warn('outreach result failed', { call_id: id, error_code: e.code || e.name }); }
+      catch (e) {
+        require('../lib/log').warn('outreach result failed', { call_id: id, error_code: e.code || e.name });
+        await report(deps, 'webhook_failed', { officeId: row?.office_id, code: `outreach_result_${e.code || e.name}` });
+      }
     }
     if (call.recording_url && recordings) {
       // Copy to our encrypted bucket right away; Retell retention may delete its copy.
       const key = await recordings.save({ officeId: patch.office_id, callId: id, url: call.recording_url });
       await phi.upsertCall(id, { recording_s3_key: key });
+      if (!key) await report(deps, 'recording_failed', { officeId: patch.office_id, code: 'recording_copy' });
     }
   } else if (event === 'call_analyzed') {
     const a = call.call_analysis || {};
@@ -129,13 +143,16 @@ async function handleCallEvent(payload, deps) {
         await phi.upsertCall(id, { metrics_counted: true });
       }
     }
-    await sendAlert(updated, { phi, officeStore, alerter });
+    await sendAlert(updated, { phi, officeStore, alerter, ops: deps.ops });
     // After-call text to the office's own staff (off unless STAFF_TEXT_ALERTS=1 and the office listed numbers).
     if ((deps.staffSms || alerter) && updated?.office_id) {
       try {
         const office = await officeStore.getById(updated.office_id);
         if (office) await maybeStaffText({ office, call: updated, deps });
-      } catch (e) { require('../lib/log').warn('staff text failed', { call_id: id, error_code: e.code || e.name }); }
+      } catch (e) {
+        require('../lib/log').warn('staff text failed', { call_id: id, error_code: e.code || e.name });
+        await report(deps, 'text_failed', { officeId: updated.office_id, code: `staff_${e.code || e.name}` });
+      }
     }
     // Booking confirmation text to the patient (off unless SMS_SENDING=1 and the office switch; src/sms/booking-confirm.js).
     if (deps.sms && updated?.outcome === 'booked' && updated.office_id) {
@@ -146,10 +163,12 @@ async function handleCallEvent(payload, deps) {
     }
   }
   await phi.addEvent(id, `webhook.${event}`, null, {});
+  // Alerts queued while the caller was on the line go out now.
+  if (event === 'call_ended' && deps.ops) await deps.ops.flush();
 }
 
 /** PHI-free "New call, view in Svaraa" email, once per call, after the summary exists. */
-async function sendAlert(callRow, { phi, officeStore, alerter }) {
+async function sendAlert(callRow, { phi, officeStore, alerter, ops }) {
   if (!alerter || !callRow?.office_id || callRow.outcome === 'abandoned') return;
   if (isSpamCall(callRow)) return; // spam / robocall: nothing for the team to do
   // Outreach calls alert only when the patient asked for something (a visit request, a call back, a review).
@@ -161,6 +180,7 @@ async function sendAlert(callRow, { phi, officeStore, alerter }) {
     await alerter.callAlert(office, { callLogId: callRow.id, urgent: !!callRow.emergency_tier, call: callRow, waiting: await waitingCount(phi, office.id) });
   } catch (e) {
     require('../lib/log').warn('alert email failed', { office_id: office.id, error_code: e.code || e.name });
+    await report({ ops }, 'email_failed', { office, code: `new_call_${e.code || e.name}` });
   }
 }
 
