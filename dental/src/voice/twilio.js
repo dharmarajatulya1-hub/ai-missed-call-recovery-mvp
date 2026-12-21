@@ -7,6 +7,7 @@
 const { twilioSignature } = require('../sms/inbound');
 
 const MARKER = 'svaraa-voice-ok';
+const xmlText = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
 
 function createTwilioVoice({ accountSid, authToken, fetchImpl = globalThis.fetch }) {
   if (!accountSid || !authToken) return null;
@@ -33,6 +34,9 @@ function createTwilioVoice({ accountSid, authToken, fetchImpl = globalThis.fetch
     setVoiceUrl: (numberSid, url, fallback) => call('POST', `${API}/IncomingPhoneNumbers/${numberSid}.json`, { VoiceUrl: url, VoiceMethod: 'POST', ...(fallback ? { VoiceFallbackUrl: fallback, VoiceFallbackMethod: 'POST' } : {}) }),
     detach: (trunkSid, numberSid) => call('DELETE', `${TRUNKING}/Trunks/${trunkSid}/PhoneNumbers/${numberSid}`),
     attach: (trunkSid, numberSid) => call('POST', `${TRUNKING}/Trunks/${trunkSid}/PhoneNumbers`, { PhoneNumberSid: numberSid }),
+    /** Ring a staff phone and read one line out twice. */
+    ring: ({ to, from, say }) => call('POST', `${API}/Calls.json`, { To: to, From: from, Timeout: '40',
+      Twiml: `<Response><Pause length="1"/><Say>${xmlText(say)}</Say><Pause length="1"/><Say>${xmlText(say)}</Say></Response>` }),
     /** Send our own voice endpoint one signed request, so a wrong URL or key is found before any caller is. */
     async selfTest(url, to) {
       const params = { SvaraaSelfTest: '1', To: to };
@@ -58,6 +62,7 @@ function createMemoryTwilioVoice({ numbers = [], fail = [] } = {}) {
     async setVoiceUrl(sid, url) { step('setVoiceUrl', [sid, url]); bySid(sid).voice_url = url; },
     async detach(trunk, sid) { step('detach', [trunk, sid]); bySid(sid).trunk_sid = null; },
     async attach(trunk, sid) { step('attach', [trunk, sid]); bySid(sid).trunk_sid = trunk; },
+    async ring({ to, from, say }) { step('ring', [to, from, say]); },
     async selfTest(url, to) { calls.push(['selfTest', url, to]); return !failing.has('selfTest'); }
   };
 }

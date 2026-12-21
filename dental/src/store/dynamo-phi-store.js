@@ -21,7 +21,7 @@ const CALL_COLUMNS = new Set(['office_id', 'direction', 'from_number', 'to_numbe
   'notes', 'history', 'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms', 'latency_p90_ms',
   'campaign_id', 'campaign_name', 'campaign_type', 'campaign_target_id', 'identity_verified',
   'assigned_to', 'assigned_at', 'callback_count', 'last_callback_at', 'last_callback_result', 'last_text_at',
-  'last_text_out_at', 'last_auto_reply_at', 'ai_paused', 'booking_stuck_at', 'recording_deleted_at', 'auto_reply_count', 'auto_handoff_sent', 'auto_emergency_sent']);
+  'last_text_out_at', 'last_auto_reply_at', 'ai_paused', 'booking_stuck_at', 'paged_at', 'page_acked_at', 'recording_deleted_at', 'auto_reply_count', 'auto_handoff_sent', 'auto_emergency_sent']);
 // PHI-free columns for Svaraa admin analytics (no numbers, names, summaries or transcripts).
 const USAGE_COLUMNS = ['id', 'office_id', 'started_at', 'duration_seconds', 'direction', 'intent', 'outcome', 'disconnection_reason',
   'language', 'emergency_tier', 'follow_up_status', 'cost_cents', 'cost_products', 'llm_tokens', 'llm_requests', 'latency_p50_ms',
@@ -29,7 +29,7 @@ const USAGE_COLUMNS = ['id', 'office_id', 'started_at', 'duration_seconds', 'dir
 const LIST_COLUMNS = ['id', 'office_id', 'retell_call_id', 'direction', 'from_number', 'started_at', 'duration_seconds', 'caller_name',
   'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language', 'sentiment', 'campaign_name', 'campaign_type',
   'assigned_to', 'assigned_at', 'callback_count', 'last_callback_at', 'last_callback_result', 'last_text_at',
-  'last_text_out_at', 'last_auto_reply_at', 'ai_paused', 'booking_stuck_at', 'ended_at'];
+  'last_text_out_at', 'last_auto_reply_at', 'ai_paused', 'booking_stuck_at', 'paged_at', 'page_acked_at', 'ended_at'];
 const CALLBACK_RESULTS = ['reached', 'no_answer', 'voicemail', 'texted'];
 const { pickBooking } = require('./phi-store');
 const FOLLOW_UP = ['none', 'open', 'booked', 'called_back', 'closed'];

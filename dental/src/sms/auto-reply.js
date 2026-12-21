@@ -11,7 +11,7 @@
  * Hands off (one short "the team will get back to you", at most once per thread): anything about pain, symptoms,
  *           teeth or treatment, medication, costs, insurance, billing, complaints, anything unclear or long, and every
  *           text after 2 automatic answers in a thread.
- * Emergency words: the phone flow's urgent flag (emergency_tier, urgency) and its wording; the on-call page fires.
+ * Emergency words: the phone flow's urgent flag (emergency_tier, urgency) and its wording. The on-call page goes out whatever this setting is (text-alerts.js).
  * Never: advice, health details, a reply to STOP/START/HELP (handled before this), a reply to an opted-out number,
  *        a text outside 8 AM to 9 PM office time, or any automatic text once a staff member has texted in the thread.
  */
@@ -167,7 +167,6 @@ async function maybeAutoReply({ office, call, triage, deps, now = new Date() }) 
   if (!texting(office).auto_reply) return { action: 'off' };
   const { phi } = deps;
   const thread = (await phi.getCall(call.retell_call_id)) || call;
-  if (triage.intent === 'emergency' && deps.notifier) await deps.notifier.page(office, { kind: 'urgent_text', callId: call.retell_call_id }); // no PHI in a page
   if (thread.ai_paused) return { action: 'skipped', reason: 'staff_replied' };
   const r = respond({ triage, office, now, answersSoFar: Number(thread.auto_reply_count) || 0 });
   if (r.kind === 'none') return { action: 'none' };

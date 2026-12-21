@@ -328,6 +328,10 @@ function createDashboard(deps) {
           const cur = (await officeStore.getById(officeId))?.dental?.texting || {};
           v.value.dental.texting = { ...cur, ...v.value.dental.texting };
         }
+        if (v.value.dental.on_call) { // the classic page sends only the switch and the number
+          const { mode, callback_minutes } = (await officeStore.getById(officeId))?.dental?.on_call || {};
+          v.value.dental.on_call = { ...(mode ? { mode } : {}), ...(callback_minutes ? { callback_minutes } : {}), ...v.value.dental.on_call };
+        }
         // Pausing Ava: Svaraa admins set it up, and only for a line that really is this office's. Not while she is paused.
         if (v.value.dental.pause && !user.isAdmin) delete v.value.dental.pause;
         if (v.value.dental.pause) {

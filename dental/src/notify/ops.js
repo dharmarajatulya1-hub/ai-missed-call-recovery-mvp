@@ -33,6 +33,8 @@ const KINDS = {
   cleanup_failed: ['Recording cleanup failed', 'Some recordings or transcripts past their keep-until date are still stored. It tries again at the next run.', 24],
   pause_failed: ['Pausing or resuming Ava failed', 'Check who is answering this office\'s line now.'],
   pause_mismatch: ['A line is not routed as the dashboard says', 'The phone provider and the dashboard disagree about who answers this office\'s calls. Check the line now.'],
+  page_failed: ['An urgent alert did not go out', 'An urgent call or text came in and nobody at the office could be texted. Check the call and the office\'s on-call number now.'],
+  page_unanswered: ['Nobody has picked up an urgent call or text', 'The office was texted three times over 15 minutes and nobody has taken it. Call the office or the on-call person.'],
   api_failed: ['The dashboard hit an error', 'Someone saw an error in the dashboard.']
 };
 const MAX_TRIES = 5;
@@ -147,4 +149,4 @@ function createOps({ env = {}, store, phi, officeStore, alerter, now = () => new
 /** For code that may run without ops wired (older tests, the legacy Postgres path). */
 const report = (deps, kind, info) => (deps?.ops ? deps.ops.report(kind, info) : Promise.resolve({ skipped: 'off' }));
 
-module.exports = { createOps, buildOpsEmail, report, KINDS, safeCode };
+module.exports = { createOps, buildOpsEmail, report, KINDS, safeCode, within };

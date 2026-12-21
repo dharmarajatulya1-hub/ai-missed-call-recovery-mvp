@@ -62,10 +62,11 @@ export function actionText(e: AuditEntry) {
 }
 
 /** Same events as the server (src/notify/prefs.js eventsForCall), for the in-app bell. */
-type CallLike = { emergency_tier: number | null; intent: string | null; outcome: string | null; follow_up_status: string | null; direction: string };
+type CallLike = { emergency_tier: number | null; intent: string | null; outcome: string | null; follow_up_status: string | null; direction: string; last_text_at?: string | null };
 export function callEvents(c: CallLike): string[] {
   const ev: string[] = [];
   if (c.emergency_tier || c.intent === 'emergency') ev.push('emergency_call');
+  if (c.last_text_at && c.follow_up_status === 'open') ev.push('patient_text');
   if (c.outcome === 'needs_review') ev.push('failed_ai_call');
   if (c.outcome === 'failed') ev.push('failed_booking');
   if (c.intent === 'new_patient') ev.push('new_patient_inquiry');

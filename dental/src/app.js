@@ -22,6 +22,7 @@ const { NexHealthClient } = require('./nexhealth/client');
 const { handleNexHealthEvent } = require('./router');
 const { createOpsStore } = require('./store/ops-store');
 const { createOps } = require('./notify/ops');
+const { createPager } = require('./notify/page');
 const { createTwilioVoice, createMemoryTwilioVoice } = require('./voice/twilio');
 const { createCognitoVerifier } = require('./dashboard/auth');
 const { createCognitoAdmin, createMemoryCognitoAdmin } = require('./dashboard/cognito-admin');
@@ -114,7 +115,7 @@ function createApp(env = process.env, overrides = {}) {
       officeStore: overrides.officeStore || (env.OFFICE_BACKEND === 'supabase'
         ? createSupabaseOfficeStore({ url: env.SUPABASE_URL, serviceKey: env.SUPABASE_SERVICE_KEY })
         : createDynamoOfficeStore({ kv, prefix })),
-      ...createMemorySinks(), // pager + metrics stay in memory for the pilot (logged only)
+      ...createMemorySinks(), // metrics stay in memory for the pilot; the pager is set below
       alerter: null,
       ...createAwsSinks(env),
       verifyToken: overrides.verifyToken || productionVerifier(env),
@@ -157,6 +158,8 @@ function createApp(env = process.env, overrides = {}) {
     deps.opsStore = createOpsStore({ kv: opsKv, prefix: opsPrefix });
     deps.ops = createOps({ env, store: deps.opsStore, phi: deps.phi, officeStore: deps.officeStore, alerter: deps.alerter, now: deps.now });
   }
+  // Urgent pages reach real phones wherever there is a staff text sender (src/notify/page.js).
+  if (!overrides.sinks?.notifier) deps.notifier = createPager(deps);
   return { route: createRouter(deps), deps };
 }
 

@@ -17,9 +17,9 @@
 const { ROLES, normRole } = require('../dashboard/rbac');
 const { toE164 } = require('../lib/phone');
 
-const EVENTS = ['emergency_call', 'failed_ai_call', 'failed_booking', 'new_patient_inquiry', 'unresolved_task', 'missed_call_recovery', 'booking_made', 'any_call'];
+const EVENTS = ['emergency_call', 'patient_text', 'failed_ai_call', 'failed_booking', 'new_patient_inquiry', 'unresolved_task', 'missed_call_recovery', 'booking_made', 'any_call'];
 const EVENT_LABEL = {
-  emergency_call: 'Emergency call', failed_ai_call: 'Failed AI call', failed_booking: 'Failed booking',
+  emergency_call: 'Emergency call or text', patient_text: 'Patient sent a text', failed_ai_call: 'Failed AI call', failed_booking: 'Failed booking',
   new_patient_inquiry: 'New patient inquiry', unresolved_task: 'Unresolved task', missed_call_recovery: 'Missed-call recovery',
   booking_made: 'Booking made', any_call: 'Every answered call (summary)'
 };
@@ -29,8 +29,8 @@ const MAX_NUMBERS = 10;
 const ALL_IN_APP = Object.fromEntries(EVENTS.filter((e) => e !== 'any_call').map((e) => [e, ['in_app']]));
 const DEFAULT_ROLES = {
   practice_owner: { ...ALL_IN_APP, emergency_call: ['in_app', 'text', 'email'] },
-  office_manager: { ...ALL_IN_APP, emergency_call: ['in_app', 'text', 'email'] },
-  receptionist: { ...ALL_IN_APP, emergency_call: ['in_app', 'text', 'email'] },
+  office_manager: { ...ALL_IN_APP, emergency_call: ['in_app', 'text', 'email'], patient_text: ['in_app', 'text', 'email'] },
+  receptionist: { ...ALL_IN_APP, emergency_call: ['in_app', 'text', 'email'], patient_text: ['in_app', 'text', 'email'] },
   dentist: { emergency_call: ['in_app', 'text'] },
   billing_staff: { failed_booking: ['in_app'] }
 };
@@ -50,6 +50,9 @@ function eventsForCall(c) {
   return ev;
 }
 
+// Added after offices had already saved their choices: until they save again, the default applies.
+const NEWER = ['patient_text'];
+
 const saved = (office) => office?.dental?.notifications || null;
 
 /** The office's preferences with defaults filled in, plus whether they were ever saved. */
@@ -57,7 +60,8 @@ function notificationPrefs(office) {
   const s = saved(office);
   const roles = {};
   for (const r of ROLES) {
-    const cur = s?.roles?.[r] || DEFAULT_ROLES[r] || {};
+    const cur = { ...(s?.roles?.[r] || DEFAULT_ROLES[r] || {}) };
+    for (const e of NEWER) if (cur[e] === undefined) cur[e] = DEFAULT_ROLES[r]?.[e];
     roles[r] = Object.fromEntries(EVENTS.map((e) => [e, (Array.isArray(cur[e]) ? cur[e] : []).filter((ch) => CHANNELS.includes(ch))]));
   }
   let numbers;
@@ -100,9 +104,13 @@ function validatePrefs(body) {
  * preferences (callers then use the old setup).
  */
 function recipientsFor(office, call, staff) {
+  return recipientsForEvents(office, eventsForCall(call), staff);
+}
+
+/** The same, for events that are not about one call's result (a patient's text). */
+function recipientsForEvents(office, ev, staff) {
   if (!saved(office)) return null;
   const prefs = notificationPrefs(office);
-  const ev = eventsForCall(call);
   const texts = new Set(); const emails = new Set();
   for (const n of prefs.numbers) if (n.events.some((e) => ev.includes(e))) texts.add(n.number);
   for (const s of staff || []) {
@@ -115,10 +123,18 @@ function recipientsFor(office, call, staff) {
   return { texts: [...texts], emails: [...emails], events: ev };
 }
 
+/** Phones to text about one event, whether or not the office saved its choices yet. */
+function textPhones(office, event, staff) {
+  const who = recipientsForEvents(office, [event], staff);
+  if (who) return who.texts;
+  const old = office?.dental?.staff_text_alerts || {};
+  return old.enabled === true ? (Array.isArray(old.to) ? old.to : []).map((n) => toE164(n)).filter(Boolean) : [];
+}
+
 /** Events this role sees in the bell. */
 function inAppEvents(office, role) {
   const r = notificationPrefs(office).roles[normRole(role)] || {};
   return EVENTS.filter((e) => (r[e] || []).includes('in_app'));
 }
 
-module.exports = { EVENTS, EVENT_LABEL, CHANNELS, DEFAULT_ROLES, eventsForCall, notificationPrefs, validatePrefs, recipientsFor, inAppEvents };
+module.exports = { EVENTS, EVENT_LABEL, CHANNELS, DEFAULT_ROLES, eventsForCall, notificationPrefs, validatePrefs, recipientsFor, recipientsForEvents, textPhones, inAppEvents };

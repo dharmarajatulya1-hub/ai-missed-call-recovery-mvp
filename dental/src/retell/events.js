@@ -4,6 +4,7 @@
  * PHI goes to the PHI store only. Supabase gets PHI-free counters via `metrics`.
  */
 const { localDate } = require('../lib/time');
+const { toE164 } = require('../lib/phone');
 const { isSpamCall } = require('../lib/spam');
 const { handleOutreachCallEnded } = require('../outbound/runner');
 const { maybeTextBack } = require('../sms/texting');
@@ -81,7 +82,14 @@ async function handleCallEvent(payload, deps) {
       patch.outcome = 'transferred';
       if (!existing?.follow_up_status || existing.follow_up_status === 'none') patch.follow_up_status = 'none';
     }
+    // An urgent transfer that never connected: the caller is still waiting for a person, so page someone.
+    const unmet = call.disconnection_reason !== 'call_transfer' && existing?.emergency_tier && await phi.getRef(id, 'urgent_transfer_tried');
+    if (unmet && existing.outcome === 'transferred') { patch.outcome = 'message_taken'; patch.follow_up_status = 'open'; }
     const row = await phi.upsertCall(id, patch);
+    if (unmet && deps.notifier && row.office_id) {
+      const office = await officeStore.getById(row.office_id);
+      if (office) await deps.notifier.page(office, { kind: 'urgent_dental', callId: id, phone: unmet.phone || toE164(row.from_number) });
+    }
     if (isBroken(call.disconnection_reason)) await report(deps, 'call_failed', { officeId: row.office_id, code: call.disconnection_reason });
     // Missed-call text-back (off unless SMS_SENDING=1 and the office switched it on; src/sms/texting.js).
     if (row?.outcome === 'abandoned' && row.office_id && deps.sms) {

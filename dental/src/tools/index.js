@@ -368,8 +368,11 @@ const handlers = {
   async escalate_emergency(args, ctx) {
     const { office, callId, phi, notifier, now } = ctx;
     const d = office.dental || {}; const onCall = d.on_call || {};
-    const tier = Number(args.tier) === 1 ? 1 : 2;
     const call = await phi.getCall(callId);
+    const desk = toE164((d.staff_transfer?.enabled && d.staff_transfer.number) || d.office_transfer_number);
+    const phone = toE164(args.callback_number) || toE164(call?.from_number) || null;
+    const cell = onCall.enabled ? toE164(onCall.transfer_number) : null;
+    const tier = Number(args.tier) === 1 ? 1 : 2;
     await phi.addMessage({
       office_id: office.id, retell_call_id: callId, reason: 'callback', urgency: 'emergency',
       caller_name: args.patient_name, callback_number: toE164(args.callback_number) || call?.from_number,
@@ -380,20 +383,23 @@ const handlers = {
     const { isOpen } = require('../lib/time');
     const open = isOpen(office.business_hours, office.timezone, now());
     let result;
-    if (tier === 1) {
-      result = { action: 'advised_er' };
-    } else if (open && d.office_transfer_number) {
-      result = { action: 'transfer', transfer_number: d.office_transfer_number };
-    } else if (!open && onCall.enabled && onCall.mode === 'transfer' && onCall.transfer_number) {
-      result = { action: 'transfer', transfer_number: onCall.transfer_number };
-    } else if (!open && onCall.enabled) {
-      result = { action: 'callback_promised', callback_within_minutes: onCall.callback_minutes || 30 };
+    const tried = tier === 2 && await phi.getRef(callId, 'urgent_transfer_tried'); // one try per call: a phone that rang out is not rung again
+    const number = tried ? null : open ? desk : onCall.mode === 'transfer' ? cell : null;
+    if (tier === 2 && number) {
+      await phi.putRef(callId, 'urgent_transfer_tried', { phone });
+      result = { action: 'transfer', transfer_number: number, say: 'Say you are connecting them and use transfer_call. If it does not connect, call escalate_emergency again with tier 2.' };
     } else {
-      result = { action: 'flagged_for_team', say: 'Advise urgent care or ER if it worsens; the team will call when the office opens.' };
-    }
-    // Page contains no PHI: who/what is behind the authenticated portal link.
-    if (notifier && (tier === 1 || result.action !== 'transfer')) {
-      await notifier.page(office, { kind: tier === 1 ? 'emergency_er_advised' : 'urgent_dental', callId });
+      // Only promise a call back once a person has really been told (src/notify/page.js).
+      const page = notifier ? await notifier.page(office, { kind: tier === 1 ? 'emergency_er_advised' : 'urgent_dental', callId, phone }) : null;
+      const worse = 'If it gets worse, go to urgent care or the ER.';
+      if (tier === 1) result = { action: 'advised_er' };
+      else if (page?.reached && page.on_call) {
+        const mins = onCall.callback_minutes || 30;
+        result = { action: 'callback_promised', callback_within_minutes: mins, say: `Say the dentist on call has been alerted and will call back within ${mins} minutes. ${worse}` };
+      } else if (open) {
+        result = { action: 'flagged_for_team', say: page?.reached ? `Say the team has been alerted and will call back as soon as they can today. ${worse}`
+          : `Say you marked this urgent for the team and they will call back today. Do not promise a time. ${worse}` };
+      } else result = { action: 'flagged_for_team', say: 'Advise urgent care or ER if it worsens; the team will call when the office opens. Do not promise a call back tonight.' };
     }
     await phi.addEvent(callId, 'tool.escalate_emergency', result.action, { tier });
     await phi.upsertCall(callId, { outcome: result.action === 'transfer' ? 'transferred' : tier === 1 ? 'advised_er' : 'message_taken' });

@@ -28,7 +28,7 @@ const FOLLOW_UP = ['none', 'open', 'booked', 'called_back', 'closed'];
 const LIST_COLUMNS = ['id', 'office_id', 'retell_call_id', 'direction', 'from_number', 'started_at', 'duration_seconds', 'caller_name',
   'reason', 'intent', 'outcome', 'emergency_tier', 'summary', 'follow_up_status', 'follow_up_at', 'language', 'sentiment', 'campaign_name', 'campaign_type',
   'assigned_to', 'assigned_at', 'callback_count', 'last_callback_at', 'last_callback_result', 'last_text_at',
-  'last_text_out_at', 'last_auto_reply_at', 'ai_paused', 'booking_stuck_at', 'ended_at'];
+  'last_text_out_at', 'last_auto_reply_at', 'ai_paused', 'booking_stuck_at', 'paged_at', 'page_acked_at', 'ended_at'];
 // 'texted' is logged by the server when staff send a text from the dashboard (src/sms/conversation.js), never by hand.
 const CALLBACK_RESULTS = ['reached', 'no_answer', 'voicemail', 'texted'];
 const LIST_CAP = 200; // notes and history are each capped; oldest drop first
