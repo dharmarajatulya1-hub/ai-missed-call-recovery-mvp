@@ -391,12 +391,13 @@ const handlers = {
     // One try per call: a phone that rang out is not rung again.
     const number = tier !== 2 || triedRef ? null : open ? desk : onCall.mode === 'transfer' ? cell : null;
     const toCell = !!number && !open;
+    const marked = number ? quick(phi.putRef(callId, 'urgent_transfer_tried', { phone })) : null;
     // Connecting to the on-call cell: text it too. Its voicemail would look like "connected" to us.
     const page = notifier && (!number || toCell)
       ? await notifier.page(office, { kind: tier === 1 ? 'emergency_er_advised' : toCell ? 'urgent_connecting' : 'urgent_dental', callId, phone, tier }) : null;
     let result;
     if (number) {
-      await quick(phi.putRef(callId, 'urgent_transfer_tried', { phone }));
+      await marked;
       result = { action: 'transfer', transfer_number: number, say: 'Say you are connecting them and use transfer_call. If it does not connect, call escalate_emergency again with tier 2.' };
     } else {
       // Only promise a call back once a person has really been told (src/notify/page.js).
@@ -415,7 +416,7 @@ const handlers = {
       records.then(() => phi.upsertCall(callId, { ...facts, outcome: number ? 'transferred' : sentToEr ? 'advised_er' : 'message_taken' }))]);
     const done = await quick(Promise.all([records, last]), null);
     const lost = !done || done[0][0].status === 'rejected' || done[1][1].status === 'rejected';
-    if (lost) await report(ctx, 'tool_failed', { office, code: 'escalate_emergency_record', defer: true });
+    if (lost) await within(report(ctx, 'tool_failed', { office, code: 'escalate_emergency_record', defer: true }), 300).catch(() => {});
     log.info('emergency escalated', { call_id: callId, office_id: office.id, tier, outcome: result.action });
     return { ok: true, ...result };
   },
@@ -465,6 +466,7 @@ const handlers = {
     if (call?.emergency_tier && ctx.notifier && await phi.getRef(callId, 'urgent_transfer_tried')) {
       const p = await ctx.notifier.page(office, { kind: 'urgent_dental', callId, phone: toE164(args.callback_number) || toE164(call.from_number), once: true });
       if (p.reached) return { ok: true, say: 'Say the team has been alerted and will call back as soon as they can. If it gets worse, go to urgent care or the ER.' };
+      return { ok: true, say: 'Say you marked this urgent for the team. Do not promise a time. If it gets worse, go to urgent care or the ER.' };
     }
     return { ok: true, say: 'Confirm the team will call back, and when (next business day if closed).' };
   },

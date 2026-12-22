@@ -78,7 +78,7 @@ async function handleCallEvent(payload, deps) {
       patch.outcome = call.direction === 'outbound' ? (call.disconnection_reason === 'voicemail_reached' ? 'voicemail' : 'no_answer') : 'abandoned';
     } else if (!existing?.outcome && call.disconnection_reason === 'voicemail_reached') patch.outcome = 'voicemail';
     // A completed warm transfer: the team took the call live.
-    if (call.disconnection_reason === 'call_transfer' && (!existing?.outcome || existing.outcome === 'transferred' || (existing.outcome === 'message_taken' && existing.emergency_tier))) {
+    if (call.disconnection_reason === 'call_transfer' && (!existing?.outcome || existing.outcome === 'transferred')) {
       patch.outcome = 'transferred';
       if (!existing?.follow_up_status || existing.follow_up_status === 'none') patch.follow_up_status = 'none';
     }
@@ -91,7 +91,6 @@ async function handleCallEvent(payload, deps) {
       const office = await officeStore.getById(row.office_id);
       if (office) await deps.notifier.page(office, { kind: 'urgent_dental', callId: id, phone: unmet.phone || toE164(row.from_number), once: true });
     }
-    if (call.disconnection_reason === 'call_transfer' && existing?.emergency_tier) await deps.notifier?.settle?.(id, deps.now ? deps.now() : new Date());
     if (isBroken(call.disconnection_reason)) await report(deps, 'call_failed', { officeId: row.office_id, code: call.disconnection_reason });
     // Missed-call text-back (off unless SMS_SENDING=1 and the office switched it on; src/sms/texting.js).
     if (row?.outcome === 'abandoned' && row.office_id && deps.sms) {

@@ -103,14 +103,14 @@ test('after hours in connect mode: the cell is texted too and chased, since its 
   await runHousekeeping({ deps, now: later(CLOSED, 6) }); assert.equal(texts.length, 2);
 });
 
-test('open hours: a front desk transfer that connects pages nobody, and ends a page already out', async () => {
+test('open hours: a front desk transfer that connects pages nobody; a page already out stays, as voicemail connects too', async () => {
   const a = await office({ now: OPEN, staff_transfer: { enabled: true, number: DESK } });
   await urgent(a.route); await ended(a.route, 'call_transfer');
   assert.equal(a.texts.length, 0); assert.equal((await a.deps.phi.getCall('call_1')).outcome, 'transferred');
   const b = await office({ now: OPEN, staff_transfer: { enabled: true, number: DESK } });
   await urgent(b.route); await urgent(b.route); await tool(b.route, 'transfer_to_staff', { summary: 'x' }); await ended(b.route, 'call_transfer');
   await runHousekeeping({ deps: b.deps, now: later(OPEN, 6) });
-  assert.equal(b.texts.length, 1); assert.equal((await b.deps.phi.getCall('call_1')).outcome, 'transferred');
+  assert.equal(b.texts.length, 2);
 });
 
 test('open hours with transfers off: the team is texted and Ava does not say "when the office opens"', async () => {
@@ -242,7 +242,9 @@ test('the same urgency again: quiet for 15 minutes after someone took it, then p
   const { route, texts, plus, sweep } = await moving({ now: '2027-01-16T03:58:00Z' });
   await textIn(route, 'my gum is swollen'); plus(4); await textIn(route, 'still swollen');
   assert.equal(texts.length, 1); for (let i = 0; i < 6; i++) { plus(5); await sweep(); }
-  assert.equal(texts.length, 3); await textIn(route, '1', CELL); plus(20);
+  assert.equal(texts.length, 3); await textIn(route, '1', CELL);
+  plus(6); const n = texts.length; await textIn(route, 'more swelling'); assert.equal(texts.length, n + 1); assert.match(texts.at(-1).body, /texted again/);
+  await textIn(route, 'still swelling'); assert.equal(texts.length, n + 1); plus(20);
   await textIn(route, 'swollen again'); assert.match(texts.at(-1).body, /urgent text/);
 });
 
@@ -290,9 +292,10 @@ test('everything slow: still answers inside the 7 seconds Retell waits', async (
 test('staff phones are not patients: a second "1" and an auto-reply open no alert, and nothing is lost', async () => {
   const { route, deps, texts } = await office({ now: OPEN, on_call: { enabled: false }, numbers: [{ number: DESK, events: ['emergency_call', 'patient_text'] }, { number: CELL, events: ['emergency_call'] }] });
   await urgent(route); await textIn(route, '1', DESK); const n = texts.length;
-  await textIn(route, '1', CELL); assert.equal(texts.length, n); assert.ok(!(await deps.phi.getCall(`sms_${OFFICE}_15555550199`)));
+  await textIn(route, '1', CELL); await textIn(route, '1', CELL);
+  assert.equal(texts.length, n + 1); assert.match(texts.at(-1).body, /Someone else already has/); assert.ok(!(await deps.phi.getCall(`sms_${OFFICE}_15555550199`)));
   await textIn(route, "I'm driving, call me if it is urgent", DESK); await runHousekeeping({ deps, now: later(OPEN, 20) });
-  assert.equal(texts.length, n); assert.ok((await deps.phi.listMessages(OFFICE)).some((m) => /driving/.test(m.note)));
+  assert.equal(texts.length, n + 1); assert.ok((await deps.phi.listMessages(OFFICE)).some((m) => /driving/.test(m.note)));
 });
 
 test('nothing saved in Notifications: the people Settings shows as texted for emergencies are texted', async () => {
@@ -332,4 +335,67 @@ test('words: urgent in English and Spanish, and calm ones that only sound urgent
     'me sangra mucho', 'me duele muchísimo la muela', 'Tengo mucho dolor', 'se me rompió un diente', 'Es una emergencia', 'Not an emergency but my face is swollen', 'cara hinchada']);
   for (const t of ['Not urgent, can I move my cleaning?', 'No emergency, just checking my appt', 'Please send me the invoice asap', 'My address is 911 Oak St', 'My number is 919-911-2222', 'No es urgente, quiero cambiar mi cita', 'No swelling, all good'])
     assert.ok(!['urgent', 'emergency'].includes(classify(t).intent), t);
+  is('emergency', ["I can't breath", 'cant breath my throat is closing', 'unable to breathe', 'not able to swallow', 'having a hard time breathing', 'swelling went down but I cannot breathe', 'no fever but trouble swallowing']);
+  is('urgent', ['my tooth broke in half and it hurts', 'tooth just broke', 'he fell and his front tooth is loose and bloody', 'se le cayó un diente y sangra', 'tengo la cara inflamada', "no urgent care is open and I'm in pain",
+    "there's no emergency dentist open, my crown fell out", 'pain level 10/10', 'pain level is a 10', 'There is blood everywhere', 'my face is puffed up', 'no puedo abrir la boca', 'se me salió un diente', "swelling hasn't gone down", 'bleeding stopped but started again', 'no pain but my face is swollen']);
+  for (const t of ['Swelling has gone down, thanks!', 'the bleeding stopped, thank you', 'Please update my emergency contact', 'I had an emergency at work, need to reschedule', 'Something urgent came up, can I cancel tomorrow?',
+    'tooth pain started 10/10', 'no trouble breathing, just checking in', "I'm not in severe pain", 'no tengo mucho dolor'])
+    assert.ok(!['urgent', 'emergency'].includes(classify(t).intent), t);
+});
+
+test('Twilio down for the first page: a later text starts a fresh page that is chased and can be answered', async () => {
+  for (const gap of [30, 180]) {
+    const { route, deps, texts, plus, sweep } = await moving(); const send = deps.staffSms.send;
+    deps.staffSms.send = async () => { throw new Error('x'); };
+    await textIn(route, 'my gum is swollen'); for (let m = 0; m < gap; m += 5) { plus(5); await sweep(); }
+    deps.staffSms.send = send; await textIn(route, 'the swelling is worse'); assert.equal(texts.length, 1);
+    plus(6); await sweep(); assert.equal(texts.length, 2, 'chased');
+    await textIn(route, '1', CELL); assert.match(texts.at(-1).body, /You have/); assert.ok((await deps.phi.getCall(RID)).page_acked_at);
+  }
+});
+
+test('the server stops between saving the page and sending it: the 5-minute job sends it, and chases it', async () => {
+  const { deps, texts, plus, sweep } = await moving();
+  await deps.phi.upsertCall('call_9', { office_id: OFFICE, follow_up_status: 'open', emergency_tier: 2 });
+  await deps.opsStore.claimPage('call_9#1', { office_id: OFFICE, retell_call_id: 'call_9', kind: 'urgent_dental', tier: 2, on_call: true, at: deps.now().toISOString(), phone: PATIENT });
+  plus(3); await Promise.all([sweep(), sweep()]); assert.equal(texts.length, 1); assert.match(texts[0].body, /0123/);
+  plus(5); await sweep(); assert.equal(texts.length, 2);
+});
+
+test('a page saved late, after its text went out, is not sent a second time', async () => {
+  const { route, deps, texts, plus, sweep } = await moving(); const real = deps.opsStore.claimPage;
+  deps.opsStore.claimPage = async (...a) => { await new Promise((r) => setTimeout(r, 1200)); return real(...a); };
+  await urgent(route); await new Promise((r) => setTimeout(r, 500));
+  await textIn(route, '1', CELL); const n = texts.length; plus(6); await sweep(); plus(10); await sweep(); assert.equal(texts.length, n);
+});
+
+test('a number left in switched-off settings or a former employee is a patient again', async () => {
+  const staff = [{ id: 's1', cognito_sub: 'x', email: 'x@x.test', phone: PATIENT, office_id: OFFICE, role: 'receptionist', active: false }];
+  const { route, texts } = await office({ staff, numbers: [{ number: DESK, events: ['emergency_call'] }], on_call: { enabled: false, transfer_number: PATIENT } });
+  await textIn(route, "I can't breathe"); assert.equal(texts.filter((t) => t.to === DESK && /urgent text/.test(t.body)).length, 1);
+});
+
+test('nobody answered and the reminders ran out: a new urgent text starts over', async () => {
+  const { route, texts, plus, sweep } = await moving();
+  await textIn(route, 'my gum is swollen'); for (let i = 0; i < 5; i++) { plus(5); await sweep(); }
+  assert.equal(texts.length, 3); await textIn(route, 'please someone, I am bleeding a lot'); assert.equal(texts.length, 4);
+  plus(6); await sweep(); assert.equal(texts.length, 5);
+});
+
+test('the database hangs: Ava still answers in time, in both on-call modes', async () => {
+  for (const mode of ['callback', 'transfer']) {
+    const { route, deps, texts } = await office({ on_call: { enabled: true, transfer_number: CELL, mode } }); const hang = () => new Promise(() => {});
+    for (const k of ['getCall', 'getRef', 'putRef', 'addMessage', 'upsertCall', 'addEvent']) deps.phi[k] = hang;
+    for (const k of ['listPages', 'claimPage', 'setPage', 'claimAlert']) deps.opsStore[k] = hang;
+    const t = Date.now(); const r = await urgent(route);
+    assert.ok(Date.now() - t < 5500, `${Date.now() - t} ms`); assert.equal(texts.length, 1); assert.equal(r.action, mode === 'transfer' ? 'transfer' : 'callback_promised');
+  }
+});
+
+test('connect mode reminders ask for a call back; a message is not promised a call when the page failed', async () => {
+  const a = await office({ on_call: { enabled: true, transfer_number: CELL, mode: 'transfer' } });
+  await urgent(a.route); await runHousekeeping({ deps: a.deps, now: later(CLOSED, 6) });
+  assert.match(a.texts[1].body, /STILL WAITING\. A patient needs an urgent call back/);
+  const b = await office({ now: OPEN, staff_transfer: { enabled: true, number: DESK }, staffSms: { sent: [], async send() { throw new Error('x'); } } });
+  await urgent(b.route); assert.match((await tool(b.route, 'take_message', { reason: 'callback', note: 'x' })).say, /Do not promise/);
 });

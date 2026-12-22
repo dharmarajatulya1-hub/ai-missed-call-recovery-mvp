@@ -79,7 +79,7 @@ function createOpsStore({ kv, prefix = 'svaraa-dental' }) {
     listPages: () => all('PAGE'),
     openPages: async () => (await all('PAGE')).filter((x) => !x.done_at),
     async claimPageStep(key, n, at) {
-      return !!(await kv.update(ITEMS, { pk: 'PAGE', sk: key }, { set: { [`step_${n}`]: at, step: n, last_sent_at: at }, condition: { notExists: `step_${n}` } }));
+      return !!(await kv.update(ITEMS, { pk: 'PAGE', sk: key }, { set: { [`step_${n}`]: at, ...(n === 'first' ? {} : { step: n }), last_sent_at: at }, condition: { notExists: `step_${n}` } }));
     },
 
     // ---- Alerts about patient texts ----

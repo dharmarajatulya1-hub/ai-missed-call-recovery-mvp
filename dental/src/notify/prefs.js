@@ -133,11 +133,15 @@ function textPhones(office, event, staff) {
   return list.length ? list : (recipientsForEvents({ dental: { notifications: { roles: {}, numbers: [] } } }, [event], staff).texts);
 }
 
-/** Every phone that belongs to the office's own people, so a text from one is never taken for a patient's. */
+/**
+ * Phones the office's own people use today, so a text from one is not taken for a patient's. Only what is switched on:
+ * a number left behind by a former employee may belong to a patient now.
+ */
 function staffNumbers(office, staff) {
-  const d = office?.dental || {};
-  return new Set([d.on_call?.transfer_number, d.staff_transfer?.number, d.office_transfer_number, ...(d.staff_text_alerts?.to || []),
-    ...(saved(office)?.numbers || []).map((n) => n.number), ...(staff || []).map((s) => s.phone)].map((n) => toE164(n)).filter(Boolean));
+  const d = office?.dental || {}; const s = saved(office);
+  return new Set([d.on_call?.enabled && d.on_call.transfer_number, d.staff_transfer?.enabled && d.staff_transfer.number, d.office_transfer_number,
+    ...(s ? (s.numbers || []).filter((n) => n.events?.length).map((n) => n.number) : d.staff_text_alerts?.enabled ? d.staff_text_alerts.to || [] : []),
+    ...(staff || []).filter((m) => m.active !== false).map((m) => m.phone)].map((n) => toE164(n)).filter(Boolean));
 }
 
 /** Events this role sees in the bell. */

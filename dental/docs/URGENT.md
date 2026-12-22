@@ -5,7 +5,7 @@ What Ava does when a caller needs a dentist today (tier 2):
 
 | | What happens |
 |---|---|
-| Open, front desk transfer on | Connects the caller to the front desk. If it does not connect, the on-call phone is texted. |
+| Open, front desk transfer on | Connects the caller to the front desk. If it does not connect, the on-call phone is texted. If the desk's voicemail picks up, that may count as connected: the call stays first on the dashboard's list, but nobody is texted. Check this on a real call. |
 | Open, transfer off | Texts the on-call phone. |
 | Closed, on-call set to "Text" | Texts the on-call phone. Ava promises a call back only if the text was accepted by Twilio. |
 | Closed, on-call set to "Connect" | Connects the caller to the on-call phone and texts it as well, because its voicemail looks like an answer to us. Reply 1 to stop the reminders. |
@@ -20,7 +20,7 @@ Nobody to text, or a text that fails, is an alert email at once (`page_failed`).
 - "1" takes the patient that phone was texted about last. We text back which one, and who still waits.
 - Only a person stops the reminders: a "1", or in the dashboard closing it, logging "reached" or texting the patient back.
   Assigning it, "no answer", or anything Ava does later in the call does not.
-- One page per call at a time. A new one goes out if it got worse, 15 minutes after someone took the last one, or after an hour.
+- One page per call at a time. A new one goes out if it got worse, when the reminders ran out, or 15 minutes after someone took the last one (sooner, they get "texted again").
 
 The text carries the number to call back and no name, reason or message. A phone number tied to a dental emergency is still
 patient information, so before real patients: sign Twilio's BAA, and only use phones the office has agreed to.
