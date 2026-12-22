@@ -66,6 +66,16 @@ function validateSettings(body) {
     if (d.on_call.transfer_number && !num) errors.push('on-call number must be a valid phone number');
     if (enabled && !num) errors.push('on-call needs a phone number to transfer to');
     dental.on_call = { enabled, ...(num ? { transfer_number: num } : {}) };
+    // After hours: 'callback' texts the on-call phone and rings it if nobody answers; 'transfer' connects the caller to it. Only when sent (see api.js).
+    if (d.on_call.mode != null) {
+      if (!['callback', 'transfer'].includes(d.on_call.mode)) errors.push('on-call: choose text or connect');
+      else dental.on_call.mode = d.on_call.mode;
+    }
+    if (d.on_call.callback_minutes != null) {
+      const m = Number(d.on_call.callback_minutes);
+      if (!Number.isInteger(m) || m < 10 || m > 120) errors.push('on-call: call back within 10 to 120 minutes');
+      else dental.on_call.callback_minutes = m;
+    }
   }
 
   // Texting switches (missed-call text-back, reminders). Off by default; Svaraa admins only (dashboard/api.js).
@@ -165,7 +175,8 @@ function settingsView(office) {
     id: office.id, name: office.name, timezone: office.timezone, booking_mode: office.booking_mode,
     business_hours: office.business_hours || {},
     dental: { ...pickText, ...pickLists, recording_enabled: d.recording_enabled !== false, weekly_summary: d.weekly_summary === true, default_language: d.default_language || 'en',
-      on_call: { enabled: !!d.on_call?.enabled, transfer_number: d.on_call?.transfer_number || '' },
+      on_call: { enabled: !!d.on_call?.enabled, transfer_number: d.on_call?.transfer_number || '',
+        mode: d.on_call?.mode === 'transfer' ? 'transfer' : 'callback', callback_minutes: d.on_call?.callback_minutes || 30 },
       staff_transfer: { enabled: !!d.staff_transfer?.enabled, number: d.staff_transfer?.number || d.office_transfer_number || '' },
       texting: { missed_call_textback: d.texting?.missed_call_textback === true, reminders: d.texting?.reminders === true, auto_reply: d.texting?.auto_reply === true,
         booking_confirmation: d.texting?.booking_confirmation === true },

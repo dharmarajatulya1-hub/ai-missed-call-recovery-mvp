@@ -21,7 +21,7 @@ export type Me = { email: string; offices: Office[]; is_admin: boolean; editable
 export type CallRow = {
   id: string; office_id: string; retell_call_id: string; direction: 'inbound' | 'outbound' | 'sms'; from_number: string | null; started_at: string;
   duration_seconds: number | null; caller_name: string | null; reason: string | null; intent: string | null; outcome: string | null;
-  emergency_tier: number | null; office_emailed?: boolean; summary: string | null; follow_up_status: FollowUp | null; follow_up_at: string | null; language: string | null;
+  emergency_tier: number | null; office_emailed?: boolean; paged_at?: string | null; page_acked_at?: string | null; summary: string | null; follow_up_status: FollowUp | null; follow_up_at: string | null; language: string | null;
   sentiment?: 'positive' | 'neutral' | 'negative' | null; campaign_name: string | null; campaign_type: string | null;
   assigned_to: string | null; assigned_at: string | null; callback_count: number | null; last_callback_at: string | null; last_callback_result: string | null;
   last_text_at?: string | null; last_text_out_at?: string | null; last_auto_reply_at?: string | null; ai_paused?: boolean | null;

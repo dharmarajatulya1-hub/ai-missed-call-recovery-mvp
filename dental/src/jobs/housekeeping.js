@@ -1,10 +1,11 @@
 /**
- * Every 5 minutes (after the outreach tick, or {"job":"housekeeping"}): stuck bookings, pause timers, recording
+ * Every 5 minutes (after the outreach tick, or {"job":"housekeeping"}): urgent pages nobody took, held text alerts, stuck bookings, pause timers, recording
  * cleanup, nightly jobs that never ran, and alerts still waiting to be emailed. Safe to run twice at once.
  */
 const { sweepStuck } = require('../booking/settle');
 const { sweepPauses } = require('../voice/pause');
 const { runCleanup } = require('./cleanup');
+const { sweepTextAlerts } = require('../sms/text-alerts');
 const { report } = require('../notify/ops');
 const log = require('../lib/log');
 
@@ -23,7 +24,8 @@ async function checkNightly({ deps, now }) {
 async function runHousekeeping({ deps, now = new Date() }) {
   const out = {};
   if (!deps.opsStore) return out;
-  for (const [name, fn] of [['bookings', sweepStuck], ['pauses', sweepPauses], ['nightly', checkNightly], ['cleanup', runCleanup]]) {
+  const sweepPages = async () => (deps.notifier?.sweep ? deps.notifier.sweep({ now }) : null);
+  for (const [name, fn] of [['pages', sweepPages], ['texts', sweepTextAlerts], ['bookings', sweepStuck], ['pauses', sweepPauses], ['nightly', checkNightly], ['cleanup', runCleanup]]) {
     try { out[name] = await fn({ deps, now }); }
     catch (e) { log.error('job failed', { reason: name, error_code: e.code || e.name }); await report(deps, 'job_failed', { code: `${name}_${e.code || e.name}` }); }
   }

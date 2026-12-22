@@ -70,7 +70,7 @@ async function sendStaffText({ office, call, text, user, deps, now = new Date() 
   const st = await textingState({ office, call, deps, now });
   if (!st.can_send) return { error: st.reason, status: 409 };
   const msg = await deliver({ office, call, body, kind: 'staff', by: user.email || user.staffId, deps, now });
-  await deps.phi.upsertCall(call.retell_call_id, { last_text_out_at: now.toISOString(), ai_paused: true });
+  await deps.phi.upsertCall(call.retell_call_id, { ai_paused: true, ...(msg.send_status === 'sent' ? { last_text_out_at: now.toISOString() } : {}) });
   if (msg.send_status === 'sent') {
     try { await deps.phi.logCallback(call.id, { result: 'texted', by: user.email }); } catch (e) { if (e.code !== 'unsupported') throw e; }
   }

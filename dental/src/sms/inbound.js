@@ -13,8 +13,11 @@
  *   second reply from us would double up.
  * - Anything else: attached to the caller's latest call at that office (or a new "Text message" thread when there
  *   is none), reopened as needing follow-up, and shown on the call in the dashboard. Emergency words flag it urgent
- *   (the phone flow's emergency_tier) whatever the settings. A reply goes out only from auto mode (src/sms/auto-reply.js,
+ *   (the phone flow's emergency_tier) and page the on-call phone, whatever the settings. The office's own people are
+ *   told that a text is waiting (src/sms/text-alerts.js). A reply goes out only from auto mode (src/sms/auto-reply.js,
  *   off by default) or from staff in the dashboard (src/sms/conversation.js); never in this webhook's TwiML.
+ * - From the office's own phones (on call, front desk, staff): a "1" answers an urgent page. Anything else is saved, but
+ *   alerts nobody and gets no automatic answer, or a phone with an auto-reply would set off its own next alert.
  * Message bodies are stored like other caller messages (same PHI tables, encrypted at rest) and never logged.
  */
 const crypto = require('node:crypto');
@@ -22,9 +25,12 @@ const { toE164 } = require('../lib/phone');
 const { isOptOutText } = require('../outbound/eligibility');
 const log = require('../lib/log');
 const { classify, maybeAutoReply } = require('./auto-reply');
+const { alertPatientText } = require('./text-alerts');
+const { staffNumbers } = require('../notify/prefs');
 
 const START_WORDS = ['start', 'unstop', 'yes'];
 const HELP_WORDS = ['help', 'info'];
+const ACK_PAGE = /^\s*(1|ok|okay|on it|got it|calling|calling now|mine)[\s.!]*$/i; // the on-call person answering an urgent page
 const MAX_BODY = 1600; // Twilio's own cap for a (multi-part) message
 const LOOKBACK_PAGES = 5; // up to 1,000 recent calls searched for the texter's number
 
@@ -73,8 +79,16 @@ async function handleIncomingSms({ params, deps, now = new Date() }) {
   const { phi, officeStore } = deps;
   const from = toE164(params.From); const to = toE164(params.To);
   if (!from || !to) return { action: 'ignored', reason: 'bad_number' };
+  if (ACK_PAGE.test(String(params.Body || '')) && deps.notifier?.ack) {
+    const mine = await deps.notifier.ack(from, now);
+    if (mine) return { action: 'page_acked', office_id: mine.office_id };
+  }
   const office = await officeStore.getByNumber(to);
   if (!office) { log.warn('sms to unknown number', { to_last4: to.slice(-4) }); return { action: 'ignored', reason: 'unknown_number' }; }
+
+  const staff = phi.listStaff ? await phi.listStaff(office.id).catch(() => []) : [];
+  const ours = staffNumbers(office, staff).has(from);
+  if (ours && ACK_PAGE.test(String(params.Body || ''))) return { action: 'page_ack_late', office_id: office.id }; // someone else already has it
 
   const kw = keyword(params);
   const call = await latestCallFrom(phi, office.id, from);
@@ -104,13 +118,19 @@ async function handleIncomingSms({ params, deps, now = new Date() }) {
   const media = Number(params.NumMedia) || 0;
   const text = String(params.Body || '').slice(0, MAX_BODY) + (media ? `${params.Body ? '\n' : ''}[${media} attachment${media === 1 ? '' : 's'} not shown]` : '');
   const triage = classify(params.Body);
-  const tier = triage.intent === 'emergency' ? 1 : triage.intent === 'urgent' ? 2 : null;
+  const tier = ours ? null : triage.intent === 'emergency' ? 1 : triage.intent === 'urgent' ? 2 : null;
   await phi.addMessage({ office_id: office.id, retell_call_id: rid, reason: 'text_reply', urgency: tier ? 'emergency' : 'normal', callback_number: from, note: text, created_at: at });
   const cur = call || (await phi.getCall(rid));
   await phi.upsertCall(rid, { follow_up_status: 'open', last_text_at: at,
     ...(tier && !(cur?.emergency_tier && cur.emergency_tier <= tier) ? { emergency_tier: tier } : {}) });
   if (sid) await phi.putRef(rid, `sms:${sid}`, '1');
   await phi.addEvent(rid, 'sms.reply', 'ok', { message_sid: sid, chars: text.length, ...(tier ? { tier } : {}) });
+
+  if (ours) return { action: 'reply_saved', office_id: office.id, retell_call_id: rid, auto: 'skipped', auto_reason: 'staff_phone' };
+
+  // Tell the office's own people first; the automatic answer (if any) can wait a second.
+  const saved = (await phi.getCall(rid)) || cur;
+  if (saved) await alertPatientText({ office, call: saved, tier, triage, phone: from, deps, now });
 
   let auto = { action: 'off' };
   try {

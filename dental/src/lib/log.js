@@ -15,7 +15,8 @@ const SAFE_KEYS = new Set(['event', 'call_id', 'agent_id', 'office_id', 'tool', 
 function log(level, msg, fields = {}) {
   const safe = {};
   for (const [k, v] of Object.entries(fields)) {
-    if (SAFE_KEYS.has(k)) safe[k] = v;
+    if (k === 'call_id') safe[k] = String(v ?? '').replace(/^(sms_.*_)\d*(\d{4})$/, '$1***$2'); // a text thread's id ends in the phone number
+    else if (SAFE_KEYS.has(k)) safe[k] = v;
     else if (k.endsWith('_phone') || k === 'phone') safe[k] = maskPhone(v);
   }
   if (process.env.DENTAL_SILENT === '1') return;

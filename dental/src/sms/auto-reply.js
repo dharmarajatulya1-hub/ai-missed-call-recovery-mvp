@@ -11,7 +11,7 @@
  * Hands off (one short "the team will get back to you", at most once per thread): anything about pain, symptoms,
  *           teeth or treatment, medication, costs, insurance, billing, complaints, anything unclear or long, and every
  *           text after 2 automatic answers in a thread.
- * Emergency words: the phone flow's urgent flag (emergency_tier, urgency) and its wording; the on-call page fires.
+ * Emergency words: the phone flow's urgent flag (emergency_tier, urgency) and its wording. The on-call page goes out whatever this setting is (text-alerts.js).
  * Never: advice, health details, a reply to STOP/START/HELP (handled before this), a reply to an opted-out number,
  *        a text outside 8 AM to 9 PM office time, or any automatic text once a staff member has texted in the thread.
  */
@@ -27,19 +27,45 @@ const DAY_LONG = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursd
 
 // Tier 1: the phone flow's "medical emergency" list.
 const EMERGENCY = [
-  /\b(can'?t|cannot|can not|trouble|hard to|difficulty|struggling to)\s+(breathe|breathing|swallow|swallowing)\b/,
+  /(?<!\b(?:no|without)\s)\b(can'?t|cannot|can not|couldn'?t|(not|isn'?t|barely) able to|unable to|barely|trouble|hard( time)?( to)?|difficulty|difficult to|struggling to|problems?)\s+(breath(e|ing)?|swallow(ing)?)\b/,
+  /\bthroat\b[^.?!]*\b(clos(ing|ed)|tight(ening)?)\b|\bshort(ness)? of breath\b|\bchest pains?\b/,
   /\bswell\w*\b[^.?!]*\b(eye|neck|throat|under (my|the) tongue)\b/,
   /\b(won'?t|wont|will not|doesn'?t|does not|not)\s+stop\s+bleeding\b|\bbleeding\s+(won'?t|wont|will not|doesn'?t|does not)\s+stop\b/,
   /\b(broken|broke|fractured)\s+(my\s+)?jaw\b|\bhead injury\b|\bhit (my|his|her) head\b|\bpassed out\b|\bfainted\b|\bunconscious\b/,
   /\ballergic reaction\b|\banaphyla/,
   /\bfever\b[^.?!]*\bswell|\bswell\w*\b[^.?!]*\bfever\b/,
-  /\b911\b/
+  /(?<![\d-])\b911\b(?![\d-])(?!\s+(\w+\s+){1,3}(st|street|ave|avenue|rd|road|dr|drive|ln|lane|blvd|way|ct|court|hwy|pl|place)\b)/,
+  // Spanish (accents are removed before matching)
+  /\b(no puedo|no puede|me cuesta|le cuesta|dificultad para|problemas para)\s+(respirar|tragar)\b/,
+  /\bhincha\w*\b[^.?!]*\b(ojos?|cuello|garganta|lengua)\b|\b(ojos?|cuello|garganta|lengua)\b[^.?!]*\bhincha\w*/,
+  /\bno (para|deja|paro) de sangrar\b|\breaccion alergica\b|\binconsciente\b|\b(me|se) desmay\w+/,
+  /\bmandibula (rota|fracturada|quebrada)\b|\bgolpe\w* (en )?la cabeza\b|\bfiebre\b[^.?!]*\bhincha|\bhincha\w*\b[^.?!]*\bfiebre\b/
 ];
 // Tier 2: needs a dentist soon. Flagged urgent and handed to the team.
 const URGENT = [
-  /\bknocked out\b|\btooth (fell|came) out\b/, /\b(severe|extreme|unbearable|excruciating|really bad|terrible|awful)\s+(tooth\s*)?(pain|ache|toothache)\b/,
-  /\babscess\b|\bpus\b/, /\bswollen\b|\bswelling\b/, /\b(broken|broke|cracked|chipped)\s+(a\s+|my\s+)?tooth\b/, /\bbleeding\b/,
-  /\bemergency\b|\burgent\b|\basap\b/
+  /\bknocked out\b|\bknocked (my|his|her|a|out)( front)? (tooth|teeth)\b|\b(tooth|teeth) (fell|came) out\b/, /\b(severe|extreme|unbearable|excruciating|really bad|terrible|awful)\s+(tooth\s*)?(pain|ache|toothache)\b/,
+  /\babscess\b|\bpus\b/, /\bswollen\b|\bswelling\b/, /\b(broken|broke|cracked|chipped)\s+(a\s+|my\s+)?tooth\b/, /\b(tooth|teeth)\b( \w+){0,2} (broke|broken|cracked|snapped)\b/, /\bbloody\b|\blots? of blood\b|\bblood everywhere\b/, /\b(face|cheek|jaw|gums?)\b[^.?!]*\b(puffed up|puffy|huge)\b/,
+  /\b(can'?t|cannot|unable to|able to) open my mouth\b|\bno puedo abrir la boca\b|\bthrobbing pain\b/, /\bbleeding\b/,
+  /\bemergency\b|\burgent(ly)?\b/,
+  /\b(tooth\w*|pain\w*|hurts?|ache|aching|seen|see (a|the|my) dentist)\b[^.?!]*\basap\b|\basap\b[^.?!]*\b(tooth\w*|pain\w*|hurts?)\b/,
+  /\b(pain|hurts?|hurting|ache|toothache)\b[^.?!]*\b(8|9|10|eight|nine|ten)\s*(out of|of)\s*(10|ten)\b|\bpain( (level|is|at|a|an|about|like|of|scale))*\s+(8|9|10)\s*\/\s*10\b|\bpain level( (is|at|a|an|about|of))* (8|9|10)\b/,
+  /\b(pain|tooth|teeth|jaw|gums?|mouth)\b[^.?!]*\bkilling me\b|\bkilling me\b[^.?!]*\b(pain|tooth|teeth|jaw|gums?|mouth)\b/,
+  /\b(so much|a lot of|lots of|extreme|severe|terrible|horrible|unbearable|bad|worst|agonizing|intense) pain\b|\bagony\b/,
+  /\b(hurts?|hurting) (so |really |very |too |pretty )*(bad(ly)?|much|a lot)\b|\bhurts? like (hell|crazy)\b/,
+  /\b(pain|hurts?|tooth\w*|ache)\b[^.?!]*\b(can'?t|cannot|couldn'?t) (sleep|eat|open my mouth|take it|stand it)\b|\b(can'?t|cannot|couldn'?t) (sleep|eat|open my mouth|take it|stand it)\b[^.?!]*\b(pain|hurts?|tooth\w*|ache)\b/,
+  // Spanish
+  /\bhincha(do|da|dos|das|zon)\b|\bsangra(ndo)?\b|\babsceso\b/,
+  /\b(cara|mejilla|mandibula|boca)\b[^.?!]*\binflamad[oa]\b/,
+  /\b(emergencia|urgente|urgencia)\b|\b(mucho|muchisimo|fuerte|horrible|insoportable|terrible) dolor\b/,
+  /\b(dolor|duelen?)\b[^.?!]*\b(mucho|muchisimo|fuerte|horrible|insoportable|terrible|severo|no aguanto|demasiado|un monton)\b|\bno aguanto (el|este) dolor\b/,
+  /\b(diente|muela)s? (rot[oa]|quebrad[oa]|partid[oa])s?\b|\bse (me|le) (rompio|quebro|partio|cayo|salio)\b[^.?!]*\b(diente|muela)\b/
+];
+// Said to calm us down, or about something else: taken out before looking for the urgent words, never the 911 ones.
+const CALM = [
+  /\b(not|isn'?t|no|non|nothing|without|sin|no es|no hay)[ -]+((an?|any|really|that|very|una?|more)\s+)*(urgent|emergency|swelling|swollen|bleeding|pus|fever|urgente|emergencia|urgencia|hinchazon|fiebre)\b(?!\s+(care|dentists?|dental|rooms?|line|numbers?|clinics?|offices?|services?|doctors?|appointments?|openings?|dentista|clinica))/g,
+  /\b(not (in|having|feeling)|no|without|sin|no tengo|no hay)\s+((any|a lot of|much|really|more|severe|extreme|terrible|bad|mucho|fuerte)\s+)*(pain|dolor)\b/g,
+  /\b(swelling|bleeding|swollen|hinchazon)\s+((has|have|had|is|was|it|all|finally|already|now|mostly)\s+)*((gone|went|going|go) (down|away)|stopped|better|gone|improved)\b(?![^.?!]*\b(again|but|back|then)\b)/g,
+  /\bemergency (contacts?|at (work|home|school|my job))\b|\b(family|work|personal) emergency\b|\burgent (came|come|has come) up\b|\burgent (meeting|errand|matter)\b/g
 ];
 // Not for automation: symptoms and treatment, medication, money, insurance, complaints, records.
 const SENSITIVE = /\b(pain|painful|hurts?|hurting|ache|aching|sore|sensitiv\w*|tooth|teeth|gums?|filling|crown|root canal|extraction|implant|braces|denture|infect\w*|fever|medicine|medication|meds|antibiotics?|prescri\w*|ibuprofen|advil|tylenol|motrin|pills?|numb\w*|x-?rays?|diagnos\w*|results?|cost|costs|price|prices|pricing|how much|fees?|charge[sd]?|bill|billing|invoice|pay|paid|payment|balance|insurance|insured|coverage|covered|cover|copay|co-pay|deductible|in-network|out-of-network|plan|complain\w*|refund|unhappy|upset|angry|rude|worst|lawyer|sue|records?|pregnan\w*|surgery|sedation|anesthe\w*)\b|\$/;
@@ -57,7 +83,7 @@ const BOOKING = {
   book: /\b(book|schedule|make|set up|get|need|want|like|request)\s+(an?\s+|my\s+|a new\s+|another\s+)?(appointment|appt|visit|cleaning|check-?up|exam)\b|\bcan i come in\b/
 };
 
-const norm = (t) => String(t || '').toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim();
+const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim();
 
 /**
  * Sort one text into what auto mode may do with it.
@@ -67,7 +93,8 @@ function classify(text) {
   const t = norm(text).replace(/\bteeth cleaning\b/g, 'cleaning');
   if (!t) return { intent: 'handoff', topics: [], booking: null, why: 'empty' };
   if (EMERGENCY.some((r) => r.test(t))) return { intent: 'emergency', topics: [], booking: null };
-  if (URGENT.some((r) => r.test(t))) return { intent: 'urgent', topics: [], booking: null };
+  const u = CALM.reduce((x, r) => x.replace(r, ' '), t);
+  if (URGENT.some((r) => r.test(u))) return { intent: 'urgent', topics: [], booking: null };
   if (SENSITIVE.test(t)) return { intent: 'handoff', topics: [], booking: null, why: 'sensitive' };
   if (t.length > MAX_LEN) return { intent: 'handoff', topics: [], booking: null, why: 'too_long' };
   if (ACK.test(t)) return { intent: 'ack', topics: [], booking: null };
@@ -167,7 +194,6 @@ async function maybeAutoReply({ office, call, triage, deps, now = new Date() }) 
   if (!texting(office).auto_reply) return { action: 'off' };
   const { phi } = deps;
   const thread = (await phi.getCall(call.retell_call_id)) || call;
-  if (triage.intent === 'emergency' && deps.notifier) await deps.notifier.page(office, { kind: 'urgent_text', callId: call.retell_call_id }); // no PHI in a page
   if (thread.ai_paused) return { action: 'skipped', reason: 'staff_replied' };
   const r = respond({ triage, office, now, answersSoFar: Number(thread.auto_reply_count) || 0 });
   if (r.kind === 'none') return { action: 'none' };

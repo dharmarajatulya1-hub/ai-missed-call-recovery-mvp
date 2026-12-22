@@ -12,3 +12,5 @@ Every 5 minutes `src/jobs/housekeeping.js` also flags bookings and changes the p
 back when a pause is over, runs the daily recording cleanup, and notices a nightly job that did not run. It runs after the outreach tick, and
 on its own rule once `deploy/safety-setup.sh` has been run. That script also adds the AWS alarms for when the Lambda itself is down, which
 code inside it cannot report.
+
+Urgent calls and patient texts that need a person at the office are a separate thing: see `URGENT.md`. `page_failed` and `page_unanswered` tell us when that did not work.

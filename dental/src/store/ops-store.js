@@ -1,5 +1,5 @@
 /**
- * Operational state (no patient names, numbers or messages, except the paused line's staff number):
+ * Operational state (no patient names or messages; the only patient numbers are call-back numbers on PAGE rows):
  * kept in the existing <prefix>-items table over the kv interface, so it needs no new table or permission.
  *
  *   OPSALERT    <kind>#<office>#<code>#<window>   alert de-dupe + send queue (ttl 2 days)
@@ -9,6 +9,8 @@
  *   JOBRUN      <job>                             last time a scheduled job finished
  *   PAUSELOCK   <office id>                       one pause / resume at a time: { owner, until }
  *   RINGING     <office id>#<caller key>          loop guard while Ava is paused (ttl)
+ *   PAGE        <call>#<n>                        an urgent page: who was texted, the number to call back, has anyone taken it (ttl)
+ *   TEXTALERT   <call>[#urgent]                   staff alert about a patient's text: quiet until, and is one still owed (ttl)
  *   OPSCONFIG   retention                         { ready: true } once deploy/safety-setup.sh set up the bucket rule
  */
 const crypto = require('node:crypto');
@@ -64,6 +66,33 @@ function createOpsStore({ kv, prefix = 'svaraa-dental' }) {
     getRinging: (key) => get('RINGING', key),
     listRinging: async (officeId, nowIso) => (await all('RINGING', ['sk', 'begins_with', `${officeId}#`])).filter((x) => x.until > nowIso),
     setRinging: (key, until, patch = {}) => set('RINGING', key, { until, ...patch, ttl: ttl(1) }),
+
+    // ---- Urgent pages ----
+    /** Null when this call claimed the page; otherwise the row that already holds it. */
+    async claimPage(key, row) {
+      const nonce = crypto.randomUUID();
+      const got = await kv.update(ITEMS, { pk: 'PAGE', sk: key }, { setIfMissing: { nonce, ...row, ttl: ttl(2) } });
+      return got?.nonce === nonce ? null : got;
+    },
+    setPage: (key, patch) => set('PAGE', key, patch),
+    pageTtl: () => ttl(2),
+    listPages: () => all('PAGE'),
+    openPages: async () => (await all('PAGE')).filter((x) => !x.done_at),
+    async claimPageStep(key, n, at) {
+      return !!(await kv.update(ITEMS, { pk: 'PAGE', sk: key }, { set: { [`step_${n}`]: at, ...(n === 'first' ? {} : { step: n }), last_sent_at: at }, condition: { notExists: `step_${n}` } }));
+    },
+
+    // ---- Alerts about patient texts ----
+    /** True when nobody was told about this thread in the last `ms`; then the quiet time starts now. */
+    async leaseTextAlert(key, row, nowMs, ms) {
+      return !!(await kv.update(ITEMS, { pk: 'TEXTALERT', sk: key }, { set: { ...row, until: nowMs + ms, due: null, ttl: ttl(3) }, condition: { before: ['until', nowMs] } }));
+    },
+    setTextAlert: (key, patch) => set('TEXTALERT', key, patch),
+    dueTextAlerts: async () => (await all('TEXTALERT')).filter((x) => x.due),
+    /** One runner per owed alert; a newer text in between (new due_at) keeps it owed. */
+    async takeTextAlert(key, dueAt, patch) {
+      return !!(await kv.update(ITEMS, { pk: 'TEXTALERT', sk: key }, { set: { ...patch, due_at: patch.due ? dueAt : 'taken' }, condition: { equals: ['due_at', dueAt] } }));
+    },
 
     // ---- Retention ----
     getRetention: (officeId) => get('RETENTION', officeId, { consistent: true }),

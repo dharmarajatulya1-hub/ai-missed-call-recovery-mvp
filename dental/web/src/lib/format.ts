@@ -60,7 +60,6 @@ export function outcomeGroup(c: CallRow): string {
   if (c.outcome === 'booked' || c.outcome === 'rescheduled') return 'Visit booked or moved';
   if (['requested', 'pending_confirmation', 'needs_review', 'callback_requested'].includes(c.outcome || '')) return 'Visit request taken';
   if (c.emergency_tier || c.intent === 'emergency') {
-    // Only what really happened: no on-call page is sent today (see urgentNote).
     if (c.outcome === 'transferred' || c.outcome === 'warm_transfer') return 'Urgent, transferred';
     if (Number(c.emergency_tier) === 1 || c.outcome === 'advised_er') return 'Urgent, sent to the ER';
     return 'Urgent, needs a call back';
@@ -133,12 +132,14 @@ export function downloadCallsCsv(rows: CallRow[], officeName: (id: string) => st
 }
 
 /**
- * The urgent-call banner, in true words. Svaraa does not page an on-call dentist yet (the pager is log-only), so it
- * never claims one was alerted; it says what Ava did, and whether the office's "new call" email went out.
+ * The urgent banner, in true words: what Ava did, whether someone was texted right away (paged_at is set only when a
+ * text really went out) and answered, and whether the office's "new call" email went out.
  */
-export function urgentNote(c: Pick<CallRow, 'emergency_tier' | 'outcome'>, emailed: boolean): string {
+export function urgentNote(c: Pick<CallRow, 'emergency_tier' | 'outcome' | 'paged_at' | 'page_acked_at' | 'direction'>, emailed: boolean): string {
+  const told = c.page_acked_at && c.page_acked_at >= (c.paged_at || '') ? 'The person we texted replied that they have it.' : c.paged_at ? 'Someone was texted right away and has not replied yet.' : 'Nobody was texted right away.';
+  if (c.direction === 'sms') return `The patient sent an urgent text. ${told} Call this patient now.`;
   const did = c.outcome === 'transferred' || c.outcome === 'warm_transfer' ? 'Ava transferred the call to the team.'
-    : Number(c.emergency_tier) === 1 || c.outcome === 'advised_er' ? 'Ava told the caller to call 911 or go to the nearest emergency room. Nobody was paged.'
-    : 'Nobody was paged during the call.';
+    : Number(c.emergency_tier) === 1 || c.outcome === 'advised_er' ? 'Ava told the caller to call 911 or go to the nearest emergency room. ' + told
+    : told;
   return `${did}${emailed ? ' The office was emailed about this call.' : ''} Call this patient back now.`;
 }
