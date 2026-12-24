@@ -181,6 +181,7 @@ function TopBar({ view, openPalette, go }: { view: View; openPalette: () => void
             <DropdownMenuContent align="end" className="w-[230px]">
               <DropdownMenuItem disabled={!next} onSelect={() => next && go('calls', next.id)}><PhoneCall /> Call back the next patient</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => go('insurance')}><ShieldCheck /> Check a patient's insurance</DropdownMenuItem>
+              {officePerms(office).has('manage_lab') && <DropdownMenuItem onSelect={() => go('lab')}><FlaskConical /> Open lab cases</DropdownMenuItem>}
               <DropdownMenuItem onSelect={() => go('outreach')}><Megaphone /> Upload a recall list</DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={openPalette}><CommandIcon /> Search everything</DropdownMenuItem>

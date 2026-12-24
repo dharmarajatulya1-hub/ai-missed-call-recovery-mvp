@@ -132,7 +132,8 @@ async function seedTeam() {
 // Made-up lab cases: fictional patients and labs, and a one-line PDF.
 async function seedLab() {
   const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
-  const api = async (method, path, body, token = 'dev') => JSON.parse((await route({ method, path, headers: token ? { authorization: `Bearer ${token}` } : {}, rawBody: body ? JSON.stringify(body) : '' })).body);
+  // One step per few milliseconds, so messages keep their order.
+  const api = async (method, path, body, token = 'dev') => (await new Promise((r) => setTimeout(r, 5)), JSON.parse((await route({ method, path, headers: token ? { authorization: `Bearer ${token}` } : {}, rawBody: body ? JSON.stringify(body) : '' })).body));
   const open = (f) => api('POST', '/api/lab/cases', { office_id: MAPLE, sample: true, ...f }).then((r) => r.case);
   const base = (c) => `/api/lab/cases/${MAPLE}/${c.id}`;
   const lab = { lab_name: 'Example Dental Lab', lab_email: 'cases@example.com', lab_phone: '(555) 555-0190' };

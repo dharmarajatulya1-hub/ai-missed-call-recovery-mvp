@@ -66,8 +66,9 @@ function CaseList({ go }: { go: Go }) {
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-semibold">{c.patient_name} <span className="font-normal text-muted-foreground">· {c.item}{c.teeth && `, ${c.teeth}`}</span></div>
                   <div className="truncate text-[13px] text-muted-foreground">{c.lab_name}</div>
+                  <div className="mt-1 flex flex-wrap gap-1.5 sm:hidden"><Pill tone={LAB_STATUS[c.status].tone}>{LAB_STATUS[c.status].label}</Pill>{c.unread && <Pill tone="amber" dot>New message</Pill>}</div>
                 </div>
-                {c.unread && <Pill tone="amber" dot>New message</Pill>}
+                {c.unread && <Pill tone="amber" dot className="hidden sm:inline-flex">New message</Pill>}
                 <span className={c.late ? 'flex-none text-[13px] font-medium text-red tabular' : 'flex-none text-[13px] text-muted-foreground tabular'}>{c.late ? `Late, due ${dueText(c.due_date)}` : c.due_date ? `Due ${dueText(c.due_date)}` : 'No due date'}</span>
                 <span className="hidden w-[150px] flex-none sm:block"><Pill tone={LAB_STATUS[c.status].tone}>{LAB_STATUS[c.status].label}</Pill></span>
               </button>
