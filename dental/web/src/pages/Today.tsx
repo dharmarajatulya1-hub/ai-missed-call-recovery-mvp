@@ -13,6 +13,7 @@ import { Empty, Initials, Pill } from '@/components/bits';
 import { BarRow, Card, Delta, IconChip, Spark, TOPIC_LABEL, hourLabel, money, pct, spanText, type ChipTone } from '@/components/dash';
 import { ago, callerName, fmtTime, isOpen, isUrgent, kindOf, reasonText, dayLabel } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { officePerms } from '@/lib/team-api';
 
 function hello() {
   const h = new Date().getHours();
@@ -24,14 +25,17 @@ export function TodayPage({ go }: { go: (v: View, id?: string | null) => void })
   const { office, calls, callsLoaded, aiName, range, me, pause } = useApp();
   const [o, setO] = React.useState<Overview | null>(null);
   const [err, setErr] = React.useState(false);
+  // Reports and performance numbers need "See reports and performance numbers" (off for front desk by default).
+  const insights = me.is_admin || officePerms(office).has('view_insights');
 
   React.useEffect(() => {
     setO(null); setErr(false);
+    if (!insights) return;
     const load = () => api.overview(office.id, range).then((r) => { setO(r); setErr(false); }).catch(() => setErr(true));
     load();
     const t = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 60000);
     return () => clearInterval(t);
-  }, [office.id, range]);
+  }, [office.id, range, insights]);
 
   const open = React.useMemo(() => calls.filter(isOpen).sort((a, b) => Number(isUrgent(b)) - Number(isUrgent(a)) || b.started_at.localeCompare(a.started_at)), [calls]);
   const urgent = open.filter(isUrgent);
@@ -47,7 +51,7 @@ export function TodayPage({ go }: { go: (v: View, id?: string | null) => void })
             <h2 className="mt-2 text-[26px] font-bold leading-tight tracking-tight md:text-[30px]">{hello()}</h2>
             <p className="mt-1 text-[15px] font-semibold text-white/90">{office.name} at a glance</p>
             <p className="mt-1 max-w-[520px] text-[13px] text-white/70">
-              How the office is doing. {o ? <>Showing {spanText(o)}, compared with the period before.</> : RANGE_LABEL[range] + '.'}
+              {!insights ? 'What needs the team now.' : <>How the office is doing. {o ? <>Showing {spanText(o)}, compared with the period before.</> : RANGE_LABEL[range] + '.'}</>}
             </p>
           </div>
           <div className="grid grid-cols-3 gap-2.5 lg:w-[480px]">
@@ -58,17 +62,17 @@ export function TodayPage({ go }: { go: (v: View, id?: string | null) => void })
         </div>
       </section>
 
-      {err && <div className="rounded-xl bg-amber-soft px-4 py-3 text-[13px] text-amber">Could not load the numbers. They will try again in a minute.</div>}
+      {insights && err && <div className="rounded-xl bg-amber-soft px-4 py-3 text-[13px] text-amber">Could not load the numbers. They will try again in a minute.</div>}
 
       {/* Eight numbers */}
-      <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-4">
+      {insights && <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-4">
         {TILES.map((t) => <Tile key={t.key} t={t} o={o} aiName={aiName} />)}
-      </div>
+      </div>}
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="min-w-0 space-y-4">
           <NeedsYou open={open} go={go} loaded={callsLoaded} values={o?.values} />
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+          {insights && <><div className="grid gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
             <CallsByHour o={o} aiName={aiName} />
             <Resolution o={o} aiName={aiName} />
           </div>
@@ -76,11 +80,11 @@ export function TodayPage({ go }: { go: (v: View, id?: string | null) => void })
             <Visits o={o} />
             <Topics o={o} />
             <Value o={o} aiName={aiName} />
-          </div>
+          </div></>}
         </div>
         <LiveFeed calls={calls} loaded={callsLoaded} go={go} aiName={aiName} />
       </div>
-      <p className="pb-4 text-xs text-faint">Dollar amounts are estimates from your visit values in Settings, not collected revenue or your practice system's production numbers.</p>
+      {insights && <p className="pb-4 text-xs text-faint">Dollar amounts are estimates from your visit values in Settings, not collected revenue or your practice system's production numbers.</p>}
     </div>
   );
 }

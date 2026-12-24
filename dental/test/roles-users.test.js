@@ -171,3 +171,24 @@ test('booking confirmation text: off by default, test numbers only, once', async
   assert.equal(sent.length, 1);
   assert.match(sent[0].body, /^Test Dental: You're booked for Thursday, Jan 14(,| at) 10:00 AM\. To change it, call \(555\) 555-0100\. Reply STOP/);
 });
+
+test('insights: owners, managers and dentists see numbers; front desk and billing do not; saved roles get the default', async () => {
+  const { route, deps } = app();
+  for (const t of ['owner', 'mgr', 'doc']) assert.equal((await get(route, `/api/overview?office_id=${OFFICE}`, t)).status, 200, t);
+  for (const t of ['desk', 'bill']) {
+    assert.equal((await get(route, `/api/overview?office_id=${OFFICE}`, t)).status, 403, t);
+    assert.equal((await get(route, `/api/revenue?office_id=${OFFICE}`, t)).status, 403, t);
+    assert.equal((await get(route, '/api/revenue', t)).status, 403, t);
+  }
+  assert.ok(!(await get(route, '/api/me', 'desk')).json.offices[0].perms.includes('view_insights'));
+  // An office that saved its matrix before the permission existed: dentist keeps the new default, receptionist stays off.
+  await deps.officeStore.updateSettings(OFFICE, { dental: { roles: { matrix: { dentist: ['view_calls'], receptionist: ['view_calls', 'manage_appointments'] } } } });
+  assert.equal((await get(route, `/api/overview?office_id=${OFFICE}`, 'doc')).status, 200);
+  assert.equal((await get(route, `/api/overview?office_id=${OFFICE}`, 'desk')).status, 403);
+  // Turning it on for receptionists in Settings > Roles works, and the choice sticks after the save.
+  const team = (await get(route, `/api/offices/${OFFICE}/team`, 'owner')).json;
+  const m = { ...team.matrix, receptionist: [...team.matrix.receptionist, 'view_insights'], dentist: ['view_calls'] };
+  assert.equal((await put(route, `/api/offices/${OFFICE}/roles`, 'owner', { matrix: m })).status, 200);
+  assert.equal((await get(route, `/api/overview?office_id=${OFFICE}`, 'desk')).status, 200);
+  assert.equal((await get(route, `/api/overview?office_id=${OFFICE}`, 'doc')).status, 403, 'unticked after the new permission was known');
+});

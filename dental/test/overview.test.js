@@ -85,7 +85,7 @@ test('computeOverview: today is bucketed by hour', () => {
 
 test('GET /api/overview: signed-in staff, own office only', async () => {
   const { makeApp, tool, OFFICE, ES_OFFICE } = require('./helpers');
-  const STAFF = [{ id: '11111111-1111-4111-8111-111111111111', cognito_sub: 'desk-a', email: 'a@x.test', office_id: OFFICE, role: 'front_desk' }];
+  const STAFF = [{ id: '11111111-1111-4111-8111-111111111111', cognito_sub: 'desk-a', email: 'a@x.test', office_id: OFFICE, role: 'office_manager' }]; // front desk can't see numbers (roles-users.test.js)
   const { route, deps } = makeApp({ staff: STAFF, verifyToken: async (t) => (t === 'desk-a' ? { sub: t } : null) });
   await tool(route, 'escalate_emergency', { tier: 2, summary: 'Knocked out tooth', patient_name: 'Sam Lee' }, { callId: 'c_em' });
   await deps.phi.upsertCall('c_em', { started_at: new Date(Date.now() - 3600000).toISOString() });

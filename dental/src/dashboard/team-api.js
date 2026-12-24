@@ -118,7 +118,7 @@ function createTeamApi(deps) {
       const b = body(); if (!b) return json(400, { error: 'bad_json' });
       const v = validateMatrix(b);
       if (!v.ok) return json(400, { error: 'invalid', errors: v.errors });
-      const saved = await officeStore.updateSettings(officeId, { dental: { roles: { matrix: { ...roleMatrix(office), ...v.value }, updated_by: user.email, updated_at: new Date().toISOString() } } });
+      const saved = await officeStore.updateSettings(officeId, { dental: { roles: { matrix: { ...roleMatrix(office), ...v.value }, known: PERMS, updated_by: user.email, updated_at: new Date().toISOString() } } });
       await audit(user, 'update_roles', 'office', officeId, req, officeId);
       return json(200, { matrix: roleMatrix(saved) });
     }

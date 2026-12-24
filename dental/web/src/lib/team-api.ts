@@ -10,7 +10,7 @@ async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T>
   return res.json();
 }
 
-export type Perm = 'view_calls' | 'play_recordings' | 'manage_appointments' | 'change_ai' | 'launch_campaigns' | 'view_billing' | 'manage_users';
+export type Perm = 'view_calls' | 'play_recordings' | 'manage_appointments' | 'view_insights' | 'change_ai' | 'launch_campaigns' | 'view_billing' | 'manage_users';
 export type RoleKey = 'practice_owner' | 'office_manager' | 'receptionist' | 'dentist' | 'billing_staff';
 /** /api/me office with the role fields the server adds. */
 export type RoleOffice = Office & { role_label?: string; perms?: Perm[]; in_app?: string[] };
