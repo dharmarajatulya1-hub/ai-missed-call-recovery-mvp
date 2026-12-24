@@ -516,7 +516,9 @@ function createDashboard(deps) {
     if (req.method === 'GET' && path === '/api/revenue') {
       const q = parseQuery(req.path);
       if (q.office_id && !officeIds.includes(q.office_id)) return json(403, { error: 'forbidden' });
-      const ids = q.office_id ? [q.office_id] : officeIds;
+      if (q.office_id && !can(user, q.office_id, 'view_insights')) return json(403, DENIED);
+      const ids = (q.office_id ? [q.office_id] : officeIds).filter((id) => can(user, id, 'view_insights'));
+      if (!ids.length) return json(403, DENIED);
       const days = Math.min(Math.max(Number(q.days) || 30, 1), 365);
       const now = deps.now ? deps.now() : new Date();
       const since = new Date(now.getTime() - days * 86400000).toISOString();
@@ -540,6 +542,7 @@ function createDashboard(deps) {
       const q = parseQuery(req.path);
       const officeId = q.office_id || officeIds[0];
       if (!officeId || !officeIds.includes(officeId)) return json(403, { error: 'forbidden' });
+      if (!can(user, officeId, 'view_insights')) return json(403, DENIED); // Reports and Command Center numbers
       const range = RANGES.includes(q.range) ? q.range : '7d';
       const office = await deps.officeStore.getById(officeId);
       if (!office) return json(404, { error: 'not_found' });

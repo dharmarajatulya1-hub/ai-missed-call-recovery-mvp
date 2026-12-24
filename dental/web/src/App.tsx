@@ -69,6 +69,8 @@ function Shell() {
   const openCount = calls.filter(isOpen).length;
   const counts: Partial<Record<View, number>> = { calls: openCount };
   const isOwner = officePerms(office).has('manage_users') || me.is_admin;
+  const insights = officePerms(office).has('view_insights') || me.is_admin;
+  const nav = NAV.filter((n) => insights || n.view !== 'reports');
 
   React.useEffect(() => {
     const on = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); } };
@@ -79,7 +81,7 @@ function Shell() {
   const lastCall = calls[0]?.started_at;
   const page = view === 'calls' ? <CallsPage id={id} go={go} />
     : view === 'agent' ? <AgentPage go={go} />
-    : view === 'reports' ? <ReportsPage />
+    : view === 'reports' ? (insights ? <ReportsPage /> : <TodayPage go={go} />)
     : view === 'appointments' ? <AppointmentsPage />
     : view === 'patients' ? <PatientsPage />
     : view === 'workflows' ? <WorkflowsPage />
@@ -97,7 +99,7 @@ function Shell() {
       <aside className="hidden w-[248px] flex-none flex-col bg-sidebar px-3 py-4 text-sidebar-foreground md:flex">
         <div className="mb-4 flex items-center justify-between px-2"><Logo onDark /><span className="rounded-md bg-white/10 px-1.5 text-[11px] font-semibold text-white/80">Dental</span></div>
         <nav className="flex flex-col gap-0.5" aria-label="Dashboard sections">
-          {NAV.map(({ view: v, icon: Icon, demo }) => (
+          {nav.map(({ view: v, icon: Icon, demo }) => (
             <NavItem key={v} active={view === v} onClick={() => go(v)} icon={<Icon className="size-4" />} label={VIEWS[v]} count={counts[v]} demo={demo} />
           ))}
           <div className="mt-4 px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-white/45">Manage</div>
@@ -129,7 +131,7 @@ function Shell() {
 
       {/* Bottom nav (phone) */}
       <nav className="fixed inset-x-0 bottom-0 z-40 flex h-14 border-t bg-sidebar md:hidden">
-        {NAV.filter((n) => ['today', 'calls', 'appointments', 'reports'].includes(n.view)).concat({ view: 'settings' as View, icon: SettingsIcon }).map(({ view: v, icon: Icon }) => (
+        {nav.filter((n) => ['today', 'calls', 'appointments', 'reports'].includes(n.view)).concat({ view: 'settings' as View, icon: SettingsIcon }).map(({ view: v, icon: Icon }) => (
           <button key={v} onClick={() => go(v)} className={cn('relative flex flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium', view === v ? 'text-white' : 'text-white/55')}>
             <Icon className="size-[18px]" />{VIEWS[v]}
             {!!counts[v] && <span className="absolute right-[22%] top-1.5 rounded-full bg-amber px-1 text-[10px] font-bold leading-4 text-white">{counts[v]}</span>}
@@ -137,7 +139,7 @@ function Shell() {
         ))}
       </nav>
 
-      <Palette open={palette} setOpen={setPalette} go={go} isOwner={isOwner} />
+      <Palette open={palette} setOpen={setPalette} go={go} isOwner={isOwner} insights={insights} />
     </div>
   );
 }
@@ -252,7 +254,7 @@ function UserMenu({ compact }: { compact?: boolean }) {
   );
 }
 
-function Palette({ open, setOpen, go, isOwner }: { open: boolean; setOpen: (o: boolean) => void; go: (v: View, id?: string | null) => void; isOwner: boolean }) {
+function Palette({ open, setOpen, go, isOwner, insights }: { open: boolean; setOpen: (o: boolean) => void; go: (v: View, id?: string | null) => void; isOwner: boolean; insights: boolean }) {
   const { calls, setDark, dark } = useApp();
   const run = (fn: () => void) => { setOpen(false); fn(); };
   const todo = calls.filter(isOpen).slice(0, 6);
@@ -262,7 +264,7 @@ function Palette({ open, setOpen, go, isOwner }: { open: boolean; setOpen: (o: b
       <CommandList>
         <CommandEmpty>Nothing found.</CommandEmpty>
         <CommandGroup heading="Go to">
-          {(['today', 'calls', 'agent', 'appointments', 'patients', 'reports', 'outreach', 'insurance', 'workflows', 'integrations', 'settings'] as View[]).map((v) => <CommandItem key={v} onSelect={() => run(() => go(v))}>{VIEWS[v]}</CommandItem>)}
+          {(['today', 'calls', 'agent', 'appointments', 'patients', 'reports', 'outreach', 'insurance', 'workflows', 'integrations', 'settings'] as View[]).filter((v) => insights || v !== 'reports').map((v) => <CommandItem key={v} onSelect={() => run(() => go(v))}>{VIEWS[v]}</CommandItem>)}
         </CommandGroup>
         {todo.length > 0 && (
           <CommandGroup heading="Waiting on you">

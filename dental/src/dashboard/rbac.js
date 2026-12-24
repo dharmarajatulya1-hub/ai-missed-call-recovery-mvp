@@ -17,11 +17,15 @@ const ROLE_LABEL = {
 };
 const LEGACY = { owner: 'practice_owner', front_desk: 'receptionist', staff: 'receptionist' };
 
-const PERMS = ['view_calls', 'play_recordings', 'manage_appointments', 'change_ai', 'launch_campaigns', 'view_billing', 'manage_users'];
+const PERMS = ['view_calls', 'play_recordings', 'manage_appointments', 'view_insights', 'change_ai', 'launch_campaigns', 'view_billing', 'manage_users'];
+// Permissions that existed before an office first saved its matrix. A permission added later (view_insights, Dec 2026)
+// takes the role's default until the office saves the Roles tab again (saves record `known`).
+const ORIGINAL = ['view_calls', 'play_recordings', 'manage_appointments', 'change_ai', 'launch_campaigns', 'view_billing', 'manage_users'];
 const PERM_LABEL = {
   view_calls: 'View calls and transcripts',
   play_recordings: 'Play and download recordings',
   manage_appointments: 'Book and change appointments',
+  view_insights: 'See reports and performance numbers',
   change_ai: 'Change the AI agent',
   launch_campaigns: 'Launch campaigns',
   view_billing: 'See billing conversations',
@@ -32,7 +36,7 @@ const DEFAULTS = {
   practice_owner: ALL,
   office_manager: ALL.filter((p) => p !== 'manage_users'),
   receptionist: ['view_calls', 'manage_appointments'],
-  dentist: ['view_calls'],
+  dentist: ['view_calls', 'view_insights'],
   billing_staff: ['view_billing']
 };
 const LOCKED = { practice_owner: ['manage_users'] }; // can't be unticked
@@ -45,9 +49,12 @@ function normRole(r) {
 /** The office's matrix: { role: [perms] } for every role (defaults filled in). */
 function roleMatrix(office) {
   const saved = office?.dental?.roles?.matrix || {};
+  const known = Array.isArray(office?.dental?.roles?.known) ? office.dental.roles.known : ORIGINAL;
   const out = {};
   for (const role of ROLES) {
-    const list = Array.isArray(saved[role]) ? saved[role].filter((p) => PERMS.includes(p)) : DEFAULTS[role];
+    const list = Array.isArray(saved[role])
+      ? [...saved[role].filter((p) => PERMS.includes(p)), ...DEFAULTS[role].filter((p) => !known.includes(p))]
+      : DEFAULTS[role];
     out[role] = [...new Set([...list, ...(LOCKED[role] || [])])].sort((a, b) => PERMS.indexOf(a) - PERMS.indexOf(b));
   }
   return out;
