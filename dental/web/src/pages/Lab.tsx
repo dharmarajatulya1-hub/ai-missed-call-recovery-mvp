@@ -242,8 +242,8 @@ function ShareCard({ c, onCase }: { c: LabCase; onCase: (c: LabCase) => void }) 
           <DialogHeader><DialogTitle>Send this to {c.lab_name}</DialogTitle><DialogDescription>Send the link, then give the code by phone. Both are shown only once. If you lose them, make a new link.</DialogDescription></DialogHeader>
           {made && (
             <div className="min-w-0 space-y-4">
-              <label className="block space-y-1.5 text-[13px]"><span className="text-muted-foreground">Link</span>
-                <span className="flex gap-2"><Input readOnly value={made.link} onFocus={(e) => e.target.select()} /><Button type="button" variant="outline" onClick={() => copy(made.link, 'Link')}><Copy /> Copy</Button></span></label>
+              <div className="space-y-1.5 text-[13px]"><span className="text-muted-foreground">Link</span>
+                <span className="flex gap-2"><Input aria-label="Link" readOnly value={made.link} onFocus={(e) => e.target.select()} /><Button type="button" variant="outline" onClick={() => copy(made.link, 'Link')}><Copy /> Copy</Button></span></div>
               <div className="text-[13px]"><span className="text-muted-foreground">Code</span><div className="mt-1 text-[28px] font-bold tracking-[0.2em] tabular">{made.code}</div></div>
               <DialogFooter><Button asChild variant="outline"><a href={mail(made.link)}><Mail /> Email the link</a></Button><Button onClick={() => setMade(null)}>Done</Button></DialogFooter>
             </div>

@@ -95,7 +95,7 @@ function createLabApi(deps) {
   function caseView(c, today) {
     const { share_id: _s, share_expires_at, share_created_at, share_created_by, lab_opened_at, office_seen_at: _o, ...rest } = c;
     return { ...rest, unread: isUnread(c), late: isLate(c, today),
-      share: { on: linkOn(c), made: !!c.share_id, expires_at: share_expires_at || null, created_at: share_created_at || null, created_by: share_created_by || null, opened_at: lab_opened_at || null } };
+      share: { on: linkOn(c), made: !!share_created_at, expires_at: share_expires_at || null, created_at: share_created_at || null, created_by: share_created_by || null, opened_at: lab_opened_at || null } };
   }
   function readBody(req) {
     try { const b = JSON.parse(req.rawBody || '{}'); return b && typeof b === 'object' && !Array.isArray(b) ? b : null; } catch { return null; }
