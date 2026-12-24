@@ -20,6 +20,8 @@ const { MockNexHealth } = require('./nexhealth/mock');
 const { createTwilioSender, createMemorySender } = require('./sms/texting');
 const { NexHealthClient } = require('./nexhealth/client');
 const { handleNexHealthEvent } = require('./router');
+const { createLabStore } = require('./store/lab-store');
+const { createLabFiles, createMemoryLabFiles } = require('./store/lab-files');
 const { createOpsStore } = require('./store/ops-store');
 const { createOps } = require('./notify/ops');
 const { createPager } = require('./notify/page');
@@ -155,6 +157,8 @@ function createApp(env = process.env, overrides = {}) {
   }
   // Error alerts, stuck bookings, pause and cleanup state. Not on the legacy Postgres path.
   if (opsKv) {
+    deps.labStore = createLabStore({ kv: opsKv, prefix: opsPrefix });
+    deps.labFiles = overrides.labFiles || (env.DENTAL_MOCKS === '1' ? createMemoryLabFiles() : createLabFiles(env));
     deps.opsStore = createOpsStore({ kv: opsKv, prefix: opsPrefix });
     deps.ops = createOps({ env, store: deps.opsStore, phi: deps.phi, officeStore: deps.officeStore, alerter: deps.alerter, now: deps.now });
   }

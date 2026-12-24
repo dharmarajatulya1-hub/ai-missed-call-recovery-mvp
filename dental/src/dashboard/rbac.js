@@ -17,8 +17,8 @@ const ROLE_LABEL = {
 };
 const LEGACY = { owner: 'practice_owner', front_desk: 'receptionist', staff: 'receptionist' };
 
-const PERMS = ['view_calls', 'play_recordings', 'manage_appointments', 'view_insights', 'change_ai', 'launch_campaigns', 'view_billing', 'manage_users'];
-// Permissions that existed before an office first saved its matrix. A permission added later (view_insights, Dec 2026)
+const PERMS = ['view_calls', 'play_recordings', 'manage_appointments', 'view_insights', 'manage_lab', 'change_ai', 'launch_campaigns', 'view_billing', 'manage_users'];
+// Permissions that existed before an office first saved its matrix. A permission added later (view_insights and manage_lab, Dec 2026)
 // takes the role's default until the office saves the Roles tab again (saves record `known`).
 const ORIGINAL = ['view_calls', 'play_recordings', 'manage_appointments', 'change_ai', 'launch_campaigns', 'view_billing', 'manage_users'];
 const PERM_LABEL = {
@@ -26,6 +26,7 @@ const PERM_LABEL = {
   play_recordings: 'Play and download recordings',
   manage_appointments: 'Book and change appointments',
   view_insights: 'See reports and performance numbers',
+  manage_lab: 'Manage lab cases and patient files',
   change_ai: 'Change the AI agent',
   launch_campaigns: 'Launch campaigns',
   view_billing: 'See billing conversations',
@@ -36,7 +37,7 @@ const DEFAULTS = {
   practice_owner: ALL,
   office_manager: ALL.filter((p) => p !== 'manage_users'),
   receptionist: ['view_calls', 'manage_appointments'],
-  dentist: ['view_calls', 'view_insights'],
+  dentist: ['view_calls', 'view_insights', 'manage_lab'],
   billing_staff: ['view_billing']
 };
 const LOCKED = { practice_owner: ['manage_users'] }; // can't be unticked
