@@ -20,7 +20,7 @@ export type LabFields = { patient_name: string; lab_name: string; lab_email: str
 export type LabCase = LabFields & {
   id: string; office_id: string; status: LabStatus; status_by?: 'office' | 'lab'; sample: boolean; created_at: string; created_by: string; updated_at: string;
   unread: boolean; late: boolean;
-  share: { on: boolean; made: boolean; expires_at: string | null; created_at: string | null; created_by: string | null; opened_at: string | null };
+  share: { on: boolean; locked: boolean; made: boolean; expires_at: string | null; created_at: string | null; created_by: string | null; opened_at: string | null };
 };
 export type LabFile = { id: string; name: string; type: string; size: number; at: string; by?: string };
 export type LabMessage = { id: string; from: 'office' | 'lab'; by?: string; text: string; at: string };
@@ -47,7 +47,7 @@ export const labApi = {
   create: (office: string, f: LabFields, sample: boolean) => call<{ case: LabCase }>('/api/lab/cases', 'POST', { ...f, office_id: office, sample }),
   get: (c: Ref) => call<LabDetail>(one(c)),
   version: (c: Ref) => call<{ updated_at: string }>(`${one(c)}/version`),
-  save: (c: Ref, f: LabFields) => call<{ case: LabCase }>(one(c), 'PUT', f),
+  save: (c: Ref, f: LabFields, sample: boolean) => call<{ case: LabCase; link_ended: boolean }>(one(c), 'PUT', { ...f, sample }),
   status: (c: Ref, status: LabStatus) => call<{ case: LabCase }>(`${one(c)}/status`, 'POST', { status }),
   addFile: async (c: Ref, file: File) => call<{ file: LabFile }>(`${one(c)}/files`, 'POST', { name: file.name, data: await base64(file) }),
   removeFile: (c: Ref, id: string) => call<{ ok: true }>(`${one(c)}/files/${id}/remove`, 'POST', {}),
@@ -88,7 +88,7 @@ export const FILE_MAX = 4 * 1024 * 1024;
 const ERR: Record<string, string> = {
   sample_only: 'Only sample patients can be added for now.', bad_file: 'Could not read that file.', bad_file_type: 'Use a PDF, JPG or PNG file.', file_too_big: 'Files can be up to 4 MB.',
   too_many_files: 'A case can hold 20 files.', files_unavailable: 'File storage is not available right now.', file_not_saved: 'The file was not saved. Try again.',
-  case_closed: 'This case is finished. Change its status first.', bad_text: 'Messages can be up to 2,000 characters.', too_many_messages: 'This case has reached its message limit.', already_back: 'The office already has this case back.'
+  case_closed: 'This case is finished. Change its status first.', bad_text: 'Messages can be up to 2,000 characters.', too_many_messages: 'This case has reached its message limit.', already_back: 'The office already has this case back.', changed: 'The office just changed this case. Here is the latest.'
 };
 export function labError(e: unknown) {
   const b = (e instanceof ApiError ? e.body : null) as { error?: string; errors?: string[] } | null;

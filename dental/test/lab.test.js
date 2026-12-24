@@ -4,6 +4,8 @@ const { makeApp, OFFICE, ES_OFFICE } = require('./helpers');
 const { fileType } = require('../src/dashboard/lab-api');
 const { roleMatrix } = require('../src/dashboard/rbac');
 const { createLabFiles } = require('../src/store/lab-files');
+const { createLabStore } = require('../src/store/lab-store');
+const { runHousekeeping } = require('../src/jobs/housekeeping');
 
 const staff = () => [
   { id: 'owner', cognito_sub: 'owner', email: 'o@x.test', name: 'Dr. Owner', office_id: OFFICE, role: 'owner' },
@@ -198,7 +200,82 @@ test('audit: both sides are recorded, without names, file names or message text'
   const rows = (await deps.phi.listAccess({ days: 30, limit: 500 })).filter((r) => r.target_type === 'lab_case');
   const actions = rows.map((r) => r.action);
   for (const a of ['create_lab_case', 'add_lab_file', 'share_lab_case', 'lab_opened_case', 'lab_viewed_case', 'lab_viewed_file', 'lab_sent_message', 'view_lab_file']) assert.ok(actions.includes(a), a);
+  assert.ok(rows.some((r) => r.action === 'lab_viewed_file' && r.target_id.endsWith(`/${f.id}`)), 'says which file');
   assert.ok(!/Sample Patient|chart\.pdf|hello there/.test(JSON.stringify(rows)) && !JSON.stringify(rows).includes(lab.token));
   const log = (await get(`/api/offices/${OFFICE}/audit?days=30`)).json.entries;
   assert.equal(log.find((e) => e.action === 'lab_viewed_file').who, 'Outside lab');
+});
+
+test('sharing: an ended link stays dead when the case is reopened', async () => {
+  const { post, get, open, share } = setup();
+  for (const end of ['done', 'cancelled']) {
+    const base = await open(); const s = await share(base);
+    await post(`${base}/status`, { status: end }); await post(`${base}/status`, { status: 'received' });
+    assert.equal((await get('/api/lab-share/case', s.session)).status, 410, end);
+    assert.equal((await post('/api/lab-share/open', { token: s.token, code: s.code }, null)).status, 410);
+    assert.equal((await get(base)).json.case.share.on, false);
+  }
+});
+
+test('sharing: changing the lab shuts the old one out, and its messages keep its name', async () => {
+  const { call, post, get, open, share } = setup();
+  const base = await open(); const a = await share(base);
+  await post('/api/lab-share/messages', { text: 'From A' }, a.session);
+  const same = await call('PUT', base, 'owner', { ...FIELDS, shade: 'A3' });
+  assert.equal(same.json.link_ended, false); assert.equal((await get('/api/lab-share/case', a.session)).status, 200, 'other edits keep the link');
+  const r = await call('PUT', base, 'owner', { ...FIELDS, lab_name: 'Lab B' });
+  assert.equal(r.json.link_ended, true); assert.equal(r.json.case.share.on, false);
+  assert.equal((await get('/api/lab-share/case', a.session)).status, 410);
+  const b = await share(base);
+  assert.equal((await get(base)).json.messages[0].by, 'Example Lab');
+  assert.equal((await get('/api/lab-share/case', b.session)).json.messages[0].by, 'Example Lab');
+});
+
+test('lab: a new patient name needs the sample mark again', async () => {
+  const { call, get, open } = setup();
+  const base = await open(); const { sample: _s, ...noMark } = FIELDS;
+  assert.equal((await call('PUT', base, 'owner', { ...noMark, patient_name: 'Real Person' })).json.error, 'sample_only');
+  assert.equal((await get(base)).json.case.patient_name, 'Sample Patient');
+  assert.equal((await call('PUT', base, 'owner', { ...noMark, shade: 'B1' })).status, 200, 'other fields do not');
+  assert.equal((await call('PUT', base, 'owner', { ...FIELDS, patient_name: 'Sample Two' })).status, 200);
+});
+
+test('sharing: a late click by the lab does not undo what the office set', async () => {
+  const { post, get, open, share, deps } = setup();
+  const base = await open(); const { session } = await share(base);
+  const real = deps.labStore.patchCaseIf; let raced = false;
+  deps.labStore.patchCaseIf = async (...a) => { if (!raced) { raced = true; await post(`${base}/status`, { status: 'done' }); } return real(...a); };
+  assert.equal((await post('/api/lab-share/status', { status: 'shipped' }, session)).json.error, 'changed');
+  assert.ok(raced); assert.equal((await get(base)).json.case.status, 'done');
+});
+
+test('sharing: the office sees a locked link, and a new link clears it', async () => {
+  const { post, get, open, share } = setup();
+  const base = await open(); const s = (await post(`${base}/share`)).json;
+  const wrong = s.code === '000000' ? '111111' : '000000';
+  const before = (await get(`${base}/version`)).json.updated_at;
+  for (let i = 0; i < 5; i++) await post('/api/lab-share/open', { token: s.token, code: wrong }, null);
+  assert.equal((await get(base)).json.case.share.locked, true);
+  assert.notEqual((await get(`${base}/version`)).json.updated_at, before, 'an open page notices');
+  await share(base); assert.equal((await get(base)).json.case.share.locked, false);
+});
+
+test('files: one that could not be marked for deletion is tried again by housekeeping', async () => {
+  let down = true; const marked = [];
+  const labFiles = { save: async ({ fileId }) => `k/${fileId}`, url: () => '/x', expire: async (k) => { if (down) throw new Error('denied'); marked.push(k); } };
+  const { post, open, deps } = setup({ labFiles });
+  const base = await open(); const f = (await post(`${base}/files`, { name: 'x.pdf', data: PDF })).json.file;
+  assert.equal((await post(`${base}/files/${f.id}/remove`)).status, 200);
+  assert.deepEqual((await runHousekeeping({ deps })).lab_files, { marked: 0, waiting: 1 });
+  down = false;
+  assert.deepEqual((await runHousekeeping({ deps })).lab_files, { marked: 1, waiting: 0 });
+  assert.deepEqual(marked, [`k/${f.id}`]);
+  assert.deepEqual((await runHousekeeping({ deps })).lab_files, { marked: 0, waiting: 0 });
+});
+
+test('storage: lists of files and messages are read consistently', async () => {
+  const seen = [];
+  const store = createLabStore({ kv: { query: async (_t, q) => { seen.push(q.consistent); return { items: [] }; } } });
+  await store.listFiles('c'); await store.listMessages('c'); await store.listCases('o');
+  assert.deepEqual(seen, [true, true, true]);
 });

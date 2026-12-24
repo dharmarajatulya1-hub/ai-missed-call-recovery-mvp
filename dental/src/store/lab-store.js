@@ -5,6 +5,7 @@
  *   LABFILE#<case id>     <file id>          one attached file (the bytes are in S3, see lab-files.js); removed_at hides it
  *   LABMSG#<case id>      <time>#<id>        one message; from: 'office' | 'lab'. Never edited or deleted
  *   LABSHARE              <sha256 of token>  a link given to the outside lab. The link itself is never stored
+ *   LABEXPIRE             <storage key>      a removed file whose stored copy still has to be marked for deletion
  *
  * PHI: case, file name and message rows hold patient details. LABSHARE rows do not.
  */
@@ -13,10 +14,10 @@ const crypto = require('node:crypto');
 function createLabStore({ kv, prefix = 'svaraa-dental' }) {
   const ITEMS = `${prefix}-items`;
   const strip = (row) => { if (!row) return null; const { pk: _pk, sk: _sk, ...rest } = row; return rest; };
-  async function all(pk) {
+  async function all(pk, filter) {
     const out = []; let startKey;
     do {
-      const page = await kv.query(ITEMS, { pk: ['pk', pk], startKey });
+      const page = await kv.query(ITEMS, { pk: ['pk', pk], filter, startKey, consistent: true });
       out.push(...page.items.map(strip)); startKey = page.lastKey;
     } while (startKey);
     return out;
@@ -33,11 +34,17 @@ function createLabStore({ kv, prefix = 'svaraa-dental' }) {
     getCase: async (officeId, id) => strip(await kv.get(ITEMS, caseKey(officeId, id), { consistent: true })),
     /** Only for a case that was just read: an update would otherwise create the row. */
     patchCase: async (officeId, id, patch) => strip(await kv.update(ITEMS, caseKey(officeId, id), { set: patch })),
+    /** The same, but only while one field still has the value that was read. null = it changed meanwhile, nothing written. */
+    patchCaseIf: async (officeId, id, equals, patch) => strip(await kv.update(ITEMS, caseKey(officeId, id), { set: patch, condition: { equals } })),
 
     async addFile(caseId, file) { await kv.put(ITEMS, { pk: `LABFILE#${caseId}`, sk: file.id, ...file }); return file; },
     listFiles: async (caseId) => (await all(`LABFILE#${caseId}`)).filter((f) => !f.removed_at).sort((a, b) => a.at.localeCompare(b.at)),
     getFile: async (caseId, id) => { const f = strip(await kv.get(ITEMS, { pk: `LABFILE#${caseId}`, sk: id }, { consistent: true })); return f && !f.removed_at ? f : null; },
     removeFile: (caseId, id, { by, at }) => kv.update(ITEMS, { pk: `LABFILE#${caseId}`, sk: id }, { set: { removed_at: at, removed_by: by } }),
+    /** Stored copies to mark for deletion. Kept until it worked; jobs/housekeeping.js tries again. */
+    queueExpire: (key, at) => kv.put(ITEMS, { pk: 'LABEXPIRE', sk: key, state: 'pending', at }),
+    listExpire: async () => (await kv.query(ITEMS, { pk: ['pk', 'LABEXPIRE'], filter: ['state', 'pending'] })).items.map((r) => r.sk),
+    expireDone: (key, now) => kv.update(ITEMS, { pk: 'LABEXPIRE', sk: key }, { set: { state: 'done', ttl: Math.floor(now.getTime() / 1000) + 30 * 86400 } }),
 
     async addMessage(caseId, { from, by, text, at }) {
       const msg = { id: crypto.randomUUID(), from, by, text, at };

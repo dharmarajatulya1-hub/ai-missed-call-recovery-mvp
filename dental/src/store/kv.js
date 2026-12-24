@@ -11,9 +11,9 @@
  *   get(table, key, { consistent })                  -> same, but never an older copy
  *   update(table, key, { set, setIfMissing, condition }) -> item | null (null when the condition fails)
  *       condition: { notExists: attr } on an existing row | { before: [attr, v] } attr missing or < v | { equals: [attr, v] }
- *   query(table, { index, pk: [attr, val], sk: [attr, op, val], desc, limit, filter: [attr, val], startKey })
+ *   query(table, { index, pk: [attr, val], sk: [attr, op, val], desc, limit, filter: [attr, val], startKey, consistent })
  *                                                    -> { items, lastKey }
- *       op is one of '=', '<', '>=', 'begins_with'
+ *       op is one of '=', '<', '>=', 'begins_with'. consistent: never an older copy (not possible with an index)
  *   scan(table, { attrs, since: [attr, isoValue], startKey }) -> { items, lastKey }
  *       full-table read limited to `attrs` (projection), rows with attr >= isoValue.
  *       Admin analytics only; fine at pilot volume, add a GSI before it isn't.
@@ -67,7 +67,7 @@ function createDynamoKv({ region, client } = {}) {
         throw e;
       }
     },
-    async query(table, { index, pk, sk, desc, limit, filter, startKey }) {
+    async query(table, { index, pk, sk, desc, limit, filter, startKey, consistent }) {
       const { QueryCommand } = sdk();
       const names = { '#pk': pk[0] }; const values = { ':pk': pk[1] };
       let kc = '#pk = :pk';
@@ -78,6 +78,7 @@ function createDynamoKv({ region, client } = {}) {
       const params = { TableName: table, IndexName: index, KeyConditionExpression: kc, ExpressionAttributeNames: names,
         ExpressionAttributeValues: values, ScanIndexForward: !desc, Limit: limit, ExclusiveStartKey: startKey };
       if (filter) { names['#f'] = filter[0]; values[':f'] = filter[1]; params.FilterExpression = '#f = :f'; }
+      if (consistent && !index) params.ConsistentRead = true;
       const out = await doc.send(new QueryCommand(params));
       return { items: out.Items || [], lastKey: out.LastEvaluatedKey };
     },

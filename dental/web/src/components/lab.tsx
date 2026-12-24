@@ -61,7 +61,7 @@ export function Messages({ messages, mine, names, onSend, placeholder }: {
           return (
             <div key={m.id} className={cn('max-w-[85%]', own && 'ml-auto')}>
               <div className={cn('whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-[14px]', own ? 'bg-brand-soft' : 'bg-tile shadow-[inset_0_0_0_1px_var(--border)]')}>{m.text}</div>
-              <div className={cn('mt-1 text-[11.5px] text-faint', own && 'text-right')}>{names[m.from]}{own && m.by ? ` · ${m.by.split('@')[0]}` : ''} · {fmtWhen(m.at)}</div>
+              <div className={cn('mt-1 text-[11.5px] text-faint', own && 'text-right')}>{m.from === 'lab' ? m.by || names.lab : names.office}{own && m.from === 'office' && m.by ? ` · ${m.by.split('@')[0]}` : ''} · {fmtWhen(m.at)}</div>
             </div>
           );
         })}

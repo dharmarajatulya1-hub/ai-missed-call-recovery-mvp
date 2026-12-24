@@ -19,12 +19,15 @@ const token = () => location.hash.slice(1);
 const saved = () => { try { const s = JSON.parse(sessionStorage.getItem(KEY) || 'null'); return s?.token === token() ? (s.session as string) : null; } catch { return null; } };
 
 export function LabGuest() {
+  const [link, setLink] = React.useState(token);
   const [session, setSession] = React.useState(saved);
   const [closed, setClosed] = React.useState(false);
   const leave = React.useCallback(() => { sessionStorage.removeItem(KEY); setSession(null); }, []);
-  React.useEffect(() => { document.title = 'Lab case · Svaraa'; const on = () => { setClosed(false); setSession(saved()); }; addEventListener('hashchange', on); return () => removeEventListener('hashchange', on); }, []);
+  React.useEffect(() => { document.title = 'Lab case · Svaraa'; const on = () => { setLink(token()); setClosed(false); setSession(saved()); }; addEventListener('hashchange', on); return () => removeEventListener('hashchange', on); }, []);
   React.useEffect(() => {
-    let last = Date.now(); const on = () => { last = Date.now(); };
+    let last = Date.now();
+    // Checked before the clock restarts, so waking a computer that slept does not keep the case open.
+    const on = () => { if (Date.now() - last > IDLE_MS) leave(); last = Date.now(); };
     const evs = ['pointerdown', 'keydown', 'scroll', 'mousemove', 'touchstart'];
     evs.forEach((e) => addEventListener(e, on, { passive: true, capture: true }));
     const t = setInterval(() => { if (Date.now() - last > IDLE_MS) leave(); }, 30000);
@@ -33,9 +36,9 @@ export function LabGuest() {
   return (
     <ToastProvider>
       <main className="min-h-full bg-ground">
-        {closed || !token() ? <Note title="This link is not active">Ask the dental office to send you a new one.</Note>
+        {closed || !link ? <Note title="This link is not active">Ask the dental office to send you a new one.</Note>
           : session ? <Case session={session} onEnd={leave} onClosed={() => { leave(); setClosed(true); }} />
-            : <CodeForm onOpen={(s) => { sessionStorage.setItem(KEY, JSON.stringify({ token: token(), session: s })); setSession(s); }} onClosed={() => setClosed(true)} />}
+            : <CodeForm key={link} onOpen={(s) => { sessionStorage.setItem(KEY, JSON.stringify({ token: token(), session: s })); setSession(s); }} onClosed={() => setClosed(true)} />}
       </main>
     </ToastProvider>
   );
@@ -83,16 +86,17 @@ function Case({ session, onEnd, onClosed }: { session: string; onEnd: () => void
     const st = e instanceof ApiError ? e.status : 0;
     if (st === 410) onClosed(); else if (st === 401) onEnd(); else toast(labError(e), { error: true });
   };
-  const load = React.useCallback(() => guestApi.get(session).then(setD).catch(failed), [session]);
+  const [stuck, setStuck] = React.useState(false);
+  const load = React.useCallback(() => guestApi.get(session).then((x) => { setD(x); setStuck(false); }).catch((e) => { setStuck(true); failed(e); }), [session]);
   React.useEffect(() => { load(); }, [load]);
   useFresh(session, d?.case.updated_at, () => guestApi.version(session), load);
-  if (!d) return null;
+  if (!d) return stuck ? <Note title="Could not load the case"><Button variant="outline" size="sm" className="mt-3" onClick={() => { setStuck(false); load(); }}>Try again</Button></Note> : null;
   const c = d.case;
   return (
     <div className="mx-auto max-w-[1100px] space-y-4 px-4 py-6 md:px-8">
       <div className="flex items-center gap-3 text-[13px] text-muted-foreground"><span className="min-w-0 flex-1 truncate">Lab case from <b className="text-foreground">{d.office.name}</b></span><Button variant="ghost" size="sm" onClick={onEnd}>Close case</Button></div>
       <PageHead title={c.patient_name} sub={`${c.item}${c.teeth ? `, ${c.teeth}` : ''}`} tag={<><Pill tone={LAB_STATUS[c.status].tone}>{LAB_STATUS[c.status].label}</Pill>{c.sample && <Pill outline>Sample patient</Pill>}</>}>
-        {d.can_set.map((s) => <Button key={s} size="sm" variant="outline" onClick={() => guestApi.status(session, s).then(load).catch(failed)}>{SET_LABEL[s]}</Button>)}
+        {d.can_set.map((s) => <Button key={s} size="sm" variant="outline" onClick={() => guestApi.status(session, s).catch(failed).then(load)}>{SET_LABEL[s]}</Button>)}
       </PageHead>
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <div className="space-y-4">

@@ -6,6 +6,7 @@
  * The key starts with recordings/ because that is the only prefix the Lambda role may read or write.
  */
 const { presignS3Get } = require('../lib/s3-presign');
+const log = require('../lib/log');
 
 const URL_SECONDS = 300;
 const labKey = ({ officeId, caseId, fileId }) => `recordings/${officeId}/lab/${caseId}/${fileId}`;
@@ -50,4 +51,18 @@ function createMemoryLabFiles() {
   };
 }
 
-module.exports = { createLabFiles, createMemoryLabFiles };
+/** Marks one removed file for deletion. When that fails it stays queued for sweepLabFiles. */
+async function expireLabFile({ labStore, labFiles }, key, now) {
+  try { await labFiles.expire(key); await labStore.expireDone(key, now); return true; }
+  catch (e) { log.warn('lab file not marked for deletion', { error_code: e.code || e.name }); return false; }
+}
+
+/** Housekeeping, every 5 minutes: removed files whose stored copy could not be marked before. */
+async function sweepLabFiles({ deps, now }) {
+  if (!deps.labStore?.listExpire || !deps.labFiles) return { marked: 0, waiting: 0 };
+  const out = { marked: 0, waiting: 0 };
+  for (const key of await deps.labStore.listExpire()) out[(await expireLabFile(deps, key, now)) ? 'marked' : 'waiting']++;
+  return out;
+}
+
+module.exports = { createLabFiles, createMemoryLabFiles, expireLabFile, sweepLabFiles };

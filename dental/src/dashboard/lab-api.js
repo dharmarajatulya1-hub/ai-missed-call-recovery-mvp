@@ -7,7 +7,7 @@
  *   POST /api/lab/cases                     { office_id, sample, ...fields }  open a case
  *   GET  /api/lab/cases/:office/:id         one case with files, messages and the state of its link
  *   GET  .../version                        { updated_at }, so an open page can tell when to reload
- *   PUT  /api/lab/cases/:office/:id         change the fields
+ *   PUT  /api/lab/cases/:office/:id         change the fields; a different lab name turns the link off
  *   POST .../status                         { status }
  *   POST .../files                          { name, data: base64 }  PDF, JPG or PNG up to 4 MB
  *   GET  .../files/:file                    { url } works for 5 minutes
@@ -17,7 +17,7 @@
  *   POST .../share/stop                     turns the link off
  *
  * Lab side. No account: the link plus the 6-digit code the office gives them. One link opens one case, nothing else.
- *   POST /api/lab-share/open                { token, code } -> { session }  5 wrong codes lock the link
+ *   POST /api/lab-share/open                { token, code } -> { session }  5 wrong codes in a row lock the link
  *   GET  /api/lab-share/case, /version, /files/:file     POST /api/lab-share/messages, /status
  *   (Authorization: Bearer <session>, good for 8 hours or until the office turns the link off)
  *
@@ -27,6 +27,7 @@
  */
 const crypto = require('node:crypto');
 const { localDate } = require('../lib/time');
+const { expireLabFile } = require('../store/lab-files');
 const log = require('../lib/log');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -86,6 +87,7 @@ function createLabApi(deps) {
   const samplesOnly = env.LAB_REAL_PATIENTS !== '1';
   const isUnread = (c) => !!c.lab_message_at && c.lab_message_at > (c.office_seen_at || '');
   const isLate = (c, today) => !!c.due_date && c.due_date < today && AT_LAB.includes(c.status);
+  // Finishing a case or changing its lab clears share_id, so an old link never comes back to life.
   const linkOn = (c) => !!c.share_id && c.share_expires_at > iso() && !CLOSED.includes(c.status);
 
   async function todayAt(officeId) {
@@ -93,9 +95,9 @@ function createLabApi(deps) {
   }
   /** The case as the office sees it. The link's id stays on the server. */
   function caseView(c, today) {
-    const { share_id: _s, share_expires_at, share_created_at, share_created_by, lab_opened_at, office_seen_at: _o, ...rest } = c;
+    const { share_id: _s, share_expires_at, share_created_at, share_created_by, share_locked_at, lab_opened_at, office_seen_at: _o, ...rest } = c;
     return { ...rest, unread: isUnread(c), late: isLate(c, today),
-      share: { on: linkOn(c), made: !!share_created_at, expires_at: share_expires_at || null, created_at: share_created_at || null, created_by: share_created_by || null, opened_at: lab_opened_at || null } };
+      share: { on: linkOn(c), locked: linkOn(c) && !!share_locked_at, made: !!share_created_at, expires_at: share_expires_at || null, created_at: share_created_at || null, created_by: share_created_by || null, opened_at: lab_opened_at || null } };
   }
   function readBody(req) {
     try { const b = JSON.parse(req.rawBody || '{}'); return b && typeof b === 'object' && !Array.isArray(b) ? b : null; } catch { return null; }
@@ -135,7 +137,7 @@ function createLabApi(deps) {
     if (!can(user, officeId, 'manage_lab')) return denied();
     const c = UUID.test(id) ? await store.getCase(officeId, id) : null;
     if (!c) return json(404, { error: 'not_found' });
-    const record = (action) => audit(user, action, 'lab_case', id, req, officeId);
+    const record = (action, fileId) => audit(user, action, 'lab_case', fileId ? `${id}/${fileId}` : id, req, officeId);
     const patch = async (p) => caseView(await store.patchCase(officeId, id, { ...p, updated_at: iso() }), await todayAt(officeId));
 
     if (req.method === 'GET' && sub === 'version' && !arg) return json(200, { updated_at: c.updated_at });
@@ -154,7 +156,7 @@ function createLabApi(deps) {
       if (!f) return json(404, { error: 'not_found' });
       const url = labFiles?.url(f.key, now());
       if (!url) return json(503, { error: 'files_unavailable' });
-      await record('view_lab_file');
+      await record('view_lab_file', arg);
       return json(200, { url });
     }
 
@@ -162,9 +164,12 @@ function createLabApi(deps) {
       const b = readBody(req); if (!b) return json(400, { error: 'bad_json' });
       const v = validateCase(b);
       if (!v.ok) return json(400, { error: 'invalid', errors: v.errors });
-      const view = await patch(v.value);
+      if (samplesOnly && v.value.patient_name !== c.patient_name && b.sample !== true) return json(400, { error: 'sample_only' });
+      const ended = v.value.lab_name !== c.lab_name && !!c.share_id;
+      const view = await patch({ ...v.value, ...(ended ? { share_id: null } : {}) });
       await record('update_lab_case');
-      return json(200, { case: view });
+      if (ended) await record('stop_lab_share');
+      return json(200, { case: view, link_ended: ended });
     }
     if (req.method !== 'POST' || !sub) return json(405, { error: 'method_not_allowed' });
 
@@ -172,9 +177,10 @@ function createLabApi(deps) {
       const f = UUID.test(arg) ? await store.getFile(id, arg) : null;
       if (!f) return json(404, { error: 'not_found' });
       await store.removeFile(id, arg, { by: user.email, at: iso() });
-      try { await labFiles?.expire(f.key); } catch (e) { log.warn('lab file not marked for deletion', { error_code: e.code || e.name }); }
+      await store.queueExpire(f.key, iso());
+      if (labFiles) await expireLabFile({ labStore: store, labFiles }, f.key, now());
       await patch({});
-      await record('remove_lab_file');
+      await record('remove_lab_file', arg);
       return json(200, { ok: true });
     }
 
@@ -194,7 +200,7 @@ function createLabApi(deps) {
       const expires = new Date(now().getTime() + LINK_DAYS * 86400000);
       await store.createShare(hash, { office_id: officeId, case_id: id, secret, code_hash: hmac(secret, `code:${code}`), created_at: iso(),
         expires_at: expires.toISOString(), ttl: Math.floor(expires.getTime() / 1000) + 30 * 86400 });
-      const view = await patch({ share_id: hash, share_expires_at: expires.toISOString(), share_created_at: iso(), share_created_by: user.email, lab_opened_at: null,
+      const view = await patch({ share_id: hash, share_expires_at: expires.toISOString(), share_created_at: iso(), share_created_by: user.email, share_locked_at: null, lab_opened_at: null,
         ...(c.status === 'to_send' ? { status: 'sent' } : {}) });
       await record('share_lab_case');
       return json(200, { case: view, token, code });
@@ -204,7 +210,7 @@ function createLabApi(deps) {
 
     if (sub === 'status') {
       if (!STATUSES.includes(b.status)) return json(400, { error: 'bad_status' });
-      const view = await patch({ status: b.status, status_by: 'office' });
+      const view = await patch({ status: b.status, status_by: 'office', ...(CLOSED.includes(b.status) ? { share_id: null } : {}) });
       await record(`lab_status:${b.status}`);
       return json(200, { case: view });
     }
@@ -234,7 +240,7 @@ function createLabApi(deps) {
       catch (e) { log.error('lab file not saved', { office_id: officeId, error_code: e.code || e.name }); return json(502, { error: 'file_not_saved' }); }
       const f = await store.addFile(id, { id: fileId, name, type, size: body.length, key, by: user.email, at: iso() });
       await patch({});
-      await record('add_lab_file');
+      await record('add_lab_file', fileId);
       return json(200, { file: fileView(f) });
     }
     return json(404, { error: 'not_found' });
@@ -252,7 +258,7 @@ function createLabApi(deps) {
   async function guest(req, path, { json, header }) {
     if (!store) return json(501, { error: 'not_supported' });
     const closed = () => json(410, { error: 'link_closed' });
-    const record = (hash, c, action) => phi.logAccess({ actor: `lab:${hash.slice(0, 12)}`, action, target_type: 'lab_case', target_id: c.id, office_id: c.office_id,
+    const record = (hash, c, action, fileId) => phi.logAccess({ actor: `lab:${hash.slice(0, 12)}`, action, target_type: 'lab_case', target_id: fileId ? `${c.id}/${fileId}` : c.id, office_id: c.office_id,
       ip: header(req.headers, 'x-forwarded-for')?.split(',')[0] });
 
     if (path === '/api/lab-share/open') {
@@ -266,12 +272,13 @@ function createLabApi(deps) {
       if (!(await store.claimTry(hash, got.share.tries))) return json(429, { error: 'try_again' });
       if (!same(got.share.code_hash, hmac(got.share.secret, `code:${b.code}`))) {
         const left = MAX_TRIES - got.share.tries - 1;
+        if (!left) await store.patchCaseIf(got.c.office_id, got.c.id, ['share_id', hash], { share_locked_at: iso(), updated_at: iso() });
         await record(hash, got.c, 'lab_wrong_code');
         return json(left ? 401 : 423, { error: left ? 'wrong_code' : 'locked', left });
       }
       await store.clearTries(hash);
       const exp = now().getTime() + SESSION_HOURS * 3600000;
-      await store.patchCase(got.c.office_id, got.c.id, { lab_opened_at: iso() });
+      await store.patchCaseIf(got.c.office_id, got.c.id, ['share_id', hash], { lab_opened_at: iso() });
       await record(hash, got.c, 'lab_opened_case');
       return json(200, { session: `${hash}.${exp}.${hmac(got.share.secret, `session:${hash}.${exp}`)}` });
     }
@@ -296,7 +303,7 @@ function createLabApi(deps) {
         case: { patient_name: c.patient_name, lab_name: c.lab_name, item: c.item, teeth: c.teeth, shade: c.shade, instructions: c.instructions, due_date: c.due_date,
           status: c.status, sample: !!c.sample, updated_at: c.updated_at },
         files: files.map(({ id, name, type, size, at }) => ({ id, name, type, size, at })),
-        messages: messages.map(({ id, from, text, at }) => ({ id, from, text, at })),
+        messages: messages.map(({ id, from, by, text, at }) => ({ id, from, text, at, ...(from === 'lab' ? { by } : {}) })), // by: the lab's name at the time
         can_set: LAB_CAN_SET_FROM.includes(c.status) ? LAB_CAN_SET.filter((x) => x !== c.status) : []
       });
     }
@@ -307,7 +314,7 @@ function createLabApi(deps) {
       if (!f) return json(404, { error: 'not_found' });
       const url = labFiles?.url(f.key, now());
       if (!url) return json(503, { error: 'files_unavailable' });
-      await record(hash, c, 'lab_viewed_file');
+      await record(hash, c, 'lab_viewed_file', f.id);
       return json(200, { url });
     }
 
@@ -325,7 +332,8 @@ function createLabApi(deps) {
       const status = readBody(req)?.status;
       if (!LAB_CAN_SET.includes(status)) return json(400, { error: 'bad_status' });
       if (!LAB_CAN_SET_FROM.includes(c.status)) return json(409, { error: 'already_back' });
-      await patch({ status, status_by: 'lab' });
+      // Only if the office has not changed it since: a late click here must not undo "Finished".
+      if (!(await store.patchCaseIf(c.office_id, c.id, ['status', c.status], { status, status_by: 'lab', updated_at: iso() }))) return json(409, { error: 'changed' });
       await record(hash, c, `lab_set_status:${status}`);
       return json(200, { status });
     }

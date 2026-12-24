@@ -91,11 +91,17 @@ function CaseForm({ title, start, samplesOnly, labs = [], onSave, onClose }: {
   const [busy, setBusy] = React.useState(false);
   const known = [...new Map([...labs].sort((a, b) => a.created_at.localeCompare(b.created_at)).map((c) => [c.lab_name, c])).values()];
   const set = (k: keyof LabFields) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }));
-  // Picking a lab used before fills in its email and phone.
+  // Picking a lab used before fills in its email and phone. Changing to another lab takes them out again, so nothing goes to the wrong one.
   const setLab = (e: { target: { value: string } }) => {
     const l = known.find((c) => c.lab_name === e.target.value);
-    setF((x) => ({ ...x, lab_name: e.target.value, ...(l ? { lab_email: l.lab_email, lab_phone: l.lab_phone } : {}) }));
+    setF((x) => {
+      const was = known.find((c) => c.lab_name === x.lab_name);
+      const contacts = l ? { lab_email: l.lab_email, lab_phone: l.lab_phone }
+        : was ? { lab_email: x.lab_email === was.lab_email ? '' : x.lab_email, lab_phone: x.lab_phone === was.lab_phone ? '' : x.lab_phone } : {};
+      return { ...x, lab_name: e.target.value, ...contacts };
+    });
   };
+  const askSample = !!samplesOnly && (!start.patient_name || f.patient_name.trim() !== start.patient_name);
   const field = (k: keyof LabFields, label: string, props: React.ComponentProps<typeof Input> = {}) => (
     <label className="block space-y-1.5 text-[13px]"><span className="text-muted-foreground">{label}</span><Input value={f[k]} onChange={set(k)} {...props} /></label>
   );
@@ -121,9 +127,9 @@ function CaseForm({ title, start, samplesOnly, labs = [], onSave, onClose }: {
           <datalist id="lab-items">{ITEMS.map((x) => <option key={x} value={x} />)}</datalist>
           <datalist id="lab-names">{known.map((c) => <option key={c.lab_name} value={c.lab_name} />)}</datalist>
           <label className="block space-y-1.5 text-[13px]"><span className="text-muted-foreground">Instructions for the lab</span><Textarea rows={4} maxLength={2000} value={f.instructions} onChange={set('instructions')} /></label>
-          {samplesOnly && <label className="flex items-start gap-2 text-[13.5px]"><Checkbox className="mt-0.5" checked={sample} onCheckedChange={(v) => setSample(v === true)} /><span>This is a sample patient, not a real person.</span></label>}
+          {askSample && <label className="flex items-start gap-2 text-[13.5px]"><Checkbox className="mt-0.5" checked={sample} onCheckedChange={(v) => setSample(v === true)} /><span>This is a sample patient, not a real person.</span></label>}
           {err && <p role="alert" className="text-[13px] text-red">{err}</p>}
-          <DialogFooter><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" disabled={busy || (samplesOnly && !sample)}>Save</Button></DialogFooter>
+          <DialogFooter><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" disabled={busy || (askSample && !sample)}>Save</Button></DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
@@ -136,19 +142,23 @@ function CasePage({ id, go }: { id: string; go: Go }) {
   const ref = { office_id: office.id, id };
   const [d, setD] = React.useState<LabDetail | null>(null);
   const [gone, setGone] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
   const [editing, setEditing] = React.useState(false);
   const [removing, setRemoving] = React.useState<LabFile | null>(null);
   const [uploading, setUploading] = React.useState(false);
   const picker = React.useRef<HTMLInputElement>(null);
-  const load = React.useCallback(() => labApi.get(ref).then(setD).catch((e) => { if (e?.status === 404 || e?.status === 403) setGone(true); else toast(labError(e), { error: true }); }), [office.id, id]);
-  React.useEffect(() => { setD(null); setGone(false); load(); }, [load]);
+  const load = React.useCallback(() => labApi.get(ref).then((x) => { setD(x); setFailed(false); }).catch((e) => { setFailed(true); if (e?.status === 404 || e?.status === 403) setGone(true); else toast(labError(e), { error: true }); }), [office.id, id]);
+  React.useEffect(() => { setD(null); setGone(false); setFailed(false); load(); }, [load]);
   useFresh(gone ? null : id, d?.case.updated_at, () => labApi.version(ref), load);
 
   const back = <Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" onClick={() => go('lab')}><ArrowLeft /> All cases</Button>;
   if (gone) return <div className="mx-auto max-w-[1400px] px-4 py-6 md:px-8">{back}<Card className="mt-3"><Empty title="This case is not in this office">It may belong to another location.</Empty></Card></div>;
+  if (!d && failed) return <div className="mx-auto max-w-[1400px] px-4 py-6 md:px-8">{back}<Card className="mt-3"><Empty title="Could not load this case"><Button variant="outline" size="sm" className="mt-2" onClick={() => { setFailed(false); load(); }}>Try again</Button></Empty></Card></div>;
   if (!d) return <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-6 md:px-8">{back}<Skeleton className="h-12 w-60" /><Skeleton className="h-72 w-full" /></div>;
   const c = d.case;
-  const setCase = (next: LabCase) => setD((x) => (x ? { ...x, case: next } : x));
+  // Shows the change at once, then reloads: a message from the lab may have come in meanwhile. updated_at stays as it was until
+  // that reload, so if it fails the next check still sees something new.
+  const setCase = (next: LabCase) => { setD((x) => (x ? { ...x, case: { ...next, updated_at: x.case.updated_at } } : x)); load(); };
   const tryIt = (p: Promise<unknown>) => p.catch((e) => toast(labError(e), { error: true }));
 
   const upload = async (list: FileList | null) => {
@@ -192,8 +202,8 @@ function CasePage({ id, go }: { id: string; go: Go }) {
           </Card>
         </div>
       </div>
-      {editing && <CaseForm title="Edit case" start={Object.fromEntries(Object.keys(BLANK).map((k) => [k, c[k as keyof LabFields] || ''])) as LabFields} onClose={() => setEditing(false)}
-        onSave={async (f) => { setCase((await labApi.save(ref, f)).case); }} />}
+      {editing && <CaseForm title="Edit case" start={Object.fromEntries(Object.keys(BLANK).map((k) => [k, c[k as keyof LabFields] || ''])) as LabFields} samplesOnly={d.samples_only} labs={[c]} onClose={() => setEditing(false)}
+        onSave={async (f, sample) => { const r = await labApi.save(ref, f, sample); setCase(r.case); if (r.link_ended) toast(`The old lab's link is off. Make a new one for ${r.case.lab_name}.`); }} />}
       <Dialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)}>
         <DialogContent>
           <DialogHeader><DialogTitle>Remove this file?</DialogTitle><DialogDescription>{removing?.name} disappears for you and the lab. You can't bring it back.</DialogDescription></DialogHeader>
@@ -224,11 +234,12 @@ function ShareCard({ c, onCase }: { c: LabCase; onCase: (c: LabCase) => void }) 
   const s = c.share;
   return (
     <Card title="Share with the lab" sub={isFinished(c.status) ? 'This case is finished, so its link is off.'
+      : s.locked ? 'Locked after five wrong codes. Make a new link for the lab.'
       : s.on ? (s.opened_at ? `The lab opened it ${ago(s.opened_at)}.` : 'The lab has not opened it yet.') + ` The link works until ${new Date(s.expires_at!).toLocaleDateString([], { month: 'short', day: 'numeric' })}.`
         : s.made ? 'The link is off or has expired.' : 'The lab gets a private link and a 6-digit code. No account needed.'}>
       {!isFinished(c.status) && (
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant={s.on ? 'outline' : 'default'} disabled={busy} onClick={() => (s.on ? setReplacing(true) : make())}>{s.on ? 'Make a new link' : 'Make a link'}</Button>
+          <Button size="sm" variant={s.on && !s.locked ? 'outline' : 'default'} disabled={busy} onClick={() => (s.on && !s.locked ? setReplacing(true) : make())}>{s.on ? 'Make a new link' : 'Make a link'}</Button>
           {s.on && <Button size="sm" variant="ghost" onClick={stop}>Turn off</Button>}
         </div>
       )}
