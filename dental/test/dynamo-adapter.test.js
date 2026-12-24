@@ -35,6 +35,9 @@ test('dynamo adapter builds update/query expressions correctly', async () => {
     assert.equal(q.ScanIndexForward, false);
     await kv.query('t', { pk: ['pk', 'CALL#1'], sk: ['sk', 'begins_with', 'MSG#'] });
     assert.equal(sent[3].input.KeyConditionExpression, '#pk = :pk AND begins_with(#sk, :sk)');
+    assert.equal('ConsistentRead' in sent[3].input, false);
+    await kv.query('t', { pk: ['pk', 'CALL#1'], consistent: true });
+    assert.equal(sent[4].input.ConsistentRead, true);
   } finally {
     Module._load = orig;
   }

@@ -129,9 +129,34 @@ async function seedTeam() {
   }
 }
 
-seed().then(seedOutreach).then(seedHistory).then(seedTeam).then(() => {
+// Made-up lab cases: fictional patients and labs, and a one-line PDF.
+async function seedLab() {
+  const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  // One step per few milliseconds, so messages keep their order.
+  const api = async (method, path, body, token = 'dev') => (await new Promise((r) => setTimeout(r, 5)), JSON.parse((await route({ method, path, headers: token ? { authorization: `Bearer ${token}` } : {}, rawBody: body ? JSON.stringify(body) : '' })).body));
+  const open = (f) => api('POST', '/api/lab/cases', { office_id: MAPLE, sample: true, ...f }).then((r) => r.case);
+  const base = (c) => `/api/lab/cases/${MAPLE}/${c.id}`;
+  const lab = { lab_name: 'Example Dental Lab', lab_email: 'cases@example.com', lab_phone: '(555) 555-0190' };
+  const a = await open({ ...lab, patient_name: 'Sample Patient One', item: 'Crown', teeth: '#14', shade: 'A2', due_date: day(6), instructions: 'Full zirconia. Light contact with #13. Please call before changing the shade.' });
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj 4 0 obj<</Length 58>>stream\nBT /F1 18 Tf 40 100 Td (Sample chart, not a patient) Tj ET\nendstream endobj 5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>');
+  await api('POST', `${base(a)}/files`, { name: 'Sample chart.pdf', data: pdf.toString('base64') });
+  await api('POST', `${base(a)}/messages`, { text: 'Chart attached. Is the 6 days enough?' });
+  const link = await api('POST', `${base(a)}/share`, {});
+  const { session } = await api('POST', '/api/lab-share/open', { token: link.token, code: link.code }, null);
+  await api('POST', '/api/lab-share/status', { status: 'in_progress' }, session);
+  await api('POST', '/api/lab-share/messages', { text: 'Yes. Can you confirm the margin on the distal side? The photo is a little dark there.' }, session);
+  const b = await open({ ...lab, patient_name: 'Sample Patient Two', item: 'Night guard', teeth: 'Upper', due_date: day(-2) });
+  await api('POST', `${base(b)}/status`, { status: 'sent' });
+  await open({ patient_name: 'Sample Patient Three', lab_name: 'Placeholder Ceramics', item: 'Bridge', teeth: '#18 to #20', shade: 'B1', due_date: day(12) });
+  const done = await open({ ...lab, patient_name: 'Sample Patient Four', item: 'Veneer', teeth: '#8', shade: 'A1', due_date: day(-9) });
+  await api('POST', `${base(done)}/status`, { status: 'done' });
+}
+
+seed().then(seedOutreach).then(seedHistory).then(seedTeam).then(seedLab).then(() => {
   const port = Number(process.env.PORT || 8787);
   http.createServer((req, res) => {
+    const file = req.url.startsWith('/demo-files/') && deps.labFiles.objects.get(decodeURIComponent(req.url.slice('/demo-files/'.length)));
+    if (file) { res.writeHead(200, { 'content-type': file.type, 'x-content-type-options': 'nosniff' }); res.end(file.body); return; }
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', async () => {

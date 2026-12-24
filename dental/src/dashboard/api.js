@@ -32,6 +32,7 @@
  *                                                  test offices only, Stedi TEST key only. -> { sheet_id, status, errors }
  *   GET  /api/outreach, POST /api/campaigns, GET /api/campaigns/:id, POST /api/campaigns/:id/status
  *                                      reactivation campaigns (src/dashboard/outreach-api.js)
+ *   /api/lab/*, /api/lab-share/*       lab cases, and the page an outside lab opens (src/dashboard/lab-api.js)
  *   GET  /api/admin/usage?days=30      Svaraa admins only (Cognito group "svaraa-admins"): calls, minutes,
  *                                      Retell cost, LLM tokens and latency across ALL offices. PHI-free:
  *                                      no caller numbers, names, summaries or transcripts.
@@ -54,6 +55,7 @@ const { runSandbox, runOne, validateTry, PAYERS, CATEGORY_STC } = require('../el
 const { REVIEW_STATUS } = require('../store/verification-store');
 const { createOutreachApi } = require('./outreach-api');
 const { createTeamApi } = require('./team-api');
+const { createLabApi } = require('./lab-api');
 const { PERMS, ROLE_LABEL, normRole, permsFor, isBillingCall } = require('./rbac');
 const { inAppEvents } = require('../notify/prefs');
 const { textingState, sendStaffText, messageView, textCounts, MAX_TEXT, WINDOW } = require('../sms/conversation');
@@ -95,6 +97,7 @@ function createDashboard(deps) {
   const { env, phi, officeStore, verifyToken } = deps;
   const outreach = createOutreachApi(deps);
   const team = createTeamApi(deps);
+  const lab = createLabApi(deps);
 
   async function authenticate(req) {
     const m = /^Bearer (.+)$/.exec(header(req.headers, 'authorization') || '');
@@ -234,7 +237,8 @@ function createDashboard(deps) {
       // remembers it came from /app/classic and the new app sends it back there.
       redirectUri: publicBase ? `https://${publicBase}/app` : env.DASHBOARD_URL ? `${env.DASHBOARD_URL.replace(/\/$/, '')}/app` : ''
     });
-    if (req.method === 'GET' && (path === '/app' || path === '/app/') && hasBuild()) {
+    // /app/lab-case is the outside lab's page: same bundle, no sign-in (web/src/pages/LabGuest.tsx).
+    if (req.method === 'GET' && (path === '/app' || path === '/app/' || path === '/app/lab-case') && hasBuild()) {
       return nextPage(signInCfg(), { cognitoDomain: env.COGNITO_DOMAIN || '', mediaSrc });
     }
     const asset = /^\/app\/assets\/([^/]+)$/.exec(path);
@@ -256,6 +260,9 @@ function createDashboard(deps) {
     }
     if (req.method === 'GET' && path.startsWith('/app/')) return json(404, { error: 'not_found' });
     if (!path.startsWith('/api/')) return null;
+
+    // The outside lab has a link and a code instead of an account; lab-api.js checks both.
+    if (path.startsWith('/api/lab-share/')) return lab.guest(req, path, { json, header });
 
     const user = await authenticate(req);
     if (!user) return json(401, { error: 'unauthorized' });
@@ -393,6 +400,8 @@ function createDashboard(deps) {
       await audit(user, body.days === null ? 'retention_keep' : `retention_days:${body.days}`, 'office', officeId, req, officeId);
       return json(200, await retentionView(officeId, deps));
     }
+
+    if (path.startsWith('/api/lab/')) return lab.office(req, path, user, { json, audit, parseQuery, can });
 
     if (path === '/api/outreach' || path.startsWith('/api/campaigns')) {
       const res = await outreach(req, path, user, { json, audit, parseQuery });

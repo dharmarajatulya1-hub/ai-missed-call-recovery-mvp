@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { BarChart3, Bell, Bot, CalendarDays, Plug, Users, Workflow, Command as CommandIcon, LayoutDashboard, LogOut, MapPin, Megaphone, Moon, Phone, PhoneCall, Plus, Search, Settings as SettingsIcon, ShieldCheck, Sun, Undo2 } from 'lucide-react';
+import { BarChart3, Bell, Bot, CalendarDays, FlaskConical, Plug, Users, Workflow, Command as CommandIcon, LayoutDashboard, LogOut, MapPin, Megaphone, Moon, Phone, PhoneCall, Plus, Search, Settings as SettingsIcon, ShieldCheck, Sun, Undo2 } from 'lucide-react';
 import { api, type Me } from '@/lib/api';
 import { DEV, onSignInProblem, signOut, startIdleLogoff } from '@/lib/auth';
 import { AppProvider, RANGE_LABEL, useApp, useRoute, VIEWS, type RangeKey, type View } from '@/lib/store';
@@ -19,6 +19,8 @@ import { CallsPage } from '@/pages/Calls';
 import { OutreachPage } from '@/pages/Outreach';
 import { ReportsPage } from '@/pages/Reports';
 import { AppointmentsPage } from '@/pages/Appointments';
+import { LabPage } from '@/pages/Lab';
+import { labApi } from '@/lib/lab-api';
 import { PatientsPage } from '@/pages/Patients';
 import { WorkflowsPage } from '@/pages/Workflows';
 import { IntegrationsPage } from '@/pages/Integrations';
@@ -59,7 +61,7 @@ function Logo({ small, onDark }: { small?: boolean; onDark?: boolean }) {
 }
 
 const NAV: { view: View; icon: React.ElementType; demo?: boolean }[] = [
-  { view: 'today', icon: LayoutDashboard }, { view: 'calls', icon: Phone }, { view: 'appointments', icon: CalendarDays }, { view: 'patients', icon: Users, demo: true }, { view: 'reports', icon: BarChart3 }, { view: 'outreach', icon: Megaphone }, { view: 'insurance', icon: ShieldCheck }
+  { view: 'today', icon: LayoutDashboard }, { view: 'calls', icon: Phone }, { view: 'appointments', icon: CalendarDays }, { view: 'lab', icon: FlaskConical }, { view: 'patients', icon: Users, demo: true }, { view: 'reports', icon: BarChart3 }, { view: 'outreach', icon: Megaphone }, { view: 'insurance', icon: ShieldCheck }
 ];
 
 function Shell() {
@@ -67,10 +69,11 @@ function Shell() {
   const [view, id, go] = useRoute();
   const [palette, setPalette] = React.useState(false);
   const openCount = calls.filter(isOpen).length;
-  const counts: Partial<Record<View, number>> = { calls: openCount };
+  const lab = officePerms(office).has('manage_lab');
+  const counts: Partial<Record<View, number>> = { calls: openCount, lab: useLabUnread(office.id, lab, `${view}/${id}`) };
   const isOwner = officePerms(office).has('manage_users') || me.is_admin;
   const insights = officePerms(office).has('view_insights') || me.is_admin;
-  const nav = NAV.filter((n) => insights || n.view !== 'reports');
+  const nav = NAV.filter((n) => (insights || n.view !== 'reports') && (lab || n.view !== 'lab'));
 
   React.useEffect(() => {
     const on = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); } };
@@ -83,6 +86,7 @@ function Shell() {
     : view === 'agent' ? <AgentPage go={go} />
     : view === 'reports' ? (insights ? <ReportsPage /> : <TodayPage go={go} />)
     : view === 'appointments' ? <AppointmentsPage />
+    : view === 'lab' ? (lab ? <LabPage id={id} go={go} /> : <TodayPage go={go} />)
     : view === 'patients' ? <PatientsPage />
     : view === 'workflows' ? <WorkflowsPage />
     : view === 'integrations' ? <IntegrationsPage />
@@ -91,7 +95,7 @@ function Shell() {
     : view === 'settings' ? <SettingsPage sub={id} />
     : <TodayPage go={go} />;
   // The home page sits on the grey ground with white cards; work pages keep one white surface.
-  const onGround = ['today', 'agent', 'outreach', 'insurance', 'settings', 'reports', 'patients', 'workflows', 'integrations'].includes(view);
+  const onGround = ['today', 'agent', 'outreach', 'insurance', 'settings', 'reports', 'lab', 'patients', 'workflows', 'integrations'].includes(view);
 
   return (
     <div className="flex h-full">
@@ -139,9 +143,22 @@ function Shell() {
         ))}
       </nav>
 
-      <Palette open={palette} setOpen={setPalette} go={go} isOwner={isOwner} insights={insights} />
+      <Palette open={palette} setOpen={setPalette} go={go} isOwner={isOwner} insights={insights} lab={lab} />
     </div>
   );
+}
+
+/** Cases with a message from the lab nobody has read, for the menu. Counts only; checked every minute and after each page change. */
+function useLabUnread(officeId: string, on: boolean, at: string) {
+  const [n, setN] = React.useState(0);
+  React.useEffect(() => {
+    if (!on) { setN(0); return; }
+    let live = true;
+    const load = () => { if (document.visibilityState === 'visible') labApi.summary(officeId).then((s) => live && setN(s.unread)).catch(() => {}); };
+    load(); const t = setInterval(load, 60000);
+    return () => { live = false; clearInterval(t); };
+  }, [officeId, on, at]);
+  return n;
 }
 
 /** One bar for every page: search, office (location), date range, quick actions. */
@@ -164,6 +181,7 @@ function TopBar({ view, openPalette, go }: { view: View; openPalette: () => void
             <DropdownMenuContent align="end" className="w-[230px]">
               <DropdownMenuItem disabled={!next} onSelect={() => next && go('calls', next.id)}><PhoneCall /> Call back the next patient</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => go('insurance')}><ShieldCheck /> Check a patient's insurance</DropdownMenuItem>
+              {officePerms(office).has('manage_lab') && <DropdownMenuItem onSelect={() => go('lab')}><FlaskConical /> Open lab cases</DropdownMenuItem>}
               <DropdownMenuItem onSelect={() => go('outreach')}><Megaphone /> Upload a recall list</DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={openPalette}><CommandIcon /> Search everything</DropdownMenuItem>
@@ -254,7 +272,7 @@ function UserMenu({ compact }: { compact?: boolean }) {
   );
 }
 
-function Palette({ open, setOpen, go, isOwner, insights }: { open: boolean; setOpen: (o: boolean) => void; go: (v: View, id?: string | null) => void; isOwner: boolean; insights: boolean }) {
+function Palette({ open, setOpen, go, isOwner, insights, lab }: { open: boolean; setOpen: (o: boolean) => void; go: (v: View, id?: string | null) => void; isOwner: boolean; insights: boolean; lab: boolean }) {
   const { calls, setDark, dark } = useApp();
   const run = (fn: () => void) => { setOpen(false); fn(); };
   const todo = calls.filter(isOpen).slice(0, 6);
@@ -264,7 +282,7 @@ function Palette({ open, setOpen, go, isOwner, insights }: { open: boolean; setO
       <CommandList>
         <CommandEmpty>Nothing found.</CommandEmpty>
         <CommandGroup heading="Go to">
-          {(['today', 'calls', 'agent', 'appointments', 'patients', 'reports', 'outreach', 'insurance', 'workflows', 'integrations', 'settings'] as View[]).filter((v) => insights || v !== 'reports').map((v) => <CommandItem key={v} onSelect={() => run(() => go(v))}>{VIEWS[v]}</CommandItem>)}
+          {(['today', 'calls', 'agent', 'appointments', 'lab', 'patients', 'reports', 'outreach', 'insurance', 'workflows', 'integrations', 'settings'] as View[]).filter((v) => (insights || v !== 'reports') && (lab || v !== 'lab')).map((v) => <CommandItem key={v} onSelect={() => run(() => go(v))}>{VIEWS[v]}</CommandItem>)}
         </CommandGroup>
         {todo.length > 0 && (
           <CommandGroup heading="Waiting on you">

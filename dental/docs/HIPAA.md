@@ -57,6 +57,8 @@ Infrastructure changes (`deploy/aws-deploy.sh`, `hipaa-harden.sh`) still need th
 | --- | --- | --- |
 | Calls, transcripts, callers, notes | DynamoDB `svaraa-dental-calls` / `-items` | KMS key `alias/svaraa-dental-phi`, PITR 35 d, deletion protection, AWS Backup |
 | Recordings | S3 `svaraa-dental-recordings-<acct>/recordings/` | Same key (enforced by bucket policy), TLS 1.2+, versioned, private |
+| Lab case files (charts, X-rays) | S3 `svaraa-dental-recordings-<acct>/recordings/<office>/lab/` | Same as recordings (docs/LAB.md) |
+| Lab cases and messages | DynamoDB `-items` (`LABCASE#`, `LABFILE#`, `LABMSG#`) | Same as calls |
 | Office settings, phone → office | DynamoDB `-items` (`OFFICE#<id>`, `PHONE#<e164>`) | Same as calls |
 | Access log (who viewed / exported / played what) | DynamoDB `-items` `ACCESS#<day>` | No TTL (6 y), Lambda role cannot update or delete it |
 | AWS API + recording access log | CloudTrail `svaraa-dental-audit` → S3 `svaraa-dental-audit-<acct>` | Log-file validation, 6 y, deletes denied |
