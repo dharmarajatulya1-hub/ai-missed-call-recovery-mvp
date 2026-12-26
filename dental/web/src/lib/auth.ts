@@ -1,3 +1,4 @@
+import { leaveNow } from './unsaved';
 /**
  * Sign-in: Cognito hosted UI, authorization code + PKCE. Same storage keys as the classic page
  * (sessionStorage at/exp/rt, localStorage svaraa_pkce) so moving between /app and /app/classic
@@ -28,6 +29,7 @@ const rand = () => b64url(crypto.getRandomValues(new Uint8Array(32)));
 const never = () => new Promise<never>(() => {});
 
 export async function login(): Promise<never> {
+  leaveNow();
   const verifier = rand(); const state = rand();
   pk.set({ verifier, state, after: location.hash || '', at: Date.now() });
   const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
@@ -82,6 +84,7 @@ export async function accessToken(): Promise<string> {
 }
 
 export function signOut() {
+  leaveNow();
   ss.removeItem('at'); ss.removeItem('exp'); ss.removeItem('rt'); ss.removeItem('auth_retry'); pk.clear();
   if (DEV) { location.reload(); return; }
   location.assign(CFG.cognitoDomain + '/logout?' + new URLSearchParams({ client_id: CFG.clientId, logout_uri: CFG.redirectUri }));

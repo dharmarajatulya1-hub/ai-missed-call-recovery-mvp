@@ -32,7 +32,7 @@ test('dashboard: auth required, per-office scoping, list + detail + follow-up, a
 
   assert.equal((await get(route, '/api/calls')).status, 401);
   assert.equal((await get(route, '/api/calls', 'bogus')).status, 401);
-  assert.equal((await get(route, '/api/calls', 'stranger')).status, 401, 'valid login but no office => no access');
+  assert.equal((await get(route, '/api/calls', 'stranger')).status, 403, 'valid login but no office => no access');
 
   const desk = await get(route, '/api/calls', 'desk-a');
   assert.deepEqual(desk.json.calls.map((c) => c.retell_call_id), ['c_em'], 'front desk sees only their office');

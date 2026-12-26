@@ -15,7 +15,7 @@ const qs = (o: Record<string, string | number | undefined | null>) => {
 };
 
 export type FollowUp = 'none' | 'open' | 'booked' | 'called_back' | 'closed';
-export type Office = { id: string; name: string; role: string; booking_mode: string; ai_name?: string; timezone?: string; verification: boolean; verify_try?: boolean; verify_sandbox?: boolean };
+export type Office = { id: string; name: string; role: string; booking_mode: string; ai_name?: string; timezone: string; business_hours: Record<string, { start?: string; end?: string; closed?: boolean }> | null; verification: boolean; verify_try?: boolean; verify_sandbox?: boolean };
 export type TryOptions = { payers: { id: string; label: string }[]; categories: { key: string; label: string }[] };
 export type Me = { email: string; offices: Office[]; is_admin: boolean; editable_offices: { id: string; name: string }[]; try_options?: TryOptions };
 export type CallRow = {

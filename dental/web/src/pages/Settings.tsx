@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useApp } from '@/lib/store';
+import { useApp, type View } from '@/lib/store';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Empty } from '@/components/bits';
@@ -14,7 +14,7 @@ import { AlertsPanel, PeoplePanel, RolesPanel } from './Team';
 
 type Tab = 'office' | 'users' | 'roles' | 'notifications';
 /** Settings links keep their old names (#settings/users, #settings/notifications) because emails and notes point at them. */
-export function SettingsPage({ sub }: { sub?: string | null }) {
+export function SettingsPage({ sub, go }: { sub?: string | null; go: (v: View, id?: string | null) => void }) {
   const { office, me } = useApp();
   const manages = me.is_admin || officePerms(office).has('manage_users');
   const canEdit = me.editable_offices.some((o) => o.id === office.id);
@@ -23,7 +23,7 @@ export function SettingsPage({ sub }: { sub?: string | null }) {
   const pick = items.some(([k]) => k === want) ? want : items[0]?.[0];
   const [tab, setTabState] = React.useState<Tab | undefined>(pick);
   React.useEffect(() => { setTabState(pick); }, [sub, office.id]);
-  const setTab = (t: Tab) => { setTabState(t); history.replaceState(null, '', '#settings/' + t); };
+  const setTab = (t: Tab) => { if (t !== tab) go('settings', t); };
   return (
     <Page>
       <PageHead title="Settings" />

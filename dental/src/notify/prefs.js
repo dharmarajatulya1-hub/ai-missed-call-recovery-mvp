@@ -91,7 +91,7 @@ function validatePrefs(body) {
   const numbers = [];
   for (const n of list.slice(0, MAX_NUMBERS)) {
     const e164 = toE164(n?.number);
-    if (!e164 || !/^\+1\d{10}$/.test(e164)) { errors.push(`not a US mobile number: ${String(n?.number || '').slice(0, 20)}`); continue; }
+    if (!e164 || !/^\+1\d{10}$/.test(e164)) { errors.push(String(n?.number || '').trim() ? `Not a US mobile number: ${String(n.number).slice(0, 20)}` : 'Add a phone number or remove the empty row'); continue; }
     const events = (Array.isArray(n.events) ? n.events : []).filter((e) => EVENTS.includes(e));
     numbers.push({ number: e164, label: String(n.label || '').trim().slice(0, 40), events: [...new Set(events)] });
   }

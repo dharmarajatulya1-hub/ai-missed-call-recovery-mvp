@@ -64,13 +64,13 @@ function CaseList({ go }: { go: Go }) {
             {rows.map((c) => (
               <button key={c.id} onClick={() => go('lab', c.id)} className="flex w-full items-center gap-4 px-4 py-3 text-left first:rounded-t-[14px] last:rounded-b-[14px] hover:bg-tile md:px-5">
                 <div className="min-w-0 flex-1">
-                  <div className="truncate font-semibold">{c.patient_name} <span className="font-normal text-muted-foreground">{c.item}{c.teeth && `, ${c.teeth}`}</span></div>
+                  <div className="font-semibold">{c.patient_name} <span className="font-normal text-muted-foreground">{c.item}{c.teeth && `, ${c.teeth}`}</span></div>
                   <div className="truncate text-[13px] text-muted-foreground">{c.lab_name}</div>
-                  <div className="mt-1 flex flex-wrap gap-1.5 sm:hidden"><Status tone={LAB_STATUS[c.status].tone}>{LAB_STATUS[c.status].label}</Status>{c.unread && <Status tone="amber">New message</Status>}</div>
+                  <div className="mt-1 flex flex-wrap gap-1.5 lg:hidden"><Status tone={LAB_STATUS[c.status].tone}>{LAB_STATUS[c.status].label}</Status>{c.unread && <Status tone="amber">New message</Status>}</div>
                 </div>
-                {c.unread && <Status tone="amber" className="hidden sm:inline-flex">New message</Status>}
+                {c.unread && <Status tone="amber" className="hidden lg:inline-flex">New message</Status>}
                 <span className={c.late ? 'flex-none text-[13px] font-medium text-red tabular' : 'flex-none text-[13px] text-muted-foreground tabular'}>{c.late ? `Late, due ${dueText(c.due_date)}` : c.due_date ? `Due ${dueText(c.due_date)}` : 'No due date'}</span>
-                <span className="hidden w-[150px] flex-none sm:block"><Status tone={LAB_STATUS[c.status].tone}>{LAB_STATUS[c.status].label}</Status></span>
+                <span className="hidden w-[150px] flex-none lg:block"><Status tone={LAB_STATUS[c.status].tone}>{LAB_STATUS[c.status].label}</Status></span>
               </button>
             ))}
           </div>
@@ -199,6 +199,7 @@ function CasePage({ id, go }: { id: string; go: Go }) {
           <Card title="Messages">
             <Messages messages={d.messages} mine="office" names={{ office: 'Office', lab: c.lab_name }} placeholder={`Message ${c.lab_name}`}
               onSend={async (text) => { await labApi.message(ref, text); await load(); }} />
+            {!c.share.on && isFinished(c.status) && <p className="mt-3 text-muted-foreground">This case is finished, so the lab can't see new messages.</p>}
             {!c.share.on && !isFinished(c.status) && <p className="mt-3 text-[12.5px] text-muted-foreground">The lab can read and answer after you share the case.</p>}
           </Card>
         </div>

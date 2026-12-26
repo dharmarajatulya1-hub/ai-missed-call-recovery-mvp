@@ -36,7 +36,7 @@ test('office settings: owner edits own office, front desk cannot, admin edits an
 
   const bad = await req(route, 'PUT', `/api/offices/${ES_OFFICE}/settings`, 'admin', { business_hours: { mon: { start: '18:00', end: '09:00' } }, dental: { ai_name: '' } });
   assert.equal(bad.status, 400);
-  assert.ok(bad.json.errors.some((e) => /mon/.test(e)) && bad.json.errors.some((e) => /ai_name/.test(e)));
+  assert.ok(bad.json.errors.some((e) => /Monday/.test(e)) && bad.json.errors.some((e) => /name callers hear/.test(e)));
 });
 
 test('validateSettings: on-call needs a valid number; lengths are capped', () => {

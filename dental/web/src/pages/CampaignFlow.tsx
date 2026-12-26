@@ -42,13 +42,14 @@ export function NewCampaign({ open, onOpenChange, info, onCreated }: { open: boo
   const manage = info.can_manage;
   const [officeId, setOfficeId] = React.useState(manage.includes(office.id) ? office.id : manage[0] || '');
   const voiceOk = !!info.channels[officeId]?.voice;
+  const textOk = !!info.channels[officeId]?.sms;
   const [name, setName] = React.useState('');
   const [channel, setChannel] = React.useState<'sms' | 'voice'>('sms');
   const [files, setFiles] = React.useState<File[]>([]);
   const [attest, setAttest] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [result, setResult] = React.useState<{ ok: boolean; text: string } | null>(null);
-  React.useEffect(() => { if (!voiceOk && channel === 'voice') setChannel('sms'); }, [voiceOk]);
+  React.useEffect(() => { setChannel(voiceOk ? 'voice' : 'sms'); }, [voiceOk, officeId]);
   React.useEffect(() => { if (open) { setResult(null); } }, [open]);
 
   const submit = async () => {
@@ -88,7 +89,7 @@ export function NewCampaign({ open, onOpenChange, info, onCreated }: { open: boo
             </Field>
           )}
           <Field label="Campaign name (optional)"><Input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="For example: Overdue cleanings, December" /></Field>
-          {voiceOk && (
+          {voiceOk && textOk && (
             <Field label="How to reach patients">
               <Select value={channel} onValueChange={(v) => setChannel(v as 'sms' | 'voice')}>
                 <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>

@@ -11,7 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Empty, KV, Status } from '@/components/bits';
 import { SegTabs, TOPIC_LABEL } from '@/components/dash';
-import { bookingState, callerName, fmtDur, fmtPhone, fmtTime, fmtWhen, historyText, isOpen, isUrgent, KIND_LABEL, kindOf, money, parseTranscript, reasonText, STATUS, urgentNote, who, dayLabel, downloadCallsCsv } from '@/lib/format';
+import { bookingState, callerName, fmtLen, local, fmtPhone, fmtTime, fmtWhen, historyText, isOpen, isUrgent, KIND_LABEL, kindOf, money, parseTranscript, reasonText, STATUS, urgentNote, who, dayLabel, downloadCallsCsv } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { officePerms } from '@/lib/team-api';
 import { nextStep, workOrder } from '@/lib/tasks';
@@ -58,7 +58,7 @@ export function CallsPage({ id, go }: { id: string | null; go: Go }) {
       if ((e.target as HTMLElement)?.closest('input,textarea,audio,[role=dialog],[role=menu],[role=tablist]') || e.metaKey || e.ctrlKey) return;
       const i = list.findIndex((c) => c.id === id);
       const to = e.key === 'j' || e.key === 'ArrowDown' ? list[Math.min(list.length - 1, i + 1)] : e.key === 'k' || e.key === 'ArrowUp' ? list[Math.max(0, i - 1)] : null;
-      if (to) { e.preventDefault(); go('calls', to.id); }
+      if (to) { e.preventDefault(); go('calls', to.id); requestAnimationFrame(() => document.getElementById('row-' + to.id)?.scrollIntoView({ block: 'nearest' })); }
       if (e.key === 'Escape' && id) go('calls');
     };
     addEventListener('keydown', on); return () => removeEventListener('keydown', on);
@@ -84,8 +84,8 @@ export function CallsPage({ id, go }: { id: string | null; go: Go }) {
         <ul className="min-h-0 flex-1 overflow-y-auto">
           {!callsLoaded && [0, 1, 2, 3, 4].map((i) => <li key={i} className="space-y-2 border-b px-5 py-3"><Skeleton className="h-4 w-1/2" /><Skeleton className="h-4 w-3/4" /></li>)}
           {callsLoaded && callsFailed && <li><Empty title="Could not load calls">Check your connection. This page tries again every minute.</Empty></li>}
-          {callsLoaded && !callsFailed && !list.length && <li><Empty title={q ? 'No matches' : tab === 'todo' ? 'All caught up' : tab === 'mine' ? 'Nothing assigned to you' : 'Nothing here'} /></li>}
-          {list.map((c) => <li key={c.id}><Row c={c} active={c.id === id} me={me.email} onClick={() => go('calls', c.id)} /></li>)}
+          {callsLoaded && !callsFailed && !list.length && <li><Empty title={q ? 'No matches' : channel !== 'any' ? `Nothing here with “${CHANNEL[channel]}” on` : tab === 'todo' ? 'All caught up' : tab === 'mine' ? 'Nothing assigned to you' : 'Nothing here'}>{!q && channel !== 'any' && <button className="font-medium text-brand-ink hover:underline" onClick={() => setChannel('any')}>Show everything</button>}</Empty></li>}
+          {list.map((c) => <li key={c.id} id={'row-' + c.id}><Row c={c} active={c.id === id} me={me.email} onClick={() => go('calls', c.id)} /></li>)}
         </ul>
       </div>
       <div className={cn('min-w-0 flex-1', !id && 'hidden md:block')}>
@@ -155,11 +155,11 @@ function Thread({ id, go }: { id: string; go: Go }) {
             <p className="text-muted-foreground tabular">{[fmtPhone(c.from_number), isNew && 'new patient', isNew === false && 'existing patient', c.direction === 'outbound' && 'we called them'].filter(Boolean).join(', ')}</p></div></div>
           {canAct ? <>
             {open && <AssignMenu assigned={c.assigned_to} me={me.email} officeId={c.office_id || office.id} onPick={(to) => assign(id, to)} />}
-            {open ? <><Button variant="outline" onClick={() => setStatus(id, 'closed')}><Check /> Done</Button><Button onClick={() => setCalling(true)}><Phone /> Call back</Button></>
+            {open ? <><Button variant="outline" onClick={() => setStatus(id, 'closed')}><Check /> Done</Button><Button onClick={() => setCalling(true)}>{c.from_number ? <><Phone /> Call back</> : 'Log what happened'}</Button></>
               : <><Status tone={STATUS[status].tone}>{status === 'closed' ? 'Done' : STATUS[status].label}</Status>{c.from_number && <Button variant="outline" onClick={() => setCalling(true)}><Phone /> Call</Button>}<Button variant="outline" onClick={() => setStatus(id, 'open')}>Reopen</Button></>}
           </> : <><Status tone={STATUS[status].tone}>{STATUS[status].label}</Status>{c.from_number && <Button variant="outline" asChild><a href={`tel:${c.from_number}`}><Phone /> Call</a></Button>}</>}
         </div>
-        {open && <p className="mt-2">{nextStep(c)}{!!value && <span className="text-muted-foreground">, about {money(value)} for {KIND_LABEL[kindOf(c)].toLowerCase()}</span>}</p>}
+        {open && <p className="mt-2">{nextStep(c)}{!!value && <span className="text-muted-foreground">, about {money(value)}</span>}</p>}
         {open && isUrgent(c) && <p className="mt-2 flex gap-2 text-red"><AlertTriangle className="mt-0.5 size-4 flex-none" />{urgentNote(c, !!c.office_emailed).replace(/\bAva\b/g, aiName)}</p>}
         {open && c.booking_stuck && <p className="mt-2 flex gap-2 text-amber"><AlertTriangle className="mt-0.5 size-4 flex-none" />Your practice system has not confirmed this visit. Look for it in your schedule, add it if it is missing, then mark this done.</p>}
       </div>
@@ -182,15 +182,15 @@ function CallCard({ d, c, canPlay }: { d: CallDetail; c: CallDetail['call']; can
   const o = outcomeOf(c); const turns = parseTranscript(c.transcript);
   return (
     <div className="rounded-[14px] border px-4 py-3">
-      <div className="flex items-center gap-2 text-muted-foreground">{o === 'hung_up' ? <PhoneMissed className="size-4" /> : <Phone className="size-4" />}<span className={cn('flex-1', o === 'urgent' && 'font-medium text-red')}>{OUTCOME[o].label}{c.language && c.language !== 'en' ? `, in ${c.language === 'es' ? 'Spanish' : c.language}` : ''}</span><span className="text-[13px] tabular">{fmtTime(c.started_at)}{c.duration_seconds != null && `, ${fmtDur(c.duration_seconds)}`}</span></div>
-      <p className="mt-2">{c.summary || 'No summary yet. It appears a minute or two after the call ends.'}</p>
+      <div className="flex items-center gap-2 text-muted-foreground">{o === 'hung_up' ? <PhoneMissed className="size-4" /> : <Phone className="size-4" />}<span className={cn('flex-1', o === 'urgent' && 'font-medium text-red')}>{OUTCOME[o].label}{c.language && c.language !== 'en' ? `, in ${c.language === 'es' ? 'Spanish' : c.language}` : ''}</span><span className="text-[13px] tabular">{fmtTime(c.started_at)}{c.duration_seconds != null && `, ${fmtLen(c.duration_seconds)}`}</span></div>
+      {(c.summary || !['voicemail', 'no_answer', 'hung_up'].includes(o)) && <p className="mt-2 break-words">{c.summary || 'No summary yet. It appears a minute or two after the call ends.'}</p>}
       {c.has_recording && canPlay && <Recording id={c.id} />}
       <div className="mt-3 space-y-2">
         <details><summary className="cursor-pointer font-medium text-brand-ink">Transcript</summary>
           {turns.length ? <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">{turns.map((t, i) => <React.Fragment key={i}><dt className="text-muted-foreground">{t.who === 'ai' ? aiName : 'Caller'}</dt><dd>{t.text}</dd></React.Fragment>)}</dl>
             : <p className="mt-2 text-muted-foreground">{c.recording_deleted_at ? `The recording and transcript were deleted on ${dayLabel(c.recording_deleted_at)}, as your office's settings ask.` : 'No transcript for this call.'}</p>}</details>
         <details><summary className="cursor-pointer font-medium text-brand-ink">Call details</summary><div className="mt-2"><KV rows={([
-          ['Called about', TOPIC_LABEL[topicOf(c)]], ['Handled by', handledBy(c, aiName)], c.campaign_name && ['Campaign', c.campaign_name],
+          ['Called about', TOPIC_LABEL[topicOf(c)]], ['Answered by', handledBy(c, aiName)], c.campaign_name && ['Campaign', c.campaign_name],
           d.requests[0]?.insurance_carrier && ['Insurance', d.requests[0].insurance_carrier], c.sentiment && ['Mood', c.sentiment.charAt(0).toUpperCase() + c.sentiment.slice(1)]
         ].filter(Boolean)) as [string, React.ReactNode][]} /></div></details>
       </div>
@@ -200,7 +200,7 @@ function CallCard({ d, c, canPlay }: { d: CallDetail; c: CallDetail['call']; can
 
 function RequestCard({ r }: { r: BookingRequest }) {
   const b = bookingState(r);
-  const when = r.start_time ? new Date(r.start_time).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : (r.preferred_times || []).length ? `Prefers ${(r.preferred_times || []).join(', ')}` : 'No time given';
+  const when = r.start_time ? local(r.start_time).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : (r.preferred_times || []).length ? `Prefers ${(r.preferred_times || []).join(', ')}` : 'No time given';
   return (
     <div className="rounded-[14px] border px-4 py-3">
       <div className="flex items-start gap-3"><div className="min-w-0 flex-1"><p className="font-medium">{(r.appointment_kind && KIND_LABEL[r.appointment_kind]) || 'Visit'}{r.patient_name && ` for ${r.patient_name}`}</p><p className="text-muted-foreground">{when}</p></div><Status tone={b.tone}>{b.label}</Status></div>
