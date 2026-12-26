@@ -82,7 +82,7 @@ function createOutreachApi({ env, campaigns, officeStore, now }) {
         sources: reports.filter((r) => !r.error).map(({ file, vendor, report, rows, added }) => ({ file, vendor, report, rows, added })), attestation, channel
       });
       await campaigns.addTargets(c.id, all, { now: clock() });
-      await audit(user, 'create_campaign', 'campaign', c.id, req);
+      await audit(user, 'create_campaign', 'campaign', c.id, req, officeId);
       return json(200, { campaign: publicCampaign(await campaigns.getCampaign(c.id)), files: reports, added: all.length,
         warning: attestation ? null : 'Without the consent confirmation, only patients with a recorded consent will be called.' });
     }
@@ -96,7 +96,7 @@ function createOutreachApi({ env, campaigns, officeStore, now }) {
 
     if (req.method === 'GET' && !sub) {
       const targets = await campaigns.listTargets(id);
-      await audit(user, 'view_campaign', 'campaign', id, req);
+      await audit(user, 'view_campaign', 'campaign', id, req, c.office_id);
       return json(200, {
         campaign: publicCampaign(c), summary: summarize(targets), can_manage: canManage(c.office_id),
         targets: targets.map((t) => ({ id: t.id, first_name: t.first_name, last_name: t.last_name, phone: t.phone, campaign: t.campaign,
@@ -115,7 +115,7 @@ function createOutreachApi({ env, campaigns, officeStore, now }) {
         return json(403, { error: 'voice_disabled', message: 'AI calls are not turned on for this office.' });
       }
       const updated = await campaigns.setStatus(id, body.status, user.email);
-      await audit(user, `campaign_${body.status}`, 'campaign', id, req);
+      await audit(user, `campaign_${body.status}`, 'campaign', id, req, c.office_id);
       return json(200, { campaign: publicCampaign(updated) });
     }
     return json(405, { error: 'method_not_allowed' });

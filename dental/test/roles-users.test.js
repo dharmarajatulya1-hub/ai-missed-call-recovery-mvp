@@ -240,3 +240,29 @@ test('the activity log stays inside one office, links calls, and /api/me carries
   assert.ok(there.some((e) => e.action === 'update_office_settings') && !there.some((e) => e.action === 'follow_up_closed'));
   assert.ok((await get(route, '/api/me', 'owner')).json.offices.every((o) => typeof o.ai_name === 'string' && o.ai_name));
 });
+
+test('the activity log: changes are not pushed out by open tabs, and rows with no office need it in the target', async () => {
+  const { route, deps: { phi } } = app();
+  await put(route, `/api/offices/${OFFICE}/roles`, 'owner', { matrix: { receptionist: ['view_calls', 'manage_appointments', 'view_insights'] } });
+  for (let i = 0; i < 350; i++) await phi.logAccess({ actor: 'desk', action: 'list_calls', target_type: 'office', target_id: OFFICE, office_id: OFFICE });
+  await phi.logAccess({ actor: 'owner', action: 'view_campaign', target_type: 'campaign', target_id: 'c1', office_id: ES_OFFICE });
+  await phi.logAccess({ actor: 'owner', action: 'run_verification_try', target_type: 'verification', target_id: `${ES_OFFICE}/s1` });
+  await phi.logAccess({ actor: 'owner', action: 'admin_usage', target_type: 'all_offices', target_id: 'days=7' });
+  const log = async (kind) => (await get(route, `/api/offices/${OFFICE}/audit?days=7&kind=${kind}`, 'mgr')).json.entries.map((e) => e.action);
+  assert.deepEqual(await log('changes'), ['update_roles']);
+  const all = await log('all');
+  assert.ok(all.includes('update_roles') && all.filter((a) => a === 'list_calls').length <= 2, 'an open tab shows once an hour');
+  for (const a of ['view_campaign', 'run_verification_try', 'admin_usage']) assert.ok(!all.includes(a), a);
+  assert.ok((await log('views')).every((a) => /^(view|list)_/.test(a)));
+});
+
+test("only an owner changes the owner's alerts", async () => {
+  const { route } = app(); const url = `/api/offices/${OFFICE}/notifications`;
+  const p = (await get(route, url, 'doc')).json; const roles = structuredClone(p.roles);
+  roles.receptionist.emergency_call = [];
+  assert.equal((await put(route, url, 'doc', { roles, numbers: [] })).status, 200);
+  roles.practice_owner.emergency_call = [];
+  const no = await put(route, url, 'doc', { roles, numbers: [] });
+  assert.equal(no.status, 403); assert.equal(no.json.error, 'owner_alerts');
+  assert.equal((await put(route, url, 'owner', { roles, numbers: [] })).status, 200);
+});

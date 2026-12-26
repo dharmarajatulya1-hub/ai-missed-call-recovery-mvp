@@ -60,7 +60,7 @@ export function OutreachPage() {
         {all.length > 0 && (
           <div className="-mx-4 -mb-4 overflow-x-auto md:-mx-5 md:-mb-5">
             <table className="w-full min-w-[760px] text-[13.5px]">
-              <thead className="border-y bg-tile/60 text-left text-[11.5px] font-semibold uppercase tracking-wide text-faint">
+              <thead className="border-y bg-tile/60 text-left text-[13px] font-medium text-muted-foreground">
                 <tr><th className="px-4 py-2.5">Campaign</th><th className="px-3 py-2.5">Channel</th><th className="px-3 py-2.5">Status</th><th className="px-3 py-2.5">Started</th>
                   <th className="px-3 py-2.5 text-right">Patients</th><th className="px-3 py-2.5 text-right">Reached</th><th className="px-3 py-2.5 text-right">Want a visit</th><th className="px-3 py-2.5" /></tr>
               </thead>

@@ -72,8 +72,8 @@ export function InsurancePage() {
                 <button key={s.id} onClick={() => setOpen(s.id)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-accent">
                   <span className="w-16 flex-none text-[13px] text-muted-foreground tabular">{fmtTime(s.visit_start)}</span>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate font-semibold">{s.patient_name || 'Patient'} <span className="font-normal text-muted-foreground">· {s.appointment_type || 'Visit'}</span></div>
-                    <div className="truncate text-[13px] text-muted-foreground">{s.payer_name || 'No payer on file'}{s.reasons[0] && ` · ${s.reasons[0]}`}</div>
+                    <div className="truncate font-semibold">{s.patient_name || 'Patient'} <span className="font-normal text-muted-foreground">{s.appointment_type || 'Visit'}</span></div>
+                    <div className="truncate text-[13px] text-muted-foreground">{s.payer_name || 'No payer on file'}{s.reasons[0] && `, ${s.reasons[0]}`}</div>
                     <div className="mt-1 sm:hidden">{badge}</div>
                   </div>
                   <div className="hidden flex-none sm:block">{badge}</div>
@@ -114,11 +114,11 @@ function SheetDrawer({ id, onClose, onReviewed }: { id: string | null; onClose: 
       <SheetContent side={wide ? 'right' : 'bottom'} className={cn('overflow-y-auto', wide ? 'w-[460px] sm:max-w-[460px]' : 'max-h-[88vh] rounded-t-2xl')}>
         <SheetHeader>
           <SheetTitle>{s?.patient?.name || 'Insurance check'}</SheetTitle>
-          <SheetDescription>{s ? `${s.appointment_type || 'Visit'} · ${dayLabel(s.visit_date + 'T12:00:00')} ${fmtTime(s.visit_start)}` : 'Loading…'}</SheetDescription>
+          <SheetDescription>{s ? `${s.appointment_type || 'Visit'}, ${dayLabel(s.visit_date + 'T12:00:00')} ${fmtTime(s.visit_start)}` : 'Loading…'}</SheetDescription>
         </SheetHeader>
         {!s ? <div className="space-y-3 p-4"><Skeleton className="h-6 w-40" /><Skeleton className="h-32 w-full" /></div> : (
           <div className="space-y-1 px-4 pb-6">
-            <div className="flex flex-wrap items-center gap-2">{st && <Status tone={st.tone}>{st.label}</Status>}{s.review && <Status tone="grey">{REVIEW[s.review.status]} · {s.review.by.split('@')[0]} {ago(s.review.at)}</Status>}</div>
+            <div className="flex flex-wrap items-center gap-2">{st && <Status tone={st.tone}>{st.label}</Status>}{s.review && <Status tone="grey">{REVIEW[s.review.status]}, {s.review.by.split('@')[0]} {ago(s.review.at)}</Status>}</div>
             {s.reasons.length > 0 && <ul className="mt-3 space-y-1.5 text-[13.5px]">{s.reasons.map((r) => <li key={r} className="flex gap-2"><AlertTriangle className="mt-0.5 size-4 flex-none text-amber" />{r}</li>)}</ul>}
             <Section title="Plan">
               <KV rows={[

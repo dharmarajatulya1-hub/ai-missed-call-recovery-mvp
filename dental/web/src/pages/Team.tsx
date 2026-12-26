@@ -23,7 +23,7 @@ import { cn } from '@/lib/utils';
 
 const ERR: Record<string, string> = {
   owner_only: 'Only an owner can change an owner or make someone an owner.', not_yourself: "You can't change your own role or access.",
-  own_role: "You can't change what your own role or the owner role can do.", last_owner: 'The office needs at least one active owner.', already_on_team: 'That person is already on this team.',
+  own_role: "You can't change what your own role or the owner role can do.", owner_alerts: "Only an owner can change the owner's alerts.", last_owner: 'The office needs at least one active owner.', already_on_team: 'That person is already on this team.',
   invites_not_configured: 'Invites are not set up on this server yet.', invite_failed: 'Could not send the invite. Try again.', forbidden: 'Your role does not allow this.'
 };
 const errText = (e: unknown) => {
@@ -159,7 +159,7 @@ export function RolesPanel() {
 const CH_LABEL: Record<Channel, string> = { in_app: 'In app', text: 'Text', email: 'Email' };
 const SHOWN: Channel[] = ['text', 'email']; // in-app choices are kept as saved: Home and the Inbox show every open call;
 export function AlertsPanel() {
-  const { office } = useApp();
+  const { office, me } = useApp();
   const toast = useToast();
   const [saved, setSaved] = React.useState<NotifyPrefs | null>(null);
   const [d, setD] = React.useState<Pick<NotifyPrefs, 'roles' | 'numbers'> | null>(null);
@@ -176,6 +176,7 @@ export function AlertsPanel() {
     try { const p = await teamApi.savePrefs(office.id, d); setSaved({ ...saved, ...p }); setD({ roles: p.roles, numbers: p.numbers }); toast('Saved. The next call uses it.'); }
     catch (e) { toast(errText(e), { error: true }); }
   };
+  const locked = role === 'practice_owner' && !me.is_admin && office.role !== 'owner' && office.role !== 'practice_owner';
   const events = saved.events.filter((e) => e.key !== 'any_call');
   const off = [!saved.texts_on && 'Texts to staff are switched off for now, so text choices are saved but not sent.', !saved.emails_on && 'Email alerts are not set up yet.'].filter(Boolean);
   return (
@@ -185,7 +186,7 @@ export function AlertsPanel() {
       <div className="overflow-x-auto rounded-[14px] border bg-surface">
         <table className={cn(table, '[&_td:not(:first-child)]:text-center [&_th:not(:first-child)]:text-center')}>
           <thead><tr><th>When</th>{SHOWN.map((c) => <th key={c}>{CH_LABEL[c]}</th>)}</tr></thead>
-          <tbody>{events.map((e) => <tr key={e.key}><td>{e.label}</td>{SHOWN.map((c) => <td key={c}><Checkbox className="size-5 align-middle" checked={(d.roles[role][e.key] || []).includes(c)} onCheckedChange={() => flip(e.key, c)} aria-label={`${e.label}: ${CH_LABEL[c]}`} /></td>)}</tr>)}</tbody>
+          <tbody>{events.map((e) => <tr key={e.key}><td>{e.label}</td>{SHOWN.map((c) => <td key={c}><Checkbox className="size-5 align-middle" disabled={locked} checked={(d.roles[role][e.key] || []).includes(c)} onCheckedChange={() => flip(e.key, c)} aria-label={`${e.label}: ${CH_LABEL[c]}`} /></td>)}</tr>)}</tbody>
         </table>
       </div>
       <p className="mt-3 text-muted-foreground">Alerts by text and email never include patient names or what was said.</p>

@@ -30,7 +30,7 @@ export function useCallActions(reload: () => void = () => {}) {
     try {
       const r = await api.callback(id, result);
       patchCall(id, { callback_count: r.callback_count, last_callback_at: r.last_callback_at, last_callback_result: r.last_callback_result });
-      if (result !== 'reached') toast(result === 'voicemail' ? 'Voicemail logged. Still open.' : 'No answer logged. Still open.');
+      if (result !== 'reached') { const still = calls.find((c) => c.id === id)?.follow_up_status === 'open' ? '. Still open.' : ''; toast((result === 'voicemail' ? 'Voicemail logged' : 'No answer logged') + still); };
       reload(); return true;
     } catch { failed(); return false; }
   };
@@ -40,17 +40,21 @@ export function useCallActions(reload: () => void = () => {}) {
 /** Call someone back and say how it went, in one place. The dashboard dials nothing itself: the number opens your phone. */
 export function CallbackDialog({ call, close, reload }: { call: CallRow; close: () => void; reload?: () => void }) {
   const toast = useToast();
+  // A caller can ask to be reached on another number; only the full call has it.
+  const [asked, setAsked] = React.useState<string | null | undefined>(undefined);
+  React.useEffect(() => { let on = true; api.call(call.id).then((x) => on && setAsked([...x.requests, ...x.messages.filter((m) => !m.reason?.startsWith('text_'))].map((r) => r.callback_number).find(Boolean) || null)).catch(() => on && setAsked(null)); return () => { on = false; }; }, [call.id]);
+  const number = asked || call.from_number; const other = asked && call.from_number && fmtPhone(asked) !== fmtPhone(call.from_number) ? call.from_number : null;
   const { setStatus, logTry } = useCallActions(reload);
   const [busy, setBusy] = React.useState(false);
   const run = (fn: () => Promise<unknown>) => async () => { setBusy(true); await fn(); setBusy(false); close(); };
-  const copy = () => navigator.clipboard?.writeText(fmtPhone(call.from_number)).then(() => toast('Number copied'), () => toast('Select the number to copy it'));
+  const copy = () => navigator.clipboard?.writeText(fmtPhone(number)).then(() => toast('Number copied'), () => toast('Select the number to copy it'));
   const Opt = ({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) =>
     <Button variant="outline" className="h-11 justify-start" disabled={busy} onClick={onClick}><span className="text-muted-foreground">{icon}</span>{label}</Button>;
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && close()}>
       <DialogContent className="sm:max-w-[480px]">
         <DialogHeader><DialogTitle>Call {callerName(call)}</DialogTitle><DialogDescription>{reasonText(call)}</DialogDescription></DialogHeader>
-        {call.from_number ? <div className="flex items-center gap-2"><a href={`tel:${call.from_number}`} className="text-[28px] font-bold tracking-[-.02em] tabular hover:underline">{fmtPhone(call.from_number)}</a><Button variant="ghost" size="icon" aria-label="Copy number" onClick={copy}><Copy /></Button></div>
+        {asked === undefined ? <div className="h-[42px]" aria-busy="true" /> : number ? <div><div className="flex items-center gap-2"><a href={`tel:${number}`} className="text-[28px] font-bold tracking-[-.02em] tabular hover:underline">{fmtPhone(number)}</a><Button variant="ghost" size="icon" aria-label="Copy number" onClick={copy}><Copy /></Button></div>{other && <p className="text-muted-foreground tabular">They asked for a call at this number. They called from {fmtPhone(other)}.</p>}</div>
           : <p className="text-muted-foreground">There is no phone number on this call.</p>}
         <div><h3 className="mb-2 font-medium">How did it go?</h3>
           <div className="grid gap-2 sm:grid-cols-2">

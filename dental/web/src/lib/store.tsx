@@ -31,7 +31,7 @@ type App = {
   settings: Settings | null; applySettings: (s: Settings) => void; aiName: string;
   /** null until loaded (or if it could not be read): then nothing is claimed about who answers. */
   pause: PauseState | null; reloadPause: () => Promise<void>;
-  calls: CallRow[]; callsLoaded: boolean; reloadCalls: () => Promise<void>; patchCall: (id: string, p: Partial<CallRow>) => void;
+  calls: CallRow[]; callsLoaded: boolean; callsFailed: boolean; reloadCalls: () => Promise<void>; patchCall: (id: string, p: Partial<CallRow>) => void;
   dark: boolean; setDark: (d: boolean) => void;
   range: RangeKey; setRange: (r: RangeKey) => void;
 };
@@ -50,6 +50,7 @@ export function AppProvider({ me, children }: { me: Me; children: React.ReactNod
   const [settings, setSettings] = React.useState<Settings | null>(null);
   const [calls, setCalls] = React.useState<CallRow[]>([]);
   const [callsLoaded, setLoaded] = React.useState(false);
+  const [callsFailed, setCallsFailed] = React.useState(false);
   const [pause, setPause] = React.useState<PauseState | null>(null);
   const [dark, setDarkState] = React.useState(() => document.documentElement.classList.contains('dark'));
 
@@ -64,13 +65,14 @@ export function AppProvider({ me, children }: { me: Me; children: React.ReactNod
   const setRange = (r: RangeKey) => { localStorage.setItem('svaraa_range', r); setRangeState(r); };
   const setOffice = (id: string) => { localStorage.setItem('svaraa_office', id); setOfficeId(id); };
 
+  const wanted = React.useRef(office?.id); wanted.current = office?.id; // an answer for the office you just left is dropped
   const reloadCalls = React.useCallback(async () => {
     if (!office) return;
     const rows = await recentCalls(office.id, new Date(Date.now() - THIRTY_DAYS).toISOString());
-    setCalls(rows); setLoaded(true);
+    if (wanted.current !== office.id) return;
+    setCalls(rows); setLoaded(true); setCallsFailed(false);
   }, [office?.id]);
 
-  const wanted = React.useRef(office?.id); wanted.current = office?.id;
   const pauseAt = React.useRef(0);
   const reloadPause = React.useCallback(async () => {
     if (!office) return;
@@ -81,17 +83,18 @@ export function AppProvider({ me, children }: { me: Me; children: React.ReactNod
   }, [office?.id]);
 
   React.useEffect(() => {
-    setLoaded(false); setPause(null); reloadPause(); setCalls([]); setSettings(null);
-    reloadCalls().catch(() => setLoaded(true));
-    if (office && me.editable_offices.some((o) => o.id === office.id)) api.settings(office.id).then(setSettings).catch(() => {});
+    setLoaded(false); setCallsFailed(false); setPause(null); reloadPause(); setCalls([]); setSettings(null);
+    let on = true;
+    reloadCalls().catch(() => { if (on) { setLoaded(true); setCallsFailed(true); } });
+    if (office && me.editable_offices.some((o) => o.id === office.id)) api.settings(office.id).then((s) => on && setSettings(s)).catch(() => {});
     // Fresh calls every minute while the tab is open.
     const t = setInterval(() => { if (document.visibilityState === 'visible') { reloadCalls().catch(() => {}); reloadPause(); } }, 60000);
-    return () => clearInterval(t);
+    return () => { on = false; clearInterval(t); };
   }, [office?.id]);
 
   const patchCall = (id: string, p: Partial<CallRow>) => setCalls((cs) => cs.map((c) => (c.id === id ? { ...c, ...p } : c)));
   const aiName = settings?.dental?.ai_name || office?.ai_name || 'Your assistant';
 
   if (!office) return <div className="p-10 text-center text-muted-foreground">Your account is not linked to an office yet. Ask your Svaraa contact to add you.</div>;
-  return <Ctx.Provider value={{ me, office, offices, setOffice, settings, applySettings: setSettings, aiName, pause, reloadPause, calls, callsLoaded, reloadCalls, patchCall, dark, setDark, range, setRange }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ me, office, offices, setOffice, settings, applySettings: setSettings, aiName, pause, reloadPause, calls, callsLoaded, callsFailed, reloadCalls, patchCall, dark, setDark, range, setRange }}>{children}</Ctx.Provider>;
 }

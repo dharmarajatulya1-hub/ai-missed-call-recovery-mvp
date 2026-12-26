@@ -37,7 +37,7 @@ export const teamApi = {
   saveRoles: (office: string, matrix: Record<string, Perm[]>) => call<{ matrix: Team['matrix'] }>(`${o(office)}/roles`, 'PUT', { matrix }),
   prefs: (office: string) => call<NotifyPrefs>(`${o(office)}/notifications`),
   savePrefs: (office: string, b: Pick<NotifyPrefs, 'roles' | 'numbers'>) => call<NotifyPrefs>(`${o(office)}/notifications`, 'PUT', b),
-  audit: (office: string, days = 7) => call<{ entries: AuditEntry[] }>(`${o(office)}/audit?days=${days}`)
+  audit: (office: string, days = 7, kind = 'all') => call<{ entries: AuditEntry[] }>(`${o(office)}/audit?days=${days}&kind=${kind}`)
 };
 
 const ACTION: Record<string, string> = {

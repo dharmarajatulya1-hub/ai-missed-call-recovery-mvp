@@ -273,7 +273,7 @@ function createDashboard(deps) {
       for (const m of user.memberships) {
         const o = await officeStore.getById(m.office_id);
         offices.push({ id: m.office_id, name: o?.name || 'Office', role: normRole(m.role), role_label: user.isAdmin ? ROLE_LABEL.super_admin : ROLE_LABEL[normRole(m.role)],
-          perms: [...(user.perms[m.office_id] || [])], in_app: o ? inAppEvents(o, m.role) : [], booking_mode: o?.booking_mode || 'request', ai_name: o?.dental?.ai_name || '',
+          perms: [...(user.perms[m.office_id] || [])], in_app: o ? inAppEvents(o, m.role) : [], booking_mode: o?.booking_mode || 'request', ai_name: o?.dental?.ai_name || '', timezone: o?.timezone || 'America/New_York',
           verification: !!o?.dental?.verification?.enabled,
           // Stedi sandbox check: Svaraa admins, test offices, and only with a Stedi TEST key (or offline mocks).
           verify_sandbox: !!(user.isAdmin && o?.test_office && sandboxReady()),
@@ -434,7 +434,7 @@ function createDashboard(deps) {
         if (!UUID.test(officeId || '') || !(owner || user.isAdmin)) return json(403, { error: 'forbidden' });
         if (!deps.stedi || !deps.nex) return json(503, { error: 'verification_not_configured' });
         const summary = await runVerification({ deps, now: deps.now ? deps.now() : new Date(), officeId });
-        await audit(user, 'run_verification', 'office', officeId, req);
+        await audit(user, 'run_verification', 'office', officeId, req, officeId);
         return json(200, { summary });
       }
 
@@ -447,7 +447,7 @@ function createDashboard(deps) {
         if (!office?.test_office) return json(403, { error: 'not_a_test_office' });
         if (!sandboxReady()) return json(403, { error: 'stedi_key_not_test' });
         const summary = await runSandbox({ office, stedi: deps.stedi, verifications: ver, now: deps.now ? deps.now() : new Date() });
-        await audit(user, 'run_verification_sandbox', 'office', officeId, req);
+        await audit(user, 'run_verification_sandbox', 'office', officeId, req, officeId);
         return json(200, { summary });
       }
 
@@ -468,11 +468,11 @@ function createDashboard(deps) {
         } catch (e) {
           // PHI-free: payer label, error code and HTTP status only.
           console.warn(JSON.stringify({ msg: 'manual check failed', office_id: officeId, payer: v.value.payer.label, error_code: e.code || e.name || 'error', status: e.status || null }));
-          await audit(user, 'run_verification_try_failed', 'office', officeId, req);
+          await audit(user, 'run_verification_try_failed', 'office', officeId, req, officeId);
           return json(502, { error: 'stedi_error', code: e.code || 'error' });
         }
         console.log(JSON.stringify({ msg: 'manual check', office_id: officeId, payer: v.value.payer.label, status: out.status, aaa: out.errors }));
-        await audit(user, 'run_verification_try', 'verification', `${officeId}/${out.sheet_id}`, req);
+        await audit(user, 'run_verification_try', 'verification', `${officeId}/${out.sheet_id}`, req, officeId);
         return json(200, out);
       }
 
@@ -485,7 +485,7 @@ function createDashboard(deps) {
         const from = DATE.test(q.from || '') ? q.from : today;
         const to = DATE.test(q.to || '') ? q.to : addDays(from, 7);
         const sheets = await ver.list(officeId, { from, to });
-        await audit(user, 'list_verifications', 'office', officeId, req);
+        await audit(user, 'list_verifications', 'office', officeId, req, officeId);
         return json(200, {
           from, to, enabled: !!office?.dental?.verification?.enabled,
           sheets: sheets.map((x) => ({
@@ -505,7 +505,7 @@ function createDashboard(deps) {
         if (req.method === 'GET' && !isReview) {
           const sheet = await ver.get(officeId, sheetId);
           if (!sheet) return json(404, { error: 'not_found' });
-          await audit(user, 'view_verification', 'verification', `${officeId}/${sheetId}`, req);
+          await audit(user, 'view_verification', 'verification', `${officeId}/${sheetId}`, req, officeId);
           return json(200, { sheet });
         }
         if (req.method === 'POST' && isReview) {
@@ -516,7 +516,7 @@ function createDashboard(deps) {
           if (body.note != null && (typeof body.note !== 'string' || body.note.length > 1000)) return json(400, { error: 'bad_note' });
           const sheet = await ver.review(officeId, sheetId, { status: body.status, note: body.note || null, by: user.email });
           if (!sheet) return json(404, { error: 'not_found' });
-          await audit(user, `verification_${body.status}`, 'verification', `${officeId}/${sheetId}`, req);
+          await audit(user, `verification_${body.status}`, 'verification', `${officeId}/${sheetId}`, req, officeId);
           return json(200, { review: sheet.review });
         }
       }
@@ -590,7 +590,7 @@ function createDashboard(deps) {
       try { rows = await deps.nex.listAppointmentsBetween(loc, { start: start.toISOString(), end: end.toISOString() }); }
       catch { return json(502, { error: 'practice_system_unavailable', connected: true }); }
       const { appointments, names_pending } = await buildSchedule({ rows, nex: deps.nex, phi, loc, office, now: now.getTime() });
-      await audit(user, 'view_schedule', 'office', officeId, req);
+      await audit(user, 'view_schedule', 'office', officeId, req, officeId);
       const source = env.DENTAL_MOCKS === '1' ? 'mock' : loc.sandbox ? 'sandbox' : 'live';
       return json(200, { connected: true, source, timezone: tz, from: day, days, appointments, names_pending });
     }
@@ -604,7 +604,7 @@ function createDashboard(deps) {
       const now = deps.now ? deps.now() : new Date();
       const since = zonedTimeToUtc(localDate(now, tz), '00:00', tz).toISOString();
       const today = await textCounts(phi, officeId, since);
-      await audit(user, 'text_counts', 'office', officeId, req);
+      await audit(user, 'text_counts', 'office', officeId, req, officeId);
       return json(200, { today, auto_reply: texting(office).auto_reply, sending: env.SMS_SENDING === '1' && !!deps.sms });
     }
 
@@ -617,7 +617,7 @@ function createDashboard(deps) {
       if (!ids.length) return json(403, DENIED);
       const calls = (await phi.listCalls(ids, { status: q.status, before, limit: Math.min(Number(q.limit) || 50, 200) })).filter((c) => canSeeCall(user, c));
       // Bulk export is logged as its own action so the access log shows who took PHI off-platform.
-      await audit(user, q.purpose === 'export' ? 'export_calls' : 'list_calls', 'office', q.office_id || officeIds.join(','), req);
+      await audit(user, q.purpose === 'export' ? 'export_calls' : 'list_calls', 'office', q.office_id || officeIds.join(','), req, q.office_id);
       const at = (deps.now ? deps.now() : new Date()).getTime();
       return json(200, { calls: calls.map((c) => ({ ...c, booking_stuck: isStuck(c, at) })) });
     }

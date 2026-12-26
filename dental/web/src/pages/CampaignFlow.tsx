@@ -157,7 +157,7 @@ export function CampaignReview({ id, onChanged }: { id: string; onChanged: () =>
           <h2 className="flex flex-wrap items-center gap-2 text-[17px] font-bold tracking-tight">{c.name}<Status tone={CAMP_TONE[c.status] || 'grey'}>{CAMP_LABEL[c.status] || c.status}</Status><Status>{sms ? 'Texts' : 'AI calls'}</Status></h2>
           <p className="mt-1 text-[13px] text-muted-foreground">
             {[(c.sources || []).map((x) => x.file).join(', '), c.consent_attested ? `consent confirmed by ${c.attested_by}` : 'no consent confirmation: only patients with recorded consent are called',
-              c.max_attempts ? `up to ${c.max_attempts} tries each` : '', `imported ${fmtWhen(c.created_at)}`].filter(Boolean).join(' · ')}
+              c.max_attempts ? `up to ${c.max_attempts} tries each` : '', `imported ${fmtWhen(c.created_at)}`].filter(Boolean).join(', ')}
           </p>
         </div>
         {d.can_manage && (
@@ -186,7 +186,7 @@ export function CampaignReview({ id, onChanged }: { id: string; onChanged: () =>
       <div className="mt-4"><SegTabs value={filter} onChange={setFilter} items={FILTERS.map(([k, l]) => [k, l, count(k)])} /></div>
       <div className="-mx-4 -mb-4 mt-3 overflow-x-auto border-t md:-mx-5 md:-mb-5">
         <table className="w-full min-w-[720px] text-[13.5px]">
-          <thead className="bg-tile/60 text-left text-[11.5px] font-semibold uppercase tracking-wide text-faint">
+          <thead className="bg-tile/60 text-left text-[13px] font-medium text-muted-foreground">
             <tr><th className="px-4 py-2.5">Patient</th><th className="px-3 py-2.5">Phone</th><th className="px-3 py-2.5">Type</th><th className="px-3 py-2.5">Status</th><th className="px-3 py-2.5 text-right">Calls</th><th className="px-3 py-2.5">Last / next</th></tr>
           </thead>
           <tbody>
@@ -201,7 +201,7 @@ export function CampaignReview({ id, onChanged }: { id: string; onChanged: () =>
                     : t.status === 'queued' && t.last_result ? <div className="mt-0.5 text-xs text-muted-foreground">{TARGET[t.last_result] || t.last_result.replace(/_/g, ' ')} last time</div> : null}
                 </td>
                 <td className="px-3 py-2.5 text-right tabular">{t.attempts}</td>
-                <td className="px-3 py-2.5 text-xs text-muted-foreground">{[t.last_attempt_at ? `last ${fmtWhen(t.last_attempt_at)}` : '', t.status === 'queued' && t.attempts && t.next_attempt_at ? `next ${fmtWhen(t.next_attempt_at)}` : ''].filter(Boolean).join(' · ') || '—'}</td>
+                <td className="px-3 py-2.5 text-xs text-muted-foreground">{[t.last_attempt_at ? `last ${fmtWhen(t.last_attempt_at)}` : '', t.status === 'queued' && t.attempts && t.next_attempt_at ? `next ${fmtWhen(t.next_attempt_at)}` : ''].filter(Boolean).join(', ') || '—'}</td>
               </tr>
             ))}
           </tbody>

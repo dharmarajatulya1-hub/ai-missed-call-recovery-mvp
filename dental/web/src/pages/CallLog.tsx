@@ -28,7 +28,7 @@ export function CallLog({ go }: { go: (v: View, id?: string | null) => void }) {
   const [page, setPage] = React.useState(0);
   const set = (p: Partial<Filters>) => { setF((x) => ({ ...x, ...p })); setPage(0); };
 
-  const w = React.useMemo(() => rangeWindow(range), [range, calls]);
+  const w = React.useMemo(() => rangeWindow(range, office.timezone), [range, calls, office.timezone]);
   const inPeriod = React.useMemo(() => calls.filter((c) => inRange(c, w)), [calls, w]);
   const owners = React.useMemo(() => [...new Set(calls.map((c) => c.assigned_to).filter(Boolean) as string[])].sort(), [calls]);
   const languages = React.useMemo(() => [...new Set(calls.map((c) => c.language || 'en'))].sort(), [calls]);

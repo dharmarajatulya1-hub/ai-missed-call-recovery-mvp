@@ -28,7 +28,7 @@ const hasTexts = (c: CallRow) => c.direction === 'sms' || !!(c.last_text_at || c
 export const textWaiting = (c: CallRow) => !!c.last_text_at && (!c.last_text_out_at || c.last_text_at > c.last_text_out_at);
 
 export function CallsPage({ id, go }: { id: string | null; go: Go }) {
-  const { calls, callsLoaded, me, offices, office } = useApp();
+  const { calls, callsLoaded, callsFailed, me, offices, office } = useApp();
   const toast = useToast();
   const [tab, setTab] = React.useState<Tab>('todo');
   const [q, setQ] = React.useState('');
@@ -83,7 +83,8 @@ export function CallsPage({ id, go }: { id: string | null; go: Go }) {
         </div>
         <ul className="min-h-0 flex-1 overflow-y-auto">
           {!callsLoaded && [0, 1, 2, 3, 4].map((i) => <li key={i} className="space-y-2 border-b px-5 py-3"><Skeleton className="h-4 w-1/2" /><Skeleton className="h-4 w-3/4" /></li>)}
-          {callsLoaded && !list.length && <li><Empty title={q ? 'No matches' : tab === 'todo' ? 'All caught up' : tab === 'mine' ? 'Nothing assigned to you' : 'Nothing here'} /></li>}
+          {callsLoaded && callsFailed && <li><Empty title="Could not load calls">Check your connection. This page tries again every minute.</Empty></li>}
+          {callsLoaded && !callsFailed && !list.length && <li><Empty title={q ? 'No matches' : tab === 'todo' ? 'All caught up' : tab === 'mine' ? 'Nothing assigned to you' : 'Nothing here'} /></li>}
           {list.map((c) => <li key={c.id}><Row c={c} active={c.id === id} me={me.email} onClick={() => go('calls', c.id)} /></li>)}
         </ul>
       </div>
@@ -111,12 +112,12 @@ function Row({ c, active, onClick, me }: { c: CallRow; active: boolean; onClick:
 type Entry = { at: string; key: string; body: React.ReactNode };
 
 function Thread({ id, go }: { id: string; go: Go }) {
-  const { calls, patchCall, me, office, aiName, settings } = useApp();
+  const { calls, patchCall, me, office, offices, setOffice, aiName, settings } = useApp();
   const perms = officePerms(office); const canAct = me.is_admin || perms.has('manage_appointments');
   const [d, setD] = React.useState<CallDetail | null>(null);
   const [err, setErr] = React.useState(false);
   const [calling, setCalling] = React.useState(false);
-  const load = React.useCallback(() => api.call(id).then((x) => { setD(x); setErr(false); }).catch(() => setErr(true)), [id]);
+  const load = React.useCallback(() => api.call(id).then((x) => { setD(x); setErr(false); const own = x.call.office_id; if (own && own !== office.id && offices.some((o) => o.id === own)) setOffice(own); }).catch(() => setErr(true)), [id]);
   React.useEffect(() => { load(); }, [load]);
   const { setStatus, assign } = useCallActions(load);
   const row = calls.find((x) => x.id === id);
@@ -204,6 +205,7 @@ function RequestCard({ r }: { r: BookingRequest }) {
     <div className="rounded-[14px] border px-4 py-3">
       <div className="flex items-start gap-3"><div className="min-w-0 flex-1"><p className="font-medium">{(r.appointment_kind && KIND_LABEL[r.appointment_kind]) || 'Visit'}{r.patient_name && ` for ${r.patient_name}`}</p><p className="text-muted-foreground">{when}</p></div><Status tone={b.tone}>{b.label}</Status></div>
       {(r.reason || r.insurance_carrier) && <p className="mt-1.5">{[r.reason && r.reason.charAt(0).toUpperCase() + r.reason.slice(1), r.insurance_carrier && `Insurance: ${r.insurance_carrier}`].filter(Boolean).join('. ')}</p>}
+      {r.callback_number && <p className="mt-1.5 font-medium tabular">Call back at {fmtPhone(r.callback_number)}</p>}
       {b.tone !== 'green' && <p className="mt-1.5 text-muted-foreground">{b.detail}</p>}
     </div>
   );

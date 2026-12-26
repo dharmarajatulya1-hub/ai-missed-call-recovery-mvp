@@ -9,7 +9,6 @@ import { Page, PageHead, SegTabs } from '@/components/dash';
 import { dayLabel, fmtTime } from '@/lib/format';
 
 type Kind = 'all' | 'changes' | 'views';
-const LOOKED = /^(view_|list_|play_recording|admin_usage|text_counts|lab_viewed|lab_opened)/;
 const DAYS: Record<string, string> = { 1: 'Last 24 hours', 7: 'Last 7 days', 30: 'Last 30 days' };
 
 /** The audit trail: who opened or changed what, newest first. The server keeps it; nobody can edit it here. */
@@ -18,9 +17,9 @@ export function ActivityPage({ go }: { go: (v: View, id?: string | null) => void
   const [rows, setRows] = React.useState<AuditEntry[] | null>(null);
   const [failed, setFailed] = React.useState(false);
   const [days, setDays] = React.useState('7'); const [who, setWho] = React.useState('all'); const [kind, setKind] = React.useState<Kind>('changes');
-  React.useEffect(() => { let on = true; setRows(null); setFailed(false); teamApi.audit(office.id, Number(days)).then((r) => on && setRows(r.entries)).catch(() => on && setFailed(true)); return () => { on = false; }; }, [office.id, days]);
+  React.useEffect(() => { let on = true; setRows(null); setFailed(false); teamApi.audit(office.id, Number(days), kind).then((r) => on && setRows(r.entries)).catch(() => on && setFailed(true)); return () => { on = false; }; }, [office.id, days, kind]);
   const people = [...new Set((rows || []).map((r) => r.who))].sort();
-  const list = (rows || []).filter((r) => (who === 'all' || r.who === who) && (kind === 'all' || LOOKED.test(r.action) === (kind === 'views')));
+  const list = (rows || []).filter((r) => (who === 'all' || r.who === who));
   let last = '';
   return (
     <Page>

@@ -23,7 +23,7 @@ export function LabGuest() {
   const [session, setSession] = React.useState(saved);
   const [closed, setClosed] = React.useState(false);
   const leave = React.useCallback(() => { sessionStorage.removeItem(KEY); setSession(null); }, []);
-  React.useEffect(() => { document.title = 'Lab case · Svaraa'; const on = () => { setLink(token()); setClosed(false); setSession(saved()); }; addEventListener('hashchange', on); return () => removeEventListener('hashchange', on); }, []);
+  React.useEffect(() => { document.title = 'Lab case | Svaraa'; const on = () => { setLink(token()); setClosed(false); setSession(saved()); }; addEventListener('hashchange', on); return () => removeEventListener('hashchange', on); }, []);
   React.useEffect(() => {
     let last = Date.now();
     // Checked before the clock restarts, so waking a computer that slept does not keep the case open.

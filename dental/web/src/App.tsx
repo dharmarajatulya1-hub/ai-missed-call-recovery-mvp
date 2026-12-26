@@ -58,18 +58,19 @@ const Mark = () => (
 
 /** What this person can open. The server checks every request as well; this only keeps dead ends out of the menu. */
 function useAccess() {
-  const { office, me } = useApp();
+  const { office, me, pause } = useApp();
   const perms = officePerms(office); const any = me.is_admin;
   const calls = any || perms.has('view_calls');
   return {
     calls, inbox: calls || perms.has('view_billing'), schedule: any || calls || perms.has('manage_appointments'),
-    insights: any || perms.has('view_insights'), lab: any || perms.has('manage_lab'), settings: me.editable_offices.some((o) => o.id === office.id) || any || perms.has('manage_users'), activity: any || perms.has('view_activity'), admin: any
+    insights: any || perms.has('view_insights'), lab: any || perms.has('manage_lab'), settings: me.editable_offices.some((o) => o.id === office.id) || any || perms.has('manage_users'), activity: any || perms.has('view_activity'), admin: any,
+    agent: any || me.editable_offices.some((o) => o.id === office.id) || !!(pause?.can_change && (pause.available || pause.paused))
   };
 }
 type Access = ReturnType<typeof useAccess>;
 const ALLOWED: Record<View, (a: Access) => boolean> = {
   today: () => true, calls: (a) => a.inbox, appointments: (a) => a.schedule, patients: (a) => a.calls, lab: (a) => a.lab, reports: (a) => a.insights,
-  agent: () => true, settings: (a) => a.settings, activity: (a) => a.activity, admin: (a) => a.admin, outreach: (a) => a.admin, insurance: (a) => a.admin, integrations: (a) => a.admin
+  agent: (a) => a.agent, settings: (a) => a.settings, activity: (a) => a.activity, admin: (a) => a.admin, outreach: (a) => a.admin, insurance: (a) => a.admin, integrations: (a) => a.admin
 };
 const MAIN: [View, React.ElementType][] = [['today', Home], ['calls', Inbox], ['appointments', CalendarDays], ['patients', Users], ['lab', FlaskConical], ['reports', BarChart3]];
 
@@ -113,7 +114,8 @@ function Shell() {
         {MAIN.filter(([v]) => ALLOWED[v](access)).map(([v, Icon]) => <NavItem key={v} active={view === v} onClick={() => open(v)} icon={<Icon className="size-4" />} label={name(v)} count={counts[v]} />)}
       </nav>
       <nav className="mt-auto flex flex-col gap-0.5 pt-4" aria-label="Setup">
-        <NavItem active={view === 'agent'} onClick={() => open('agent')} icon={<PhoneCall className="size-4" />} label={aiName} right={<Answering />} />
+        {!access.agent ? <div className="flex h-9 flex-none items-center gap-2.5 px-2.5 text-muted-foreground"><PhoneCall className="size-4" /><span className="flex-1 truncate">{aiName}</span><Answering /></div>
+          : <NavItem active={view === 'agent'} onClick={() => open('agent')} icon={<PhoneCall className="size-4" />} label={aiName} right={<Answering />} />}
         {access.activity && <NavItem active={view === 'activity'} onClick={() => open('activity')} icon={<History className="size-4" />} label="Activity log" />}
         {access.settings && <NavItem active={view === 'settings'} onClick={() => open('settings')} icon={<SettingsIcon className="size-4" />} label="Settings" />}
         {access.admin && <NavItem active={['admin', 'outreach', 'insurance', 'integrations'].includes(view)} onClick={() => open('admin')} icon={<SlidersHorizontal className="size-4" />} label="Svaraa admin" />}

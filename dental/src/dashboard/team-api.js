@@ -22,6 +22,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SUB = /^[\w-]{1,64}$/;
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/i;
 
+/** Opening or playing something, as opposed to changing it. */
+const LOOKED = /^(view_|list_|play_recording|admin_usage|text_counts|lab_viewed|lab_opened)/;
+
 function userView(s) {
   return { sub: s.cognito_sub, name: s.name || '', email: s.email || '', role: normRole(s.role), active: s.active !== false,
     phone: s.phone || '', invited_at: s.created_at || null, invited_by: s.invited_by || null };
@@ -138,7 +141,9 @@ function createTeamApi(deps) {
         const b = body(); if (!b) return json(400, { error: 'bad_json' });
         const v = validatePrefs(b);
         if (!v.ok) return json(400, { error: 'invalid', errors: v.errors });
-        const merged = { roles: { ...notificationPrefs(office).roles, ...v.value.roles }, numbers: v.value.numbers,
+        const cur = notificationPrefs(office).roles; const flat = (x) => JSON.stringify(EVENTS.map((e) => [...(x?.[e] || [])].sort()));
+        if (!iAmOwner && v.value.roles?.practice_owner && flat(v.value.roles.practice_owner) !== flat(cur.practice_owner)) return json(403, { error: 'owner_alerts' });
+        const merged = { roles: { ...cur, ...v.value.roles }, numbers: v.value.numbers,
           updated_by: user.email, updated_at: new Date().toISOString() };
         const saved = await officeStore.updateSettings(officeId, { dental: { notifications: merged } });
         await audit(user, 'update_notifications', 'office', officeId, req, officeId);
@@ -152,12 +157,16 @@ function createTeamApi(deps) {
       const staff = await phi.listStaff(officeId);
       const who = new Map();
       for (const s of staff) { who.set(s.cognito_sub, s.name || s.email); if (s.id) who.set(s.id, s.name || s.email); }
-      const rows = await phi.listAccess({ days, limit: 2000 }); // the log is stamped with the real clock
-      const entries = rows.filter((r) => { // what someone did in another office stays in that office's log
-        if (r.office_id) return r.office_id === officeId;
-        return r.target_type === 'office' ? String(r.target_id || '').includes(officeId) : who.has(r.actor);
-      })
-        .slice(0, 300)
+      const kind = parseQuery(req.path).kind; const polled = new Set();
+      const rows = await phi.listAccess({ days, limit: 300, keep: (r) => { // the log is stamped with the real clock
+        // What someone did in another office stays in that office's log. Older rows carry no office, so they need it in the target.
+        if (r.office_id ? r.office_id !== officeId : !String(r.target_id || '').includes(officeId)) return false;
+        if ((kind === 'changes' && LOOKED.test(r.action)) || (kind === 'views' && !LOOKED.test(r.action))) return false;
+        if (r.action !== 'list_calls') return true;
+        const hour = `${r.actor} ${String(r.created_at).slice(0, 13)}`; // an open tab reloads its calls every minute: show it once an hour
+        return !polled.has(hour) && !!polled.add(hour);
+      } });
+      const entries = rows
         .map((r) => ({ at: r.created_at, who: who.get(r.actor) || (r.actor === 'system' ? 'Automatic' : String(r.actor).startsWith('lab:') ? 'Outside lab' : r.actor === user.sub ? user.email : 'Svaraa admin'), action: r.action,
           target_type: r.target_type, target: r.target_type === 'user' ? (who.get(r.target_id) || 'a user') : null,
           call_id: r.target_type === 'call' && r.office_id === officeId ? r.target_id : null }));

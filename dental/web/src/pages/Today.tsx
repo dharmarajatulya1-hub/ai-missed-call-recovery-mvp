@@ -21,8 +21,9 @@ const DAY = 864e5;
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 export function TodayPage({ go }: { go: Go }) {
-  const { office, calls, callsLoaded, me } = useApp();
+  const { office, calls, callsLoaded, callsFailed, me } = useApp();
   const perms = officePerms(office); const can = (p: Parameters<typeof perms.has>[0]) => me.is_admin || perms.has(p);
+  const inbox = can('view_calls') || can('view_billing');
   const open = React.useMemo(() => workOrder(calls), [calls]);
   const shown = open.slice(0, open.length <= 8 ? 8 : 6);
   const [calling, setCalling] = React.useState<CallRow | null>(null);
@@ -31,15 +32,16 @@ export function TodayPage({ go }: { go: Go }) {
       <PageHead title={new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })} />
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(320px,1fr)]">
         <div className="contents lg:grid lg:min-w-0 lg:gap-4">
-          <Card className="order-1 pb-2" title="Waiting on you" count={open.length} action={open.length > shown.length && <LinkBtn onClick={() => go('calls')}>See all</LinkBtn>}>
+          {inbox && <Card className="order-1 pb-2" title="Waiting on you" count={open.length} action={open.length > shown.length && <LinkBtn onClick={() => go('calls')}>See all</LinkBtn>}>
             {!callsLoaded ? <div className="space-y-3 py-3">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
+              : callsFailed ? <Empty title="Could not load calls">Check your connection. This page tries again every minute.</Empty>
               : !open.length ? <Empty title="All caught up">Calls and texts that need a person show up here.</Empty>
               : <ul className="divide-y">{shown.map((c) => <Waiting key={c.id} c={c} open={() => go('calls', c.id)} act={can('manage_appointments') ? () => (textWaiting(c) || !c.from_number ? go('calls', c.id) : setCalling(c)) : undefined} />)}</ul>}
-          </Card>
-          {can('view_insights') && <div className="order-4"><Week calls={calls} go={can('view_insights') ? go : undefined} /></div>}
+          </Card>}
+          {can('view_insights') && !callsFailed && <div className="order-4"><Week calls={calls} go={can('view_insights') ? go : undefined} /></div>}
         </div>
         <div className="contents lg:grid lg:min-w-0 lg:gap-4">
-          {can('view_insights') && <div className="order-3"><TodayCard calls={calls} loaded={callsLoaded} go={go} /></div>}
+          {can('view_insights') && !callsFailed && <div className="order-3"><TodayCard calls={calls} loaded={callsLoaded} go={go} /></div>}
           <NextSteps open={open} go={go} lab={can('manage_lab')} setup={can('change_ai')} />
           {(can('view_calls') || can('manage_appointments')) && office.booking_mode === 'live' && <NextVisits key={office.id} go={go} />}
         </div>
@@ -69,7 +71,7 @@ function Waiting({ c, open, act }: { c: CallRow; open: () => void; act?: () => v
 
 /** The one loud thing on the page: a block for every call today, stacked by hour. Solid blocks ended with a visit booked. */
 function TodayCard({ calls, loaded, go }: { calls: CallRow[]; loaded: boolean; go: Go }) {
-  const today = calls.filter((c) => c.direction === 'inbound' && isToday(c.started_at));
+  const today = calls.filter((c) => c.direction !== 'sms' && isToday(c.started_at));
   const booked = (c: CallRow) => outcomeOf(c) === 'booked'; const n = today.filter(booked).length;
   const at = (c: CallRow) => new Date(c.started_at).getHours(); const nowH = new Date().getHours();
   const first = Math.min(7, ...today.map(at)); const last = Math.max(18, nowH, ...today.map(at));
@@ -109,7 +111,7 @@ function Week({ calls, go }: { calls: CallRow[]; go?: Go }) {
     const n = calls.filter((c) => c.direction !== 'sms' && new Date(c.started_at).toDateString() === d.toDateString()).length;
     return { v: n, on: i === 6, label: i === 6 ? 'Today' : d.toLocaleDateString([], { weekday: 'short' }), tip: d.toLocaleDateString([], { month: 'short', day: 'numeric' }) };
   });
-  return <Card title="Calls this week" action={go && <LinkBtn onClick={() => go('reports')}>Reports</LinkBtn>}><Bars name="Calls per day, last 7 days" data={data} /></Card>;
+  return <Card title="Last 7 days" action={go && <LinkBtn onClick={() => go('reports')}>Reports</LinkBtn>}><Bars name="Calls per day, last 7 days" data={data} /></Card>;
 }
 
 /** At most three things worth doing next, each from the office's own calls, lab cases and setup. */

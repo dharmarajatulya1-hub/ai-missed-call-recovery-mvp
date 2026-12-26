@@ -282,12 +282,17 @@ function createDynamoPhiStore({ kv, prefix = 'svaraa-dental' }) {
       return strip(await kv.update(ITEMS, { pk: cur.pk, sk: cur.sk }, { set }));
     },
     /** Newest access-log entries over the last `days` days (one partition per day). */
-    async listAccess({ days = 7, limit = 500, now = new Date() } = {}) {
-      const out = [];
-      for (let i = 0; i < days && out.length < limit; i++) {
+    // Newest first. `keep` picks rows while reading, so one busy office can't push another's out; `scan` caps the reading.
+    async listAccess({ days = 7, limit = 500, now = new Date(), keep = () => true, scan = 40000 } = {}) {
+      const out = []; let read = 0;
+      for (let i = 0; i < days && out.length < limit && read < scan; i++) {
         const day = new Date(now.getTime() - i * 86400000).toISOString().slice(0, 10);
-        const page = await kv.query(ITEMS, { pk: ['pk', `ACCESS#${day}`], desc: true, limit: limit - out.length });
-        out.push(...page.items.map(strip));
+        let startKey;
+        do {
+          const page = await kv.query(ITEMS, { pk: ['pk', `ACCESS#${day}`], desc: true, limit: 1000, startKey });
+          read += page.items.length; startKey = page.lastKey;
+          for (const r of page.items.map(strip)) if (out.length < limit && keep(r)) out.push(r);
+        } while (startKey && out.length < limit && read < scan);
       }
       return out;
     },

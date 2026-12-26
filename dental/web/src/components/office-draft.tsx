@@ -39,7 +39,9 @@ export function useOfficeDraft(canEdit: boolean): OfficeDraft {
     if (!d) return;
     setBusy(true); setErrors([]);
     const { texting, outreach: _o, pause, ...shared } = d.dental; // outreach switches are never sent from here
-    const dental = me.is_admin ? { ...shared, texting, pause } : shared; // texting and pausing are set up by Svaraa admins only
+    // Texting and pausing are set up by Svaraa admins only, and go along only when changed here: an old tab must not switch them back.
+    const differs = (k: 'texting' | 'pause') => JSON.stringify(d.dental[k]) !== JSON.stringify(saved?.dental[k]);
+    const dental = { ...shared, ...(me.is_admin && differs('texting') ? { texting } : {}), ...(me.is_admin && differs('pause') ? { pause } : {}) };
     try {
       const next = await api.saveSettings(office.id, { timezone: d.timezone, business_hours: d.business_hours, dental });
       setSaved(next); setD(clone(next)); applySettings(next); toast('Saved. The next call uses it.');
