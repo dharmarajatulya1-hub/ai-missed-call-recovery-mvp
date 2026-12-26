@@ -2,14 +2,14 @@ import * as React from 'react';
 import { safetyApi, type PauseState } from './safety-api';
 import { api, recentCalls, type CallRow, type Me, type Office, type Settings } from './api';
 
-export type View = 'today' | 'calls' | 'agent' | 'appointments' | 'lab' | 'patients' | 'reports' | 'outreach' | 'insurance' | 'workflows' | 'integrations' | 'settings';
-export const VIEWS: Record<View, string> = { today: 'Command Center', calls: 'Communication Hub', agent: 'AI voice agent', appointments: 'Appointments', lab: 'Lab', patients: 'Patients', reports: 'Reports', workflows: 'Workflows', integrations: 'Integrations', outreach: 'Campaigns', insurance: 'Insurance', settings: 'Settings' };
+export type View = 'today' | 'calls' | 'agent' | 'appointments' | 'lab' | 'patients' | 'reports' | 'outreach' | 'insurance' | 'integrations' | 'settings' | 'activity' | 'admin';
+export const VIEWS: Record<View, string> = { today: 'Home', calls: 'Inbox', appointments: 'Schedule', patients: 'Patients', lab: 'Lab', reports: 'Reports', agent: 'Phone assistant', activity: 'Activity log', settings: 'Settings', admin: 'Svaraa admin', outreach: 'Campaigns', insurance: 'Insurance checks', integrations: 'Integrations' };
 
-/** Hash routes: #today, #calls, #calls/<id>, #outreach, #insurance, #settings */
+/** Hash routes: #today, #calls, #calls/<id>, #settings/<tab>. Alert emails and staff texts link to #calls/<id>, so these keys stay as they are. */
 export function useRoute(): [View, string | null, (v: View, id?: string | null) => void] {
   const parse = () => {
     let [v, id] = location.hash.replace(/^#/, '').split('/');
-    if (v === 'tasks') v = 'calls'; // Tasks now live in the Communication Hub
+    if (v === 'tasks') v = 'calls'; // old links
     return [(v in VIEWS ? v : 'today') as View, id || null] as const;
   };
   const [r, setR] = React.useState(parse);
@@ -22,13 +22,13 @@ export function useRoute(): [View, string | null, (v: View, id?: string | null) 
   return [r[0], r[1], go];
 }
 
-/** The date range in the top bar. Pages that show numbers read it from here. */
+/** The date range on Reports. */
 export type RangeKey = 'today' | 'yesterday' | '7d' | '30d';
 export const RANGE_LABEL: Record<RangeKey, string> = { today: 'Today', yesterday: 'Yesterday', '7d': 'Last 7 days', '30d': 'Last 30 days' };
 
 type App = {
   me: Me; office: Office; offices: Office[]; setOffice: (id: string) => void;
-  settings: Settings | null; aiName: string;
+  settings: Settings | null; applySettings: (s: Settings) => void; aiName: string;
   /** null until loaded (or if it could not be read): then nothing is claimed about who answers. */
   pause: PauseState | null; reloadPause: () => Promise<void>;
   calls: CallRow[]; callsLoaded: boolean; reloadCalls: () => Promise<void>; patchCall: (id: string, p: Partial<CallRow>) => void;
@@ -90,8 +90,8 @@ export function AppProvider({ me, children }: { me: Me; children: React.ReactNod
   }, [office?.id]);
 
   const patchCall = (id: string, p: Partial<CallRow>) => setCalls((cs) => cs.map((c) => (c.id === id ? { ...c, ...p } : c)));
-  const aiName = settings?.dental?.ai_name || 'Your AI';
+  const aiName = settings?.dental?.ai_name || office?.ai_name || 'Your assistant';
 
   if (!office) return <div className="p-10 text-center text-muted-foreground">Your account is not linked to an office yet. Ask your Svaraa contact to add you.</div>;
-  return <Ctx.Provider value={{ me, office, offices, setOffice, settings, aiName, pause, reloadPause, calls, callsLoaded, reloadCalls, patchCall, dark, setDark, range, setRange }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ me, office, offices, setOffice, settings, applySettings: setSettings, aiName, pause, reloadPause, calls, callsLoaded, reloadCalls, patchCall, dark, setDark, range, setRange }}>{children}</Ctx.Provider>;
 }

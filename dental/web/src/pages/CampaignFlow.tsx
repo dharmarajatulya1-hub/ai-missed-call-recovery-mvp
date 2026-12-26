@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AlertTriangle, CheckCircle2, FileUp, Pause, Play, PhoneCall, PhoneOff, Upload, UserX, Users, Voicemail, X } from 'lucide-react';
+import { AlertTriangle, FileUp, Pause, Play, PhoneOff, Upload, UserX, X } from 'lucide-react';
 import { api, ApiError, type Campaign, type CampaignDetail, type ImportFile, type ImportResult, type OutreachInfo } from '@/lib/api';
 import { useApp } from '@/lib/store';
 import { useToast } from '@/components/toast';
@@ -8,8 +8,8 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Empty, Pill } from '@/components/bits';
-import { Card, SegTabs, StatCard } from '@/components/dash';
+import { Empty, Status } from '@/components/bits';
+import { Card, Figure, SegTabs } from '@/components/dash';
 import { fmtPhone, fmtWhen } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -154,7 +154,7 @@ export function CampaignReview({ id, onChanged }: { id: string; onChanged: () =>
     <Card>
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
-          <h2 className="flex flex-wrap items-center gap-2 text-[17px] font-bold tracking-tight">{c.name}<Pill tone={CAMP_TONE[c.status] || 'grey'} dot>{CAMP_LABEL[c.status] || c.status}</Pill><Pill outline>{sms ? 'Texts' : 'AI calls'}</Pill></h2>
+          <h2 className="flex flex-wrap items-center gap-2 text-[17px] font-bold tracking-tight">{c.name}<Status tone={CAMP_TONE[c.status] || 'grey'}>{CAMP_LABEL[c.status] || c.status}</Status><Status>{sms ? 'Texts' : 'AI calls'}</Status></h2>
           <p className="mt-1 text-[13px] text-muted-foreground">
             {[(c.sources || []).map((x) => x.file).join(', '), c.consent_attested ? `consent confirmed by ${c.attested_by}` : 'no consent confirmation: only patients with recorded consent are called',
               c.max_attempts ? `up to ${c.max_attempts} tries each` : '', `imported ${fmtWhen(c.created_at)}`].filter(Boolean).join(' · ')}
@@ -173,10 +173,10 @@ export function CampaignReview({ id, onChanged }: { id: string; onChanged: () =>
       </div>
 
       <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard tone="blue" icon={<Users />} label="Patients" value={s.total} sub={`${s.queued} queued${s.retrying ? ` (${s.retrying} to retry)` : ''}`} />
-        <StatCard tone="teal" icon={<PhoneCall />} label="Called" value={s.called} sub={`${s.reached} reached a person`} />
-        <StatCard tone="green" icon={<CheckCircle2 />} label="Booking requests" value={s.requested} sub={`${s.callback} call backs · in Calls`} />
-        <StatCard tone="amber" icon={<Voicemail />} label="Voicemail" value={s.voicemail} sub={`${s.no_answer} no answer`} />
+        <Figure label="Patients" value={s.total} />
+        <Figure label="Called" value={s.called} />
+        <Figure label="Booking requests" value={s.requested} />
+        <Figure label="Voicemail" value={s.voicemail} />
       </div>
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px] text-muted-foreground">
         <span className="flex items-center gap-1"><PhoneOff className="size-3.5" />{s.opted_out} opted out</span>
@@ -196,7 +196,7 @@ export function CampaignReview({ id, onChanged }: { id: string; onChanged: () =>
                 <td className="px-3 py-2.5 tabular">{fmtPhone(t.phone)}</td>
                 <td className="px-3 py-2.5 text-muted-foreground">{TYPE[t.campaign] || t.campaign}</td>
                 <td className="px-3 py-2.5">
-                  <Pill tone={TARGET_TONE[t.status] || 'grey'} dot>{t.status === 'queued' && t.attempts ? 'Will retry' : (TARGET[t.status] || t.status)}</Pill>
+                  <Status tone={TARGET_TONE[t.status] || 'grey'}>{t.status === 'queued' && t.attempts ? 'Will retry' : (TARGET[t.status] || t.status)}</Status>
                   {t.block_reason ? <div className="mt-0.5 text-xs text-muted-foreground">{BLOCK[t.block_reason] || t.block_reason}</div>
                     : t.status === 'queued' && t.last_result ? <div className="mt-0.5 text-xs text-muted-foreground">{TARGET[t.last_result] || t.last_result.replace(/_/g, ' ')} last time</div> : null}
                 </td>

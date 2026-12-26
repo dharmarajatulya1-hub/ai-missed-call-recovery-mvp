@@ -61,8 +61,9 @@ test('server enforces the matrix: recordings, follow-ups, settings, billing-only
   assert.equal((await get(route, `/api/offices/${OFFICE}/settings`, 'desk')).status, 403);
   // Schedule: billing staff can't see it.
   assert.equal((await get(route, `/api/schedule?office_id=${OFFICE}`, 'bill')).status, 403);
-  // Users: only manage_users.
-  assert.equal((await get(route, `/api/offices/${OFFICE}/team`, 'mgr')).status, 403);
+  // People: manage_users. Owners, office managers and dentists have it by default; the front desk and billing do not.
+  for (const w of ['mgr', 'doc']) assert.equal((await get(route, `/api/offices/${OFFICE}/team`, w)).status, 200, w);
+  for (const w of ['desk', 'bill']) assert.equal((await get(route, `/api/offices/${OFFICE}/team`, w)).status, 403, w);
   assert.equal((await get(route, `/api/offices/${OFFICE}/team`, 'owner')).status, 200);
   assert.equal((await get(route, `/api/offices/${OFFICE}/team`, 'admin')).status, 200);
 });
@@ -78,6 +79,39 @@ test('roles tab: an office can change what a role does; owner keeps user managem
   assert.equal((await post(route, `/api/calls/${em.id}/follow-up`, 'doc', { status: 'closed' })).status, 200);
   assert.equal((await put(route, `/api/offices/${OFFICE}/roles`, 'owner', { matrix: { wizard: [] } })).status, 400);
   assert.equal((await put(route, `/api/offices/${OFFICE}/roles`, 'desk', { matrix: { dentist: [] } })).status, 403);
+});
+
+test('managers and dentists manage people, but never their own access or the owner', async () => {
+  const { route, deps } = app();
+  const roles = `/api/offices/${OFFICE}/roles`; const users = `/api/offices/${OFFICE}/users`;
+  const team = (await get(route, `/api/offices/${OFFICE}/team`, 'doc')).json;
+  assert.deepEqual(team.locked_roles, ['practice_owner', 'dentist']);
+  // Own role and the owner role are out of reach; other roles are not.
+  assert.equal((await put(route, roles, 'doc', { matrix: { ...team.matrix, dentist: [...team.matrix.dentist, 'change_ai'] } })).json.error, 'own_role');
+  assert.equal((await put(route, roles, 'mgr', { matrix: { practice_owner: ['manage_users'] } })).json.error, 'own_role');
+  assert.equal((await put(route, roles, 'doc', { matrix: { ...team.matrix, receptionist: ['view_calls'] } })).status, 200);
+  // The owner can't be edited at all, not even the phone that gets urgent texts.
+  for (const b of [{ active: false }, { role: 'receptionist' }, { phone: '7035550100' }, { name: 'X' }]) assert.equal((await post(route, `${users}/owner`, 'mgr', b)).json.error, 'owner_only');
+  assert.equal((await post(route, `${users}/doc`, 'doc', { role: 'office_manager' })).json.error, 'not_yourself');
+  assert.equal((await post(route, users, 'doc', { name: 'N', email: 'n@x.test', role: 'practice_owner' })).json.error, 'owner_only');
+  assert.equal(deps.cognitoAdmin.invited.length, 0);
+  // Deleting old recordings for good stays with the owner.
+  assert.equal((await get(route, `/api/offices/${OFFICE}/retention`, 'doc')).status, 403);
+});
+
+test('activity log has its own permission, and older saved roles pick up the new defaults', async () => {
+  const { route } = app();
+  const audit = `/api/offices/${OFFICE}/audit`; const roles = `/api/offices/${OFFICE}/roles`;
+  for (const w of ['owner', 'mgr', 'doc', 'admin']) assert.equal((await get(route, audit, w)).status, 200, w);
+  for (const w of ['desk', 'bill']) assert.equal((await get(route, audit, w)).status, 403, w);
+  await put(route, roles, 'owner', { matrix: { receptionist: ['view_calls', 'view_activity'], office_manager: ['view_calls'] } });
+  assert.equal((await get(route, audit, 'desk')).status, 200);
+  assert.equal((await get(route, `/api/offices/${OFFICE}/team`, 'desk')).status, 403, 'seeing activity is not managing people');
+  assert.equal((await get(route, audit, 'mgr')).status, 403, 'an owner can take it away');
+  const { roleMatrix } = require('../src/dashboard/rbac');
+  const old = { dental: { roles: { matrix: { dentist: ['view_calls'], receptionist: ['view_calls'] }, known: ['view_calls', 'manage_users'] } } };
+  assert.ok(roleMatrix(old).dentist.includes('manage_users') && roleMatrix(old).dentist.includes('view_activity'));
+  assert.ok(!roleMatrix(old).receptionist.includes('manage_users'));
 });
 
 test('users tab: invite through Cognito, change role, disable and enable, guardrails', async () => {
@@ -191,4 +225,18 @@ test('insights: owners, managers and dentists see numbers; front desk and billin
   assert.equal((await put(route, `/api/offices/${OFFICE}/roles`, 'owner', { matrix: m })).status, 200);
   assert.equal((await get(route, `/api/overview?office_id=${OFFICE}`, 'desk')).status, 200);
   assert.equal((await get(route, `/api/overview?office_id=${OFFICE}`, 'doc')).status, 403, 'unticked after the new permission was known');
+});
+
+test('the activity log stays inside one office, links calls, and /api/me carries the assistant name', async () => {
+  const { route } = app();
+  await seed(route);
+  const call = (await get(route, `/api/calls?office_id=${OFFICE}`, 'owner')).json.calls[0];
+  await post(route, `/api/calls/${call.id}/follow-up`, 'owner', { status: 'closed' });
+  await put(route, `/api/offices/${ES_OFFICE}/settings`, 'owner', { dental: { faq: 'Only for the other office.' } });
+  const here = (await get(route, `/api/offices/${OFFICE}/audit`, 'mgr')).json.entries;
+  const there = (await get(route, `/api/offices/${ES_OFFICE}/audit`, 'owner')).json.entries;
+  assert.equal(here.find((e) => e.action === 'follow_up_closed').call_id, call.id);
+  assert.ok(!here.some((e) => e.action === 'update_office_settings'), "the owner's change in the other office does not show here");
+  assert.ok(there.some((e) => e.action === 'update_office_settings') && !there.some((e) => e.action === 'follow_up_closed'));
+  assert.ok((await get(route, '/api/me', 'owner')).json.offices.every((o) => typeof o.ai_name === 'string' && o.ai_name));
 });

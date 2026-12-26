@@ -38,8 +38,10 @@ export const STATUS: Record<FollowUp, { label: string; tone: Tone }> = {
 export type Tone = 'red' | 'amber' | 'green' | 'blue' | 'grey';
 
 export const callerName = (c: Pick<CallRow, 'caller_name' | 'from_number'>) => c.caller_name || (c.from_number ? fmtPhone(c.from_number) : 'Unknown caller');
+/** "New patient: New patient exam" says it twice, and "Existing patient:" is the usual case. */
+const tidy = (r?: string | null) => (r || '').replace(/^new patient: (?=new patient)/i, '').replace(/^existing patient: /i, '');
 export const reasonText = (c: Pick<CallRow, 'reason' | 'intent' | 'outcome'>) =>
-  c.reason || ({ emergency: 'Urgent', new_patient: 'New patient', insurance: 'Insurance question', spam: 'Spam or robocall' } as Record<string, string>)[c.intent || '']
+  tidy(c.reason) || ({ emergency: 'Urgent', new_patient: 'New patient', insurance: 'Insurance question', spam: 'Spam or robocall' } as Record<string, string>)[c.intent || '']
   || (c.outcome === 'abandoned' ? 'Hung up' : 'General question');
 export const isUrgent = (c: Pick<CallRow, 'emergency_tier' | 'intent'>) => !!c.emergency_tier || c.intent === 'emergency';
 export const isOpen = (c: Pick<CallRow, 'follow_up_status'>) => c.follow_up_status === 'open';

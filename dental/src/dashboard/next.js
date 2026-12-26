@@ -15,6 +15,8 @@ const crypto = require('node:crypto');
 
 const DIST = process.env.SVARAA_WEB_DIST || path.join(__dirname, 'web-dist'); // override: tests only
 const TYPES = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png' };
+// Fonts and images are read as bytes (a Buffer body); the Lambda handler sends those as base64.
+const BINARY = new Set(['.woff2', '.png']);
 const SAFE_ASSET = /^[A-Za-z0-9._-]{1,128}$/;
 
 let indexCache = null;
@@ -65,7 +67,7 @@ function nextAsset(name) {
   const type = TYPES[path.extname(name)];
   if (!type) return null;
   if (!assetCache.has(name)) {
-    try { assetCache.set(name, fs.readFileSync(path.join(DIST, 'assets', name), 'utf8')); } catch { return null; }
+    try { assetCache.set(name, fs.readFileSync(path.join(DIST, 'assets', name), BINARY.has(path.extname(name)) ? null : 'utf8')); } catch { return null; }
   }
   return {
     status: 200,

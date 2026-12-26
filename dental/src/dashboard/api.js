@@ -273,7 +273,7 @@ function createDashboard(deps) {
       for (const m of user.memberships) {
         const o = await officeStore.getById(m.office_id);
         offices.push({ id: m.office_id, name: o?.name || 'Office', role: normRole(m.role), role_label: user.isAdmin ? ROLE_LABEL.super_admin : ROLE_LABEL[normRole(m.role)],
-          perms: [...(user.perms[m.office_id] || [])], in_app: o ? inAppEvents(o, m.role) : [], booking_mode: o?.booking_mode || 'request',
+          perms: [...(user.perms[m.office_id] || [])], in_app: o ? inAppEvents(o, m.role) : [], booking_mode: o?.booking_mode || 'request', ai_name: o?.dental?.ai_name || '',
           verification: !!o?.dental?.verification?.enabled,
           // Stedi sandbox check: Svaraa admins, test offices, and only with a Stedi TEST key (or offline mocks).
           verify_sandbox: !!(user.isAdmin && o?.test_office && sandboxReady()),
@@ -294,7 +294,7 @@ function createDashboard(deps) {
     }
 
     if (/^\/api\/offices\/[^/]+\/(team|users|roles|notifications|audit)(\/|$)/.test(path)) {
-      const res = await team(req, path, user, { json, audit, parseQuery, canManageUsers: canManageUsers(user) });
+      const res = await team(req, path, user, { json, audit, parseQuery, canManageUsers: canManageUsers(user), canSeeActivity: (oid) => user.isAdmin || can(user, oid, 'view_activity') });
       if (res) return res;
     }
 
@@ -316,7 +316,7 @@ function createDashboard(deps) {
       if (req.method === 'GET') {
         const office = await officeStore.getById(officeId);
         if (!office) return json(404, { error: 'not_found' });
-        await audit(user, 'view_office_settings', 'office', officeId, req);
+        await audit(user, 'view_office_settings', 'office', officeId, req, officeId);
         return json(200, settingsView(office));
       }
       if (req.method === 'PUT') {
@@ -351,7 +351,7 @@ function createDashboard(deps) {
         }
         const office = await officeStore.updateSettings(officeId, v.value);
         if (!office) return json(404, { error: 'not_found' });
-        await audit(user, 'update_office_settings', 'office', officeId, req);
+        await audit(user, 'update_office_settings', 'office', officeId, req, officeId);
         return json(200, settingsView(office));
       }
       return json(405, { error: 'method_not_allowed' });
@@ -388,7 +388,9 @@ function createDashboard(deps) {
     if (keepPath) {
       const officeId = keepPath[1];
       if (!UUID.test(officeId)) return json(404, { error: 'not_found' });
-      if (!(await canManageUsers(user)(officeId))) return json(403, { error: 'forbidden' });
+      // How long recordings are kept deletes them for good, so it stays with the owner even where others manage people.
+      const owns = normRole(user.memberships.find((x) => x.office_id === officeId)?.role) === 'practice_owner';
+      if (!(await canManageUsers(user)(officeId)) || !(user.isAdmin || owns)) return json(403, { error: 'forbidden' });
       if (!deps.opsStore) return json(501, { error: 'not_supported' });
       if (req.method === 'GET') return json(200, await retentionView(officeId, deps));
       if (req.method !== 'PUT') return json(405, { error: 'method_not_allowed' });
@@ -634,7 +636,7 @@ function createDashboard(deps) {
 
       if (req.method === 'GET' && !sub) {
         const detail = await phi.callDetail(call.retell_call_id);
-        await audit(user, 'view_call', 'call', id, req);
+        await audit(user, 'view_call', 'call', id, req, call.office_id);
         const { recording_s3_key: rec, purge_after: _p, metrics_counted: _m, alert_sent_at: _a, notes, history, ...rest } = call;
         const office = await officeStore.getById(call.office_id);
         const state = office ? await textingState({ office, call, deps, now: deps.now ? deps.now() : new Date() }) : { can_send: false, reason: 'sending_off' };
@@ -659,7 +661,7 @@ function createDashboard(deps) {
         try { body = JSON.parse(req.rawBody || '{}'); } catch { return json(400, { error: 'bad_json' }); }
         if (!SET_STATUS.includes(body.status)) return json(400, { error: 'bad_status' });
         const updated = await phi.setFollowUp(id, body.status, user.staffId, user.email);
-        await audit(user, `follow_up_${body.status}`, 'call', id, req);
+        await audit(user, `follow_up_${body.status}`, 'call', id, req, call.office_id);
         return json(200, { id, follow_up_status: updated.follow_up_status, follow_up_at: updated.follow_up_at });
       }
 
@@ -678,13 +680,13 @@ function createDashboard(deps) {
             } else if (body.to !== null) return json(400, { error: 'bad_assignee' });
             const c = await phi.assignCall(id, { to, by: user.email });
             if (!c) return json(404, { error: 'not_found' });
-            await audit(user, to ? 'assign_call' : 'unassign_call', 'call', id, req);
+            await audit(user, to ? 'assign_call' : 'unassign_call', 'call', id, req, call.office_id);
             return json(200, { id, assigned_to: c.assigned_to ?? null, assigned_at: c.assigned_at ?? null });
           }
           if (!CALLBACK_RESULTS.includes(body.result)) return json(400, { error: 'bad_result' });
           const c = await phi.logCallback(id, { result: body.result, by: user.email });
           if (!c) return json(404, { error: 'not_found' });
-          await audit(user, `callback_${body.result}`, 'call', id, req);
+          await audit(user, `callback_${body.result}`, 'call', id, req, call.office_id);
           return json(200, { id, callback_count: c.callback_count, last_callback_at: c.last_callback_at, last_callback_result: c.last_callback_result });
         } catch (e) {
           if (e.code === 'unsupported') return json(501, { error: 'not_supported' });
@@ -711,10 +713,10 @@ function createDashboard(deps) {
         if (!office) return json(404, { error: 'not_found' });
         const out = await sendStaffText({ office, call, text: body.text, user, deps, now: deps.now ? deps.now() : new Date() });
         if (out.error) {
-          if (out.error !== 'bad_text') await audit(user, `send_text_refused_${out.error}`, 'call', id, req);
+          if (out.error !== 'bad_text') await audit(user, `send_text_refused_${out.error}`, 'call', id, req, call.office_id);
           return json(out.status, { error: out.error });
         }
-        await audit(user, out.message.send_status === 'sent' ? 'send_text' : 'send_text_failed', 'call', id, req);
+        await audit(user, out.message.send_status === 'sent' ? 'send_text' : 'send_text_failed', 'call', id, req, call.office_id);
         return json(200, { message: out.message });
       }
 
@@ -725,7 +727,7 @@ function createDashboard(deps) {
         if (!text || text.length > NOTE_MAX) return json(400, { error: 'bad_text' });
         const note = await phi.addNote(id, { by: user.email, text });
         if (!note) return json(404, { error: 'not_found' });
-        await audit(user, 'add_note', 'call', id, req);
+        await audit(user, 'add_note', 'call', id, req, call.office_id);
         return json(200, { note });
       }
 
@@ -737,7 +739,7 @@ function createDashboard(deps) {
           accessKeyId: env.AWS_ACCESS_KEY_ID, secretAccessKey: env.AWS_SECRET_ACCESS_KEY, sessionToken: env.AWS_SESSION_TOKEN,
           expiresIn: RECORDING_URL_SECONDS, now: deps.now ? deps.now() : new Date()
         });
-        await audit(user, 'play_recording', 'call', id, req);
+        await audit(user, 'play_recording', 'call', id, req, call.office_id);
         return json(200, { url });
       }
     }

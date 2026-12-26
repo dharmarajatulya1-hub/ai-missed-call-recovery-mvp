@@ -44,5 +44,6 @@ exports.handler = async (event) => {
     headers: event.headers || {},
     rawBody
   });
+  if (Buffer.isBuffer(out.body)) return { statusCode: out.status, headers: out.headers, body: out.body.toString('base64'), isBase64Encoded: true };
   return { statusCode: out.status, headers: out.headers, body: out.body || '' };
 };

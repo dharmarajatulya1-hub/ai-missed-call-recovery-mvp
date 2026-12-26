@@ -3,7 +3,7 @@ import { ToastProvider, useToast } from '@/components/toast';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, PageHead } from '@/components/dash';
-import { Pill } from '@/components/bits';
+import { Status } from '@/components/bits';
 import { CaseFacts, FileList, Messages, useFresh } from '@/components/lab';
 import { ApiError } from '@/lib/api';
 import { IDLE_MS } from '@/lib/auth';
@@ -93,9 +93,10 @@ function Case({ session, onEnd, onClosed }: { session: string; onEnd: () => void
   if (!d) return stuck ? <Note title="Could not load the case"><Button variant="outline" size="sm" className="mt-3" onClick={() => { setStuck(false); load(); }}>Try again</Button></Note> : null;
   const c = d.case;
   return (
-    <div className="mx-auto max-w-[1100px] space-y-4 px-4 py-6 md:px-8">
+    <div className="mx-auto max-w-[1100px] space-y-4 px-4 py-6 md:px-9">
       <div className="flex items-center gap-3 text-[13px] text-muted-foreground"><span className="min-w-0 flex-1 truncate">Lab case from <b className="text-foreground">{d.office.name}</b></span><Button variant="ghost" size="sm" onClick={onEnd}>Close case</Button></div>
-      <PageHead title={c.patient_name} sub={`${c.item}${c.teeth ? `, ${c.teeth}` : ''}`} tag={<><Pill tone={LAB_STATUS[c.status].tone}>{LAB_STATUS[c.status].label}</Pill>{c.sample && <Pill outline>Sample patient</Pill>}</>}>
+      <PageHead title={c.patient_name}>
+        <Status tone={LAB_STATUS[c.status].tone}>{LAB_STATUS[c.status].label}</Status>{c.sample && <Status>Sample patient</Status>}
         {d.can_set.map((s) => <Button key={s} size="sm" variant="outline" onClick={() => guestApi.status(session, s).catch(failed).then(load)}>{SET_LABEL[s]}</Button>)}
       </PageHead>
       <div className="grid items-start gap-4 lg:grid-cols-2">

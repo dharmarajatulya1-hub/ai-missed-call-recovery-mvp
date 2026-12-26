@@ -15,7 +15,7 @@ const qs = (o: Record<string, string | number | undefined | null>) => {
 };
 
 export type FollowUp = 'none' | 'open' | 'booked' | 'called_back' | 'closed';
-export type Office = { id: string; name: string; role: string; booking_mode: string; verification: boolean; verify_try?: boolean; verify_sandbox?: boolean };
+export type Office = { id: string; name: string; role: string; booking_mode: string; ai_name?: string; verification: boolean; verify_try?: boolean; verify_sandbox?: boolean };
 export type TryOptions = { payers: { id: string; label: string }[]; categories: { key: string; label: string }[] };
 export type Me = { email: string; offices: Office[]; is_admin: boolean; editable_offices: { id: string; name: string }[]; try_options?: TryOptions };
 export type CallRow = {
@@ -94,6 +94,8 @@ export type Overview = {
   by_hour: { hour: number; inbound: number; outbound: number; ai: number; team: number; hung_up: number }[];
   resolution: { ai: number; team: number; needs_call_back: number; hung_up: number }; prev_resolution: Overview['resolution'];
   topics: Record<string, number>;
+  topic_detail: Record<string, { n: number; booked: number; prev: number }>;
+  hours: Record<'open' | 'closed', { n: number; booked: number }>;
   visits: { booked: number; requested_open: number; moved: number; cancelled: number; booked_by_ai: number; booked_by_team: number };
   value: { total: number; after_hours: Bucket; by_ava_open_hours: Bucket; by_team: Bucket; from_outreach: Bucket; waiting: Bucket };
   funnel: { calls: number; answered: number; ai_alone: number; visit: number };

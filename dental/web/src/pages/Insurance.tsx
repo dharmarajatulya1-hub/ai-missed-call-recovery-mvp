@@ -6,8 +6,8 @@ import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Sheet as Drawer, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
-import { Empty, KV, Pill, Section } from '@/components/bits';
-import { Card, PageHead, StatCard } from '@/components/dash';
+import { Empty, KV, Status, Section } from '@/components/bits';
+import { Card, Figure, PageHead } from '@/components/dash';
 import { ago, dayLabel, fmtTime, money, type Tone } from '@/lib/format';
 
 import { cn } from '@/lib/utils';
@@ -32,7 +32,7 @@ export function InsurancePage() {
   React.useEffect(() => { setData(null); setErr(false); load(); }, [load]);
 
   if (err) return <div className="p-8"><Empty title="Could not load insurance checks" /></div>;
-  if (!data) return <div className="mx-auto max-w-[1400px] space-y-3 px-4 py-6 md:px-8"><Skeleton className="h-8 w-48" /><Skeleton className="h-16 w-full" /><Skeleton className="h-60 w-full" /></div>;
+  if (!data) return <div className="mx-auto max-w-[1180px] space-y-3 px-4 py-6 md:px-9"><Skeleton className="h-8 w-48" /><Skeleton className="h-16 w-full" /><Skeleton className="h-60 w-full" /></div>;
   // The test office has no practice system, so nightly checks are off, but its Stedi test tools still work (as in classic).
   const testTools = !!(office.verify_try && me.try_options) || !!office.verify_sandbox;
   const runSandbox = async () => {
@@ -45,7 +45,7 @@ export function InsurancePage() {
     setSandboxing(false);
   };
   if (!data.enabled && !testTools) return (
-    <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-6 md:px-8"><PageHead icon={<ShieldCheck />} title="Insurance" sub="Coverage checks for upcoming visits." />
+    <div className="mx-auto max-w-[1180px] space-y-4 px-4 pb-24 pt-6 md:px-9 md:pt-[30px]"><PageHead title="Insurance checks" />
       <Card><Empty icon={<ShieldCheck className="size-5" />} title="Insurance checks are not turned on for this office">Svaraa checks coverage for tomorrow's patients each evening. Ask your Svaraa contact to turn it on.</Empty></Card></div>
   );
   const counts = { green: 0, yellow: 0, red: 0 } as Record<string, number>;
@@ -53,26 +53,21 @@ export function InsurancePage() {
   const days = [...new Set(data.sheets.map((s) => s.visit_date))].sort();
 
   return (
-    <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-6 md:px-8">
-      <PageHead icon={<ShieldCheck />} title="Insurance" sub={data.enabled ? 'Coverage checked automatically for the next week of visits.'
-            : 'Test office: no practice system is connected, so nightly checks are off. Try the test patients (fictional people) here.'}>
+    <div className="mx-auto max-w-[1180px] space-y-4 px-4 pb-24 pt-6 md:px-9 md:pt-[30px]">
+      <PageHead title="Insurance checks">
           {office.verify_sandbox && <Button variant="outline" size="sm" disabled={sandboxing} onClick={runSandbox}
             title="Svaraa admins, test office only: run the 5 Stedi test members with the Stedi test key">{sandboxing ? 'Checking…' : 'Run sandbox check'}</Button>}
           {office.verify_try && me.try_options && <Button size="sm" onClick={() => setChecking(true)}>Check a patient now</Button>}
       </PageHead>
-      <div className="grid gap-3 sm:grid-cols-3">
-        {(['green', 'yellow', 'red'] as const).map((k) => { const I = ST[k].icon; return (
-          <StatCard key={k} tone={k === 'green' ? 'green' : k === 'yellow' ? 'amber' : 'rose'} icon={<I />} label={ST[k].label} value={counts[k] || 0}
-            sub={k === 'green' ? 'Coverage confirmed' : k === 'yellow' ? 'Something to confirm' : 'Plan inactive or not found'} />
-        ); })}
-      </div>
+      {!data.enabled && <p className="text-muted-foreground">Nightly checks are off for this office. The test patients here are fictional.</p>}
+      <Card><div className="grid grid-cols-3 gap-5">{(['green', 'yellow', 'red'] as const).map((k) => <Figure key={k} label={ST[k].label} value={counts[k] || 0} />)}</div></Card>
       {!data.sheets.length && <Card><Empty icon={<CheckCircle2 className="size-5" />} title="No visits to check this week">Checks show here the evening before each visit.</Empty></Card>}
       {days.map((d) => (
         <Card key={d} title={dayLabel(d + 'T12:00:00')}>
           <div className="-mx-4 -mb-4 divide-y border-t md:-mx-5 md:-mb-5">
             {data.sheets.filter((s) => s.visit_date === d).sort((a, b) => (a.visit_start || '').localeCompare(b.visit_start || '')).map((s) => {
               const st = ST[s.status] || ST.yellow;
-              const badge = s.review_status ? <Pill tone="grey">{REVIEW[s.review_status] || s.review_status}</Pill> : <Pill tone={st.tone} dot>{st.label}</Pill>;
+              const badge = s.review_status ? <Status tone="grey">{REVIEW[s.review_status] || s.review_status}</Status> : <Status tone={st.tone}>{st.label}</Status>;
               return (
                 <button key={s.id} onClick={() => setOpen(s.id)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-accent">
                   <span className="w-16 flex-none text-[13px] text-muted-foreground tabular">{fmtTime(s.visit_start)}</span>
@@ -123,7 +118,7 @@ function SheetDrawer({ id, onClose, onReviewed }: { id: string | null; onClose: 
         </SheetHeader>
         {!s ? <div className="space-y-3 p-4"><Skeleton className="h-6 w-40" /><Skeleton className="h-32 w-full" /></div> : (
           <div className="space-y-1 px-4 pb-6">
-            <div className="flex flex-wrap items-center gap-2">{st && <Pill tone={st.tone} dot>{st.label}</Pill>}{s.review && <Pill tone="grey">{REVIEW[s.review.status]} · {s.review.by.split('@')[0]} {ago(s.review.at)}</Pill>}</div>
+            <div className="flex flex-wrap items-center gap-2">{st && <Status tone={st.tone}>{st.label}</Status>}{s.review && <Status tone="grey">{REVIEW[s.review.status]} · {s.review.by.split('@')[0]} {ago(s.review.at)}</Status>}</div>
             {s.reasons.length > 0 && <ul className="mt-3 space-y-1.5 text-[13.5px]">{s.reasons.map((r) => <li key={r} className="flex gap-2"><AlertTriangle className="mt-0.5 size-4 flex-none text-amber" />{r}</li>)}</ul>}
             <Section title="Plan">
               <KV rows={[

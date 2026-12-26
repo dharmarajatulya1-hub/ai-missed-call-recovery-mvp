@@ -11,7 +11,9 @@ const { createApp } = require('../src/app');
 
 const MAPLE = '6f1c2a7e-0000-4000-8000-000000000001';
 const SONRISA = '6f1c2a7e-0000-4000-8000-000000000002';
-const { route, deps } = createApp(process.env);
+// DEMO_AS=demo-lisa (office manager), demo-amanda (front desk), demo-michaellee (dentist) opens the demo as that person.
+let demoAs = 'dev-user';
+const { route, deps } = createApp(process.env, { verifyToken: async (t) => (t === 'dev' ? { sub: demoAs } : null) });
 const post = (path, body) => route({ method: 'POST', path, headers: {}, rawBody: JSON.stringify(body) });
 const minutesAgo = (m) => Date.now() - m * 60000;
 
@@ -153,6 +155,7 @@ async function seedLab() {
 }
 
 seed().then(seedOutreach).then(seedHistory).then(seedTeam).then(seedLab).then(() => {
+  demoAs = process.env.DEMO_AS || demoAs;
   const port = Number(process.env.PORT || 8787);
   http.createServer((req, res) => {
     const file = req.url.startsWith('/demo-files/') && deps.labFiles.objects.get(decodeURIComponent(req.url.slice('/demo-files/'.length)));

@@ -19,9 +19,9 @@ const { toE164 } = require('../lib/phone');
 
 const EVENTS = ['emergency_call', 'patient_text', 'failed_ai_call', 'failed_booking', 'new_patient_inquiry', 'unresolved_task', 'missed_call_recovery', 'booking_made', 'any_call'];
 const EVENT_LABEL = {
-  emergency_call: 'Emergency call or text', patient_text: 'Patient sent a text', failed_ai_call: 'Failed AI call', failed_booking: 'Failed booking',
-  new_patient_inquiry: 'New patient inquiry', unresolved_task: 'Unresolved task', missed_call_recovery: 'Missed-call recovery',
-  booking_made: 'Booking made', any_call: 'Every answered call (summary)'
+  emergency_call: 'Emergency call or text', patient_text: 'Patient sent a text', failed_ai_call: 'Call that needs a second look', failed_booking: 'Booking that did not go through',
+  new_patient_inquiry: 'New patient called', unresolved_task: 'Caller waiting on your team', missed_call_recovery: 'Caller hung up early',
+  booking_made: 'Visit booked or moved', any_call: 'Every answered call'
 };
 const CHANNELS = ['in_app', 'text', 'email'];
 const MAX_NUMBERS = 10;

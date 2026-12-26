@@ -1,55 +1,74 @@
 import * as React from 'react';
-import { Search, UserPlus, Users, CalendarClock, BellRing } from 'lucide-react';
+import { Phone, Search } from 'lucide-react';
+import type { CallRow } from '@/lib/api';
+import { useApp, type View } from '@/lib/store';
+import { officePerms } from '@/lib/team-api';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Pill } from '@/components/bits';
-import { DemoTag, HeadIcon, IconChip } from '@/components/dash';
-import { samplePatients } from '@/lib/sample';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
+import { Empty, Status } from '@/components/bits';
+import { Page, PageHead } from '@/components/dash';
+import { CallbackDialog } from '@/components/callback';
+import { callerName, fmtPhone, fmtWhen, isOpen, isUrgent, reasonText } from '@/lib/format';
+import { OUTCOME, outcomeOf } from '@/lib/calls';
 
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric', year: new Date(iso).getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined }) : '–');
-const TONE = { Active: 'green', 'Recall due': 'amber', 'New inquiry': 'blue', Inactive: 'grey' } as const;
+/** People who called or texted in the last 30 days, one row per phone number and name, made from the calls already loaded. */
+type Person = { key: string; name: string; phone: string | null; calls: CallRow[]; open?: CallRow };
+function peopleOf(calls: CallRow[]): Person[] {
+  const by = new Map<string, Person>();
+  for (const c of calls) { // newest first
+    if (c.intent === 'spam' || (!c.caller_name && !c.from_number)) continue;
+    const key = `${c.from_number || ''}|${(c.caller_name || '').trim().toLowerCase()}`; const p = by.get(key);
+    if (p) { p.calls.push(c); if (isOpen(c)) p.open ||= c; } else by.set(key, { key, name: callerName(c), phone: c.from_number, calls: [c], open: isOpen(c) ? c : undefined });
+  }
+  return [...by.values()];
+}
 
-/** Patient list. Sample data until the practice system is linked (then it reads NexHealth patients). */
-export function PatientsPage() {
-  const all = React.useMemo(samplePatients, []);
-  const [q, setQ] = React.useState(''); const [status, setStatus] = React.useState('any'); const [kind, setKind] = React.useState('any');
-  const list = all.filter((p) => (!q || `${p.name} ${p.id}`.toLowerCase().includes(q.toLowerCase())) && (status === 'any' || p.status === status) && (kind === 'any' || (kind === 'new') === p.isNew));
+export function PatientsPage({ id, go }: { id: string | null; go: (v: View, id?: string | null) => void }) {
+  const { calls, callsLoaded, office, me } = useApp();
+  const canAct = me.is_admin || officePerms(office).has('manage_appointments');
+  const [q, setQ] = React.useState(''); const [max, setMax] = React.useState(50);
+  const [calling, setCalling] = React.useState<CallRow | null>(null);
+  const people = React.useMemo(() => peopleOf(calls), [calls]);
+  const s = q.trim().toLowerCase(); const digits = s.replace(/\D/g, '');
+  const list = people.filter((p) => !s || p.name.toLowerCase().includes(s) || (digits.length > 2 && (p.phone || '').includes(digits)));
+  const cur = id ? people.find((p) => p.calls.some((c) => c.id === id)) : undefined;
+  const row = 'border-b last:border-0 [&>*]:py-3 [&>*]:pr-4 [&>*:first-child]:pl-5';
   return (
-    <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-5 md:px-6">
-      <div className="flex items-start gap-3"><HeadIcon><Users /></HeadIcon><div>
-        <div className="flex items-center gap-2"><h1 className="text-[22px] font-bold tracking-tight">Patients</h1><DemoTag /></div>
-        <p className="text-[13px] text-muted-foreground">Sample patients. Your patient list, visits and call history show here once your practice system is linked.</p>
-      </div></div>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        {([[<Users />, 'blue', 'Patients', all.length], [<BellRing />, 'amber', 'Recall due', all.filter((p) => p.status === 'Recall due').length],
-          [<UserPlus />, 'teal', 'New inquiries', all.filter((p) => p.isNew).length], [<CalendarClock />, 'green', 'With a visit booked', all.filter((p) => p.nextVisit).length]] as const)
-          .map(([icon, tone, label, n]) => <div key={label} className="flex items-center gap-3 rounded-xl bg-surface p-4 shadow-card"><IconChip tone={tone}>{icon}</IconChip><div><div className="text-[22px] font-bold leading-none tabular">{n}</div><div className="mt-1 text-[12px] text-muted-foreground">{label}</div></div></div>)}
+    <Page>
+      <PageHead title="Patients"><div className="relative w-full sm:w-[300px]"><Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name or number" aria-label="Search patients" className="bg-surface pl-9" /></div></PageHead>
+      <div className="overflow-x-auto rounded-[14px] border bg-surface">
+        <table className="w-full">
+          <thead className="text-left text-[13px] text-muted-foreground"><tr className={row + ' [&>*]:!py-2.5 [&>*]:font-medium'}><th>Name</th><th className="max-md:hidden">Last contact about</th><th>Last contact</th><th className="max-sm:hidden">Calls and texts</th><th className="w-px"><span className="sr-only">Action</span></th></tr></thead>
+          <tbody>
+            {!callsLoaded && [0, 1, 2, 3].map((i) => <tr key={i} className={row}><td colSpan={5}><Skeleton className="h-9 w-full" /></td></tr>)}
+            {list.slice(0, max).map((p) => (
+              <tr key={p.key} onClick={() => go('patients', p.calls[0].id)} className={row + ' cursor-pointer hover:bg-tile'}>
+                <td><button className="text-left font-medium hover:text-brand-ink">{p.name}</button>{p.phone && p.name !== fmtPhone(p.phone) && <span className="block text-[13px] text-muted-foreground tabular">{fmtPhone(p.phone)}</span>}</td>
+                <td className="max-md:hidden">{reasonText(p.calls[0])}{p.open && <Status tone={isUrgent(p.open) ? 'red' : 'amber'} className="block">{isUrgent(p.open) ? 'Urgent, waiting on you' : 'Waiting on you'}</Status>}</td>
+                <td className="whitespace-nowrap text-muted-foreground tabular">{fmtWhen(p.calls[0].started_at)}</td>
+                <td className="text-muted-foreground tabular max-sm:hidden">{p.calls.length}</td>
+                <td onClick={(e) => e.stopPropagation()}>{canAct && p.phone && <Button variant="outline" onClick={() => setCalling(p.open || p.calls[0])}>Call</Button>}</td>
+              </tr>))}
+          </tbody>
+        </table>
+        {callsLoaded && !list.length && <Empty title={s ? 'No matches' : 'Nobody has called yet'}>{s ? 'This list covers people who called or texted in the last 30 days.' : 'People who call or text show up here for 30 days.'}</Empty>}
       </div>
-      <div className="rounded-xl bg-surface shadow-card">
-        <div className="flex flex-wrap gap-2 border-b p-3">
-          <div className="relative min-w-[220px] flex-1"><Search className="absolute left-2.5 top-2.5 size-4 text-faint" /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name or patient ID" className="pl-8" /></div>
-          <Select value={status} onValueChange={setStatus}><SelectTrigger className="w-[160px]" aria-label="Status"><SelectValue /></SelectTrigger>
-            <SelectContent><SelectItem value="any">Any status</SelectItem>{Object.keys(TONE).map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent></Select>
-          <Select value={kind} onValueChange={setKind}><SelectTrigger className="w-[170px]" aria-label="New or existing"><SelectValue /></SelectTrigger>
-            <SelectContent><SelectItem value="any">New and existing</SelectItem><SelectItem value="new">New</SelectItem><SelectItem value="existing">Existing</SelectItem></SelectContent></Select>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[900px] text-[13px]">
-            <thead className="text-left text-[11.5px] uppercase tracking-wide text-faint"><tr>{['Patient', 'ID', 'New / existing', 'Language', 'Provider', 'Last visit', 'Next visit', 'Calls', 'Status', 'Contact by'].map((h) => <th key={h} className="px-3 py-2.5 font-semibold">{h}</th>)}</tr></thead>
-            <tbody className="divide-y">
-              {list.map((p) => (
-                <tr key={p.id} className="hover:bg-accent">
-                  <td className="px-3 py-2.5 font-semibold">{p.name}</td><td className="px-3 py-2.5 text-muted-foreground tabular">{p.id}</td>
-                  <td className="px-3 py-2.5">{p.isNew ? 'New' : 'Existing'}</td><td className="px-3 py-2.5">{p.language}</td><td className="px-3 py-2.5">{p.provider}</td>
-                  <td className="px-3 py-2.5 tabular">{when(p.lastVisit)}</td><td className="px-3 py-2.5 tabular">{when(p.nextVisit)}</td><td className="px-3 py-2.5 tabular">{p.calls}</td>
-                  <td className="px-3 py-2.5"><Pill tone={TONE[p.status]}>{p.status}</Pill></td><td className="px-3 py-2.5">{p.contactBy}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {!list.length && <p className="p-8 text-center text-muted-foreground">No patients match.</p>}
-        </div>
-      </div>
-    </div>
+      {list.length > max && <div className="mt-4 text-center"><Button variant="outline" onClick={() => setMax(max + 50)}>Show more</Button></div>}
+      <Sheet open={!!cur} onOpenChange={(o) => !o && go('patients')}>
+        <SheetContent className="w-full gap-0 overflow-y-auto p-6 sm:max-w-[480px]">
+          {cur && <>
+            <SheetTitle className="pr-8 text-[20px] font-bold tracking-[-.015em]">{cur.name}</SheetTitle>
+            <SheetDescription className="tabular">{fmtPhone(cur.phone) || 'No number'}</SheetDescription>
+            <div className="mt-4 flex gap-2">{canAct && cur.phone && <Button onClick={() => setCalling(cur.open || cur.calls[0])}><Phone /> Call</Button>}<Button variant="outline" onClick={() => go('calls', (cur.open || cur.calls[0]).id)}>Open in Inbox</Button></div>
+            <h3 className="mb-1 mt-7 text-[16px] font-bold">Last 30 days</h3>
+            <ul className="divide-y">{cur.calls.map((c) => { const o = OUTCOME[outcomeOf(c)]; return <li key={c.id}><button onClick={() => go('calls', c.id)} className="group block w-full py-3 text-left"><span className="flex gap-3"><span className="min-w-0 flex-1 font-medium group-hover:text-brand-ink">{reasonText(c)}</span><span className="text-[13px] text-muted-foreground tabular">{fmtWhen(c.started_at)}</span></span>
+              <Status tone={isOpen(c) ? 'amber' : o.tone}>{isOpen(c) ? 'Waiting on you' : c.direction === 'sms' ? 'Text' : o.label}</Status>{c.summary && <span className="mt-0.5 line-clamp-2 text-muted-foreground">{c.summary}</span>}</button></li>; })}</ul>
+          </>}
+        </SheetContent>
+      </Sheet>
+      {calling && <CallbackDialog call={calling} close={() => setCalling(null)} />}
+    </Page>
   );
 }

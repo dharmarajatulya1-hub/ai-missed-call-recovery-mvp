@@ -1,19 +1,19 @@
 import * as React from 'react';
-import { BarChart3, Bell, Bot, CalendarDays, FlaskConical, Plug, Users, Workflow, Command as CommandIcon, LayoutDashboard, LogOut, MapPin, Megaphone, Moon, Phone, PhoneCall, Plus, Search, Settings as SettingsIcon, ShieldCheck, Sun, Undo2 } from 'lucide-react';
+import { BarChart3, CalendarDays, Check, ChevronsUpDown, FlaskConical, History, Home, Inbox, LogOut, Menu, Moon, PhoneCall, Search, Settings as SettingsIcon, SlidersHorizontal, Sun, Undo2, Users } from 'lucide-react';
 import { api, type Me } from '@/lib/api';
 import { DEV, onSignInProblem, signOut, startIdleLogoff } from '@/lib/auth';
-import { AppProvider, RANGE_LABEL, useApp, useRoute, VIEWS, type RangeKey, type View } from '@/lib/store';
+import { AppProvider, useApp, useRoute, VIEWS, type View } from '@/lib/store';
 import { ToastProvider } from '@/components/toast';
 import { PauseBanner } from '@/components/pause';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
-import { Initials, Kbd } from '@/components/bits';
+import { Initials } from '@/components/bits';
 import { callerName, isOpen, isUrgent, reasonText } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { officePerms, wantsInApp } from '@/lib/team-api';
+import { officePerms } from '@/lib/team-api';
 import { TodayPage } from '@/pages/Today';
 import { CallsPage } from '@/pages/Calls';
 import { OutreachPage } from '@/pages/Outreach';
@@ -22,11 +22,12 @@ import { AppointmentsPage } from '@/pages/Appointments';
 import { LabPage } from '@/pages/Lab';
 import { labApi } from '@/lib/lab-api';
 import { PatientsPage } from '@/pages/Patients';
-import { WorkflowsPage } from '@/pages/Workflows';
 import { IntegrationsPage } from '@/pages/Integrations';
 import { InsurancePage } from '@/pages/Insurance';
 import { SettingsPage } from '@/pages/Settings';
 import { AgentPage } from '@/pages/Agent';
+import { ActivityPage } from '@/pages/Activity';
+import { AdminPage } from '@/pages/Admin';
 
 export function Root() {
   const [me, setMe] = React.useState<Me | null>(null);
@@ -37,7 +38,7 @@ export function Root() {
     api.me().then(setMe).catch((e) => setProblem(e?.status === 403 ? 'Your account is not linked to an office yet. Ask your Svaraa contact to add you.' : 'Could not load your dashboard. Check your connection and reload.'));
   }, []);
   if (problem) return <Center><p className="max-w-sm text-center text-muted-foreground">{problem}</p><Button className="mt-4" onClick={() => location.assign('/app')}>Sign in again</Button></Center>;
-  if (!me) return <Center><Logo /><p className="mt-3 text-sm text-muted-foreground">Loading…</p></Center>;
+  if (!me) return <Center><Mark /><p className="mt-3 text-sm text-muted-foreground">Loading…</p></Center>;
   return (
     <TooltipProvider delayDuration={300}>
       <ToastProvider>
@@ -49,102 +50,153 @@ export function Root() {
 
 const Center = ({ children }: { children: React.ReactNode }) => <div className="grid h-full place-items-center p-6"><div className="flex flex-col items-center">{children}</div></div>;
 
-function Logo({ small, onDark }: { small?: boolean; onDark?: boolean }) {
-  return (
-    <div className="flex items-center gap-2">
-      <span className={cn('grid place-items-center rounded-lg bg-brand text-white', small ? 'size-6' : 'size-7')}>
-        <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M4 12c2-5 4-5 6 0s4 5 6 0 3-4 4-2" /></svg>
-      </span>
-      <span className={cn('text-[15px] font-bold tracking-tight', onDark && 'text-white')}>Svaraa</span>
-    </div>
-  );
-}
+const Mark = () => (
+  <span className="grid size-7 flex-none place-items-center rounded-lg bg-brand text-white">
+    <svg viewBox="0 0 24 24" className="size-[18px]" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden><path d="M4 12c2-5 4-5 6 0s4 5 6 0 3-4 4-2" /></svg>
+  </span>
+);
 
-const NAV: { view: View; icon: React.ElementType; demo?: boolean }[] = [
-  { view: 'today', icon: LayoutDashboard }, { view: 'calls', icon: Phone }, { view: 'appointments', icon: CalendarDays }, { view: 'lab', icon: FlaskConical }, { view: 'patients', icon: Users, demo: true }, { view: 'reports', icon: BarChart3 }, { view: 'outreach', icon: Megaphone }, { view: 'insurance', icon: ShieldCheck }
-];
+/** What this person can open. The server checks every request as well; this only keeps dead ends out of the menu. */
+function useAccess() {
+  const { office, me } = useApp();
+  const perms = officePerms(office); const any = me.is_admin;
+  const calls = any || perms.has('view_calls');
+  return {
+    calls, inbox: calls || perms.has('view_billing'), schedule: any || calls || perms.has('manage_appointments'),
+    insights: any || perms.has('view_insights'), lab: any || perms.has('manage_lab'), settings: me.editable_offices.some((o) => o.id === office.id) || any || perms.has('manage_users'), activity: any || perms.has('view_activity'), admin: any
+  };
+}
+type Access = ReturnType<typeof useAccess>;
+const ALLOWED: Record<View, (a: Access) => boolean> = {
+  today: () => true, calls: (a) => a.inbox, appointments: (a) => a.schedule, patients: (a) => a.calls, lab: (a) => a.lab, reports: (a) => a.insights,
+  agent: () => true, settings: (a) => a.settings, activity: (a) => a.activity, admin: (a) => a.admin, outreach: (a) => a.admin, insurance: (a) => a.admin, integrations: (a) => a.admin
+};
+const MAIN: [View, React.ElementType][] = [['today', Home], ['calls', Inbox], ['appointments', CalendarDays], ['patients', Users], ['lab', FlaskConical], ['reports', BarChart3]];
 
 function Shell() {
-  const { me, office, calls, aiName, pause } = useApp();
-  const [view, id, go] = useRoute();
+  const { office, calls, aiName } = useApp();
+  const [wanted, id, go] = useRoute();
   const [palette, setPalette] = React.useState(false);
-  const openCount = calls.filter(isOpen).length;
-  const lab = officePerms(office).has('manage_lab');
-  const counts: Partial<Record<View, number>> = { calls: openCount, lab: useLabUnread(office.id, lab, `${view}/${id}`) };
-  const isOwner = officePerms(office).has('manage_users') || me.is_admin;
-  const insights = officePerms(office).has('view_insights') || me.is_admin;
-  const nav = NAV.filter((n) => (insights || n.view !== 'reports') && (lab || n.view !== 'lab'));
+  const [menu, setMenu] = React.useState(false);
+  const access = useAccess();
+  const view: View = ALLOWED[wanted](access) ? wanted : 'today';
+  const name = (v: View) => (v === 'agent' ? aiName : VIEWS[v]);
+  const counts: Partial<Record<View, number>> = { calls: calls.filter(isOpen).length, lab: useLabUnread(office.id, access.lab, `${view}/${id}`) };
+  const open = (v: View, i?: string | null) => { setMenu(false); go(v, i); };
 
   React.useEffect(() => {
     const on = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); } };
     addEventListener('keydown', on); return () => removeEventListener('keydown', on);
   }, []);
-  React.useEffect(() => { document.title = `${VIEWS[view]} · Svaraa`; }, [view]);
+  React.useEffect(() => { document.title = `${name(view)} | Svaraa`; }, [view, aiName]);
 
-  const lastCall = calls[0]?.started_at;
   const page = view === 'calls' ? <CallsPage id={id} go={go} />
-    : view === 'agent' ? <AgentPage go={go} />
-    : view === 'reports' ? (insights ? <ReportsPage /> : <TodayPage go={go} />)
-    : view === 'appointments' ? <AppointmentsPage />
-    : view === 'lab' ? (lab ? <LabPage id={id} go={go} /> : <TodayPage go={go} />)
-    : view === 'patients' ? <PatientsPage />
-    : view === 'workflows' ? <WorkflowsPage />
+    : view === 'agent' ? <AgentPage sub={id} go={go} />
+    : view === 'reports' ? <ReportsPage sub={id} go={go} />
+    : view === 'appointments' ? <AppointmentsPage go={go} />
+    : view === 'lab' ? <LabPage id={id} go={go} />
+    : view === 'patients' ? <PatientsPage id={id} go={go} />
     : view === 'integrations' ? <IntegrationsPage />
     : view === 'outreach' ? <OutreachPage />
     : view === 'insurance' ? <InsurancePage />
+    : view === 'activity' ? <ActivityPage go={go} />
+    : view === 'admin' ? <AdminPage go={go} />
     : view === 'settings' ? <SettingsPage sub={id} />
     : <TodayPage go={go} />;
-  // The home page sits on the grey ground with white cards; work pages keep one white surface.
-  const onGround = ['today', 'agent', 'outreach', 'insurance', 'settings', 'reports', 'lab', 'patients', 'workflows', 'integrations'].includes(view);
+
+  const side = (
+    <div className="flex h-full flex-col gap-0.5 overflow-y-auto px-2.5 py-3.5">
+      <OfficeMenu />
+      <button onClick={() => { setMenu(false); setPalette(true); }} className={navCls(false)}><Search className="size-4" /><span className="flex-1">Search</span><kbd className="font-sans text-[13px]">⌘K</kbd></button>
+      <div className="h-3.5 flex-none" />
+      <nav className="flex flex-col gap-0.5" aria-label="Main">
+        {MAIN.filter(([v]) => ALLOWED[v](access)).map(([v, Icon]) => <NavItem key={v} active={view === v} onClick={() => open(v)} icon={<Icon className="size-4" />} label={name(v)} count={counts[v]} />)}
+      </nav>
+      <nav className="mt-auto flex flex-col gap-0.5 pt-4" aria-label="Setup">
+        <NavItem active={view === 'agent'} onClick={() => open('agent')} icon={<PhoneCall className="size-4" />} label={aiName} right={<Answering />} />
+        {access.activity && <NavItem active={view === 'activity'} onClick={() => open('activity')} icon={<History className="size-4" />} label="Activity log" />}
+        {access.settings && <NavItem active={view === 'settings'} onClick={() => open('settings')} icon={<SettingsIcon className="size-4" />} label="Settings" />}
+        {access.admin && <NavItem active={['admin', 'outreach', 'insurance', 'integrations'].includes(view)} onClick={() => open('admin')} icon={<SlidersHorizontal className="size-4" />} label="Svaraa admin" />}
+        <UserMenu />
+      </nav>
+    </div>
+  );
 
   return (
     <div className="flex h-full">
-      {/* Sidebar (desktop): navy */}
-      <aside className="hidden w-[248px] flex-none flex-col bg-sidebar px-3 py-4 text-sidebar-foreground md:flex">
-        <div className="mb-4 flex items-center justify-between px-2"><Logo onDark /><span className="rounded-md bg-white/10 px-1.5 text-[11px] font-semibold text-white/80">Dental</span></div>
-        <nav className="flex flex-col gap-0.5" aria-label="Dashboard sections">
-          {nav.map(({ view: v, icon: Icon, demo }) => (
-            <NavItem key={v} active={view === v} onClick={() => go(v)} icon={<Icon className="size-4" />} label={VIEWS[v]} count={counts[v]} demo={demo} />
-          ))}
-          <div className="mt-4 px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-white/45">Manage</div>
-          <NavItem active={view === 'agent'} onClick={() => go('agent')} icon={<Bot className="size-4" />} label="AI voice agent" />
-          <NavItem active={view === 'workflows'} onClick={() => go('workflows')} icon={<Workflow className="size-4" />} label="Workflows" demo />
-          <NavItem active={view === 'integrations'} onClick={() => go('integrations')} icon={<Plug className="size-4" />} label="Integrations" />
-          <NavItem active={view === 'settings'} onClick={() => go('settings')} icon={<SettingsIcon className="size-4" />} label="Settings" />
-        </nav>
-        <div className="mt-auto space-y-2 border-t border-sidebar-border pt-3">
-          <div className="px-2">
-            <div className="truncate text-[13px] font-semibold text-white">{office.name}</div>
-            <div className="text-[11.5px] text-white/55">{office.booking_mode === 'live' ? 'Books into your schedule' : 'Takes visit requests'}</div>
-          </div>
-          <div className="flex items-center gap-2 px-2 text-[12.5px]">{!pause ? <><i className="size-2 flex-none rounded-full bg-white/40" /><span className="text-white/70">Checking who answers</span></>
-            : pause.paused || pause.unsure
-            ? <><i className="size-2 flex-none rounded-full bg-[#fbbf24]" /><span className="text-white/85">{pause.unsure ? 'Checking who answers' : `${aiName} is paused`}</span></>
-            : <><i className="pulse-dot size-2 flex-none rounded-full bg-[#4ade80]" /><span className="text-white/85">{aiName} is answering calls</span></>}</div>
-          <div className="px-2 text-[11.5px] text-white/50">{lastCall ? `Last call ${new Date(lastCall).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : 'No calls in the last 30 days'}</div>
-          <UserMenu />
-        </div>
-      </aside>
-
-      {/* Work area */}
+      <aside className="hidden w-[232px] flex-none border-r bg-ground md:block">{side}</aside>
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-ground">
-        <TopBar view={view} openPalette={() => setPalette(true)} go={go} />
+        <header className="flex h-[54px] flex-none items-center gap-1 border-b bg-surface pl-2 pr-3 md:hidden">
+          <Button variant="ghost" size="icon" aria-label="Menu" onClick={() => setMenu(true)}><Menu /></Button>
+          <span className="min-w-0 flex-1 truncate font-medium">{office.name}</span>
+          <Button variant="ghost" size="icon" aria-label="Search" onClick={() => setPalette(true)}><Search /></Button>
+        </header>
         <PauseBanner />
-        <div className={cn('min-h-0 flex-1 overflow-y-auto pb-16 md:pb-0', !onGround && 'bg-surface')}>{page}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-14 md:pb-0">{page}</div>
       </main>
 
-      {/* Bottom nav (phone) */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 flex h-14 border-t bg-sidebar md:hidden">
-        {nav.filter((n) => ['today', 'calls', 'appointments', 'reports'].includes(n.view)).concat({ view: 'settings' as View, icon: SettingsIcon }).map(({ view: v, icon: Icon }) => (
-          <button key={v} onClick={() => go(v)} className={cn('relative flex flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium', view === v ? 'text-white' : 'text-white/55')}>
-            <Icon className="size-[18px]" />{VIEWS[v]}
-            {!!counts[v] && <span className="absolute right-[22%] top-1.5 rounded-full bg-amber px-1 text-[10px] font-bold leading-4 text-white">{counts[v]}</span>}
+      <Sheet open={menu} onOpenChange={setMenu}>
+        <SheetContent side="left" className="w-[264px] gap-0 bg-ground p-0" aria-describedby={undefined}><SheetTitle className="sr-only">Menu</SheetTitle>{side}</SheetContent>
+      </Sheet>
+
+      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-40 flex h-14 border-t bg-surface md:hidden">
+        {MAIN.filter(([v]) => v !== 'lab' && ALLOWED[v](access)).map(([v, Icon]) => (
+          <button key={v} onClick={() => go(v)} aria-current={view === v ? 'page' : undefined} className={cn('relative flex flex-1 flex-col items-center justify-center gap-0.5 text-[12px] font-medium', view === v ? 'text-foreground [&_svg]:text-brand-ink' : 'text-muted-foreground')}>
+            <span className="relative"><Icon className="size-[18px]" />{!!counts[v] && <span className="absolute left-full top-[-5px] ml-0.5 text-[12px] leading-none text-brand-ink tabular">{counts[v]}</span>}</span>{name(v)}
           </button>
         ))}
       </nav>
 
-      <Palette open={palette} setOpen={setPalette} go={go} isOwner={isOwner} insights={insights} lab={lab} />
+      <Palette open={palette} setOpen={setPalette} go={go} access={access} name={name} />
     </div>
+  );
+}
+
+/** Who picks up right now, next to the assistant's name. Says nothing until we know. */
+function Answering() {
+  const { pause } = useApp();
+  if (!pause) return null;
+  const off = pause.paused || pause.unsure;
+  return <span className={cn('flex items-center gap-1.5 text-[13px] font-normal', off ? 'text-amber' : 'text-muted-foreground')}><i className={cn('size-2 rounded-full', off ? 'bg-amber' : 'bg-green')} />{pause.unsure ? 'Checking' : pause.paused ? 'Paused' : 'On'}</span>;
+}
+
+const navCls = (active: boolean) => cn('flex h-9 w-full flex-none items-center gap-2.5 rounded-lg px-2.5 text-left font-medium',
+  active ? 'bg-surface text-foreground shadow-[0_0_0_1px_var(--border)] [&>svg]:text-brand-ink' : 'text-muted-foreground hover:bg-accent hover:text-foreground');
+
+function NavItem({ active, onClick, icon, label, count, right }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string; count?: number; right?: React.ReactNode }) {
+  return <button onClick={onClick} aria-current={active ? 'page' : undefined} className={navCls(active)}>{icon}<span className="min-w-0 flex-1 truncate">{label}</span>{right}{!!count && <span className="text-[13px] text-brand-ink tabular">{count}</span>}</button>;
+}
+
+function OfficeMenu() {
+  const { office, offices, setOffice } = useApp();
+  const inner = <><Mark /><span className="min-w-0 flex-1 truncate font-medium">{office.name}</span></>;
+  if (offices.length < 2) return <div className="mb-2 flex items-center gap-2.5 p-2">{inner}</div>;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger aria-label={`Office: ${office.name}. Change office`} className="mb-2 flex w-full flex-none items-center gap-2.5 rounded-lg p-2 text-left hover:bg-accent">{inner}<ChevronsUpDown className="size-4 flex-none text-muted-foreground" /></DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-[240px]">
+        {offices.map((o) => <DropdownMenuItem key={o.id} onSelect={() => { setOffice(o.id); location.hash = location.hash.split('/')[0]; }}><span className="min-w-0 flex-1 truncate">{o.name}</span>{o.id === office.id && <Check className="text-brand-ink" />}</DropdownMenuItem>)}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function UserMenu() {
+  const { me, office, dark, setDark } = useApp();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger className="mt-1.5 flex w-full flex-none items-center gap-2.5 rounded-lg p-2 text-left hover:bg-accent">
+        <Initials name={me.email} size="sm" />
+        <span className="min-w-0 flex-1"><span className="block truncate font-medium leading-tight">{me.email.split('@')[0]}</span><span className="block truncate text-[13px] leading-tight text-muted-foreground">{(office as { role_label?: string }).role_label}{DEV && ', local preview'}</span></span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side="top" className="w-[220px]">
+        <DropdownMenuLabel className="truncate font-normal text-muted-foreground">{me.email}</DropdownMenuLabel>
+        <DropdownMenuItem onSelect={() => setDark(!dark)}>{dark ? <Sun /> : <Moon />} {dark ? 'Light mode' : 'Dark mode'}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => location.assign('/app/classic')}><Undo2 /> Classic view</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={signOut}><LogOut /> Sign out</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -161,128 +213,17 @@ function useLabUnread(officeId: string, on: boolean, at: string) {
   return n;
 }
 
-/** One bar for every page: search, office (location), date range, quick actions. */
-function TopBar({ view, openPalette, go }: { view: View; openPalette: () => void; go: (v: View, id?: string | null) => void }) {
-  const { office, offices, setOffice, range, setRange, calls, dark, setDark } = useApp();
-  const next = calls.find(isOpen);
-  return (
-    <header className="flex-none border-b bg-surface">
-      <div className="flex h-[56px] items-center gap-2 px-4 md:px-6">
-        <div className="md:hidden"><Logo small /></div>
-        <button onClick={openPalette} className="hidden h-9 w-full max-w-[420px] items-center gap-2 rounded-lg border bg-tile px-3 text-left text-[13px] text-faint hover:bg-accent sm:flex">
-          <Search className="size-4" /><span className="flex-1">Search calls, patients, pages</span><Kbd>⌘K</Kbd>
-        </button>
-        <div className="ml-auto flex items-center gap-1.5">
-          {DEV && <span className="mr-1 rounded-md bg-amber-soft px-1.5 py-0.5 text-[11px] font-semibold text-amber">Local preview</span>}
-          <Bell_ go={go} />
-          <Button variant="ghost" size="icon" aria-label={dark ? 'Light mode' : 'Dark mode'} onClick={() => setDark(!dark)}>{dark ? <Sun className="size-4" /> : <Moon className="size-4" />}</Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild><Button size="sm" className="gap-1.5"><Plus className="size-4" /> <span className="hidden sm:inline">Quick action</span></Button></DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-[230px]">
-              <DropdownMenuItem disabled={!next} onSelect={() => next && go('calls', next.id)}><PhoneCall /> Call back the next patient</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => go('insurance')}><ShieldCheck /> Check a patient's insurance</DropdownMenuItem>
-              {officePerms(office).has('manage_lab') && <DropdownMenuItem onSelect={() => go('lab')}><FlaskConical /> Open lab cases</DropdownMenuItem>}
-              <DropdownMenuItem onSelect={() => go('outreach')}><Megaphone /> Upload a recall list</DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={openPalette}><CommandIcon /> Search everything</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <div className="md:hidden"><UserMenu compact /></div>
-        </div>
-      </div>
-      <div className="flex flex-wrap items-center gap-2 px-4 pb-3 md:px-6">
-        <h1 className="mr-2 text-[15px] font-bold tracking-tight">{VIEWS[view]}</h1>
-        {offices.length > 1 ? (
-          <Select value={office.id} onValueChange={setOffice}>
-            <SelectTrigger size="sm" className="h-8 min-w-[170px] bg-surface" aria-label="Location"><MapPin className="size-3.5 text-faint" /><SelectValue /></SelectTrigger>
-            <SelectContent>{offices.map((o) => <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>)}</SelectContent>
-          </Select>
-        ) : <span className="inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[13px] text-muted-foreground"><MapPin className="size-3.5 text-faint" />{office.name}</span>}
-        <Select value={range} onValueChange={(v) => setRange(v as RangeKey)}>
-          <SelectTrigger size="sm" className="h-8 min-w-[140px] bg-surface" aria-label="Date range"><CalendarDays className="size-3.5 text-faint" /><SelectValue /></SelectTrigger>
-          <SelectContent>{(Object.keys(RANGE_LABEL) as RangeKey[]).map((k) => <SelectItem key={k} value={k}>{RANGE_LABEL[k]}</SelectItem>)}</SelectContent>
-        </Select>
-      </div>
-    </header>
-  );
-}
-
-/** Notifications from real calls: urgent ones still open, then new call-backs from the last day. */
-function Bell_({ go }: { go: (v: View, id?: string | null) => void }) {
-  const { calls, office } = useApp();
-  const items = React.useMemo(() => {
-    const day = Date.now() - 864e5;
-    // Settings > Notifications: only the events this person's role has "In app" ticked for.
-    return calls.filter((c) => isOpen(c) && wantsInApp(office, c) && (isUrgent(c) || new Date(c.started_at).getTime() >= day))
-      .sort((a, b) => Number(isUrgent(b)) - Number(isUrgent(a)) || b.started_at.localeCompare(a.started_at)).slice(0, 8);
-  }, [calls, office]);
-  const older = calls.filter(isOpen).length - items.length;
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="relative" aria-label={`Notifications, ${items.length} waiting`}>
-          <Bell className="size-4" />
-          {items.length > 0 && <span className="absolute right-1 top-1 grid min-w-4 place-items-center rounded-full bg-red px-1 text-[10px] font-bold leading-4 text-white">{items.length}</span>}
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-[340px]">
-        <DropdownMenuLabel>Waiting on your team</DropdownMenuLabel>
-        {!items.length && <div className="px-2 py-3 text-[13px] text-muted-foreground">Nothing new today. Urgent calls and new call-backs show here.</div>}
-        {items.map((c) => (
-          <DropdownMenuItem key={c.id} onSelect={() => go('calls', c.id)} className="items-start">
-            <i className={cn('mt-1.5 size-2 flex-none rounded-full', isUrgent(c) ? 'bg-red' : 'bg-amber')} />
-            <span className="min-w-0 flex-1"><span className="block truncate font-medium">{isUrgent(c) ? 'Urgent: ' : ''}{callerName(c)}</span><span className="block truncate text-xs text-muted-foreground">{reasonText(c)}</span></span>
-            <span className="flex-none text-xs text-faint">{new Date(c.started_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
-          </DropdownMenuItem>
-        ))}
-        {older > 0 && <><DropdownMenuSeparator /><DropdownMenuItem onSelect={() => go('calls')}>{older} older follow-up{older === 1 ? '' : 's'} in the hub</DropdownMenuItem></>}
-        {items.length > 0 && <>{!older && <DropdownMenuSeparator />}<DropdownMenuItem onSelect={() => go('calls')}>Open Calls</DropdownMenuItem></>}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-function NavItem({ active, onClick, icon, label, count, demo }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string; count?: number; demo?: boolean }) {
-  return (
-    <button onClick={onClick} aria-current={active ? 'page' : undefined} className={cn('flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13.5px] font-medium transition-colors',
-      active ? 'bg-sidebar-primary text-white shadow-sm' : 'text-sidebar-foreground hover:bg-sidebar-accent hover:text-white')}>
-      {icon}<span className="flex-1">{label}</span>
-      {demo && <span className="rounded border border-dashed border-white/30 px-1 text-[10px] font-semibold uppercase tracking-wide text-white/55">Demo</span>}
-      {!!count && <span className={cn('rounded-md px-1.5 text-[11px] font-bold tabular', active ? 'bg-white/20 text-white' : 'bg-[#fbbf24]/20 text-[#fcd34d]')}>{count}</span>}
-    </button>
-  );
-}
-
-function UserMenu({ compact }: { compact?: boolean }) {
-  const { me, dark, setDark } = useApp();
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger className={cn('flex w-full items-center gap-2 rounded-lg text-left', compact ? 'p-1' : 'px-2 py-1.5 hover:bg-sidebar-accent')}>
-        <Initials name={me.email} size="sm" className={compact ? undefined : 'bg-white/10 text-white shadow-none'} />
-        {!compact && <span className="min-w-0 flex-1 truncate text-[12.5px] text-white/70">{me.email}</span>}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align={compact ? 'end' : 'start'} className="w-[220px]">
-        <DropdownMenuLabel className="truncate font-normal text-muted-foreground">{me.email}</DropdownMenuLabel>
-        <DropdownMenuItem onSelect={() => setDark(!dark)}>{dark ? <Sun /> : <Moon />} {dark ? 'Light mode' : 'Dark mode'}</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => location.assign('/app/classic')}><Undo2 /> Classic view</DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={signOut}><LogOut /> Sign out</DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-function Palette({ open, setOpen, go, isOwner, insights, lab }: { open: boolean; setOpen: (o: boolean) => void; go: (v: View, id?: string | null) => void; isOwner: boolean; insights: boolean; lab: boolean }) {
+function Palette({ open, setOpen, go, access, name }: { open: boolean; setOpen: (o: boolean) => void; go: (v: View, id?: string | null) => void; access: Access; name: (v: View) => string }) {
   const { calls, setDark, dark } = useApp();
   const run = (fn: () => void) => { setOpen(false); fn(); };
   const todo = calls.filter(isOpen).slice(0, 6);
   return (
     <CommandDialog open={open} onOpenChange={setOpen} title="Search" description="Jump to a page or a call">
-      <CommandInput placeholder="Search calls, pages…" />
+      <CommandInput placeholder="Search calls and pages" />
       <CommandList>
         <CommandEmpty>Nothing found.</CommandEmpty>
         <CommandGroup heading="Go to">
-          {(['today', 'calls', 'agent', 'appointments', 'lab', 'patients', 'reports', 'outreach', 'insurance', 'workflows', 'integrations', 'settings'] as View[]).filter((v) => (insights || v !== 'reports') && (lab || v !== 'lab')).map((v) => <CommandItem key={v} onSelect={() => run(() => go(v))}>{VIEWS[v]}</CommandItem>)}
+          {(Object.keys(VIEWS) as View[]).filter((v) => ALLOWED[v](access)).map((v) => <CommandItem key={v} onSelect={() => run(() => go(v))}>{name(v)}</CommandItem>)}
         </CommandGroup>
         {todo.length > 0 && (
           <CommandGroup heading="Waiting on you">
@@ -298,7 +239,7 @@ function Palette({ open, setOpen, go, isOwner, insights, lab }: { open: boolean;
         </CommandGroup>
         <CommandGroup heading="Actions">
           <CommandItem onSelect={() => run(() => setDark(!dark))}>{dark ? 'Light mode' : 'Dark mode'}</CommandItem>
-          <CommandItem onSelect={() => run(() => location.assign('/app/classic'))}>Open classic view{isOwner ? ' (usage, uploads)' : ''}</CommandItem>
+          <CommandItem onSelect={() => run(() => location.assign('/app/classic'))}>Open classic view</CommandItem>
           <CommandItem onSelect={() => run(signOut)}>Sign out</CommandItem>
         </CommandGroup>
       </CommandList>

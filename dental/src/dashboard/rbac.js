@@ -17,29 +17,33 @@ const ROLE_LABEL = {
 };
 const LEGACY = { owner: 'practice_owner', front_desk: 'receptionist', staff: 'receptionist' };
 
-const PERMS = ['view_calls', 'play_recordings', 'manage_appointments', 'view_insights', 'manage_lab', 'change_ai', 'launch_campaigns', 'view_billing', 'manage_users'];
-// Permissions that existed before an office first saved its matrix. A permission added later (view_insights and manage_lab, Dec 2026)
+const PERMS = ['view_calls', 'play_recordings', 'manage_appointments', 'view_insights', 'manage_lab', 'change_ai', 'launch_campaigns', 'view_billing', 'manage_users', 'view_activity'];
+// Permissions that existed before an office first saved its matrix. A permission added later (view_insights, manage_lab and view_activity, Dec 2026)
 // takes the role's default until the office saves the Roles tab again (saves record `known`).
 const ORIGINAL = ['view_calls', 'play_recordings', 'manage_appointments', 'change_ai', 'launch_campaigns', 'view_billing', 'manage_users'];
 const PERM_LABEL = {
-  view_calls: 'View calls and transcripts',
-  play_recordings: 'Play and download recordings',
-  manage_appointments: 'Book and change appointments',
-  view_insights: 'See reports and performance numbers',
-  manage_lab: 'Manage lab cases and patient files',
-  change_ai: 'Change the AI agent',
+  view_calls: 'See calls, texts and transcripts',
+  play_recordings: 'Play recordings',
+  manage_appointments: 'Call back, text and close conversations',
+  view_insights: 'See reports and office numbers',
+  manage_lab: 'Manage lab cases and files',
+  change_ai: 'Change what the assistant says and does',
   launch_campaigns: 'Launch campaigns',
-  view_billing: 'See billing conversations',
-  manage_users: 'Manage users and security'
+  view_billing: 'See billing and insurance conversations only',
+  manage_users: 'Manage people, roles and alerts',
+  view_activity: 'See the activity log'
 };
 const ALL = [...PERMS];
 const DEFAULTS = {
   practice_owner: ALL,
-  office_manager: ALL.filter((p) => p !== 'manage_users'),
+  office_manager: ALL,
   receptionist: ['view_calls', 'manage_appointments'],
-  dentist: ['view_calls', 'view_insights', 'manage_lab'],
+  dentist: ['view_calls', 'view_insights', 'manage_lab', 'manage_users', 'view_activity'],
   billing_staff: ['view_billing']
 };
+// Since Dec 25, 2026 office managers and dentists manage people, roles and alerts by default. A matrix saved before that (its `known`
+// has no view_activity) could only hold the old default, so they get it there too until the office saves the Roles tab again.
+const NOW_MANAGE_USERS = ['office_manager', 'dentist'];
 const LOCKED = { practice_owner: ['manage_users'] }; // can't be unticked
 
 function normRole(r) {
@@ -54,7 +58,8 @@ function roleMatrix(office) {
   const out = {};
   for (const role of ROLES) {
     const list = Array.isArray(saved[role])
-      ? [...saved[role].filter((p) => PERMS.includes(p)), ...DEFAULTS[role].filter((p) => !known.includes(p))]
+      ? [...saved[role].filter((p) => PERMS.includes(p)), ...DEFAULTS[role].filter((p) => !known.includes(p)),
+        ...(!known.includes('view_activity') && NOW_MANAGE_USERS.includes(role) ? ['manage_users'] : [])]
       : DEFAULTS[role];
     out[role] = [...new Set([...list, ...(LOCKED[role] || [])])].sort((a, b) => PERMS.indexOf(a) - PERMS.indexOf(b));
   }
