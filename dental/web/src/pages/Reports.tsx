@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Empty } from '@/components/bits';
-import { BarRow, Bars, Card, Delta, Figure, hourLabel, money, Page, PageHead, pct, prevSpanText, SegTabs, spanText, TOPIC_LABEL } from '@/components/dash';
+import { BarRow, Bars, Card, Delta, Figure, hourLabel, money, Page, PageHead, prevSpanText, SegTabs, shares, spanText, TOPIC_LABEL } from '@/components/dash';
 import { officePerms } from '@/lib/team-api';
 import { CallLog } from './CallLog';
 
@@ -52,8 +52,8 @@ function Body({ o, ai }: { o: Overview; ai: string }) {
         </div>
       </Card>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-        <Card title={o.bucket === 'hour' ? 'Calls by hour' : 'Calls by day'}><Bars name={o.bucket === 'hour' ? 'Calls by hour' : 'Calls by day'} data={bars} /></Card>
-        <Card title="Who handled them">{total ? who.map(([l, n], i) => <BarRow key={l} label={l} n={n} max={total} on={i === 0} right={`${pct(n, total)}%`} />) : <p className="py-8 text-center text-muted-foreground">No calls in this period.</p>}</Card>
+        <Card title={o.bucket === 'hour' ? 'Calls by hour' : 'Calls by day'}>{bars.some((b) => b.v) ? <Bars name={o.bucket === 'hour' ? 'Calls by hour' : 'Calls by day'} data={bars} /> : <p className="py-8 text-center text-muted-foreground">No calls in this period.</p>}</Card>
+        <Card title="Who handled them">{total ? who.map(([l, n], i) => <BarRow key={l} label={l} n={n} max={total} on={i === 0} right={`${shares(who.map((x) => x[1]))[i]}%`} />) : <p className="py-8 text-center text-muted-foreground">No calls in this period.</p>}</Card>
       </div>
       <Reasons o={o} />
       <Heat o={o} />
@@ -69,7 +69,7 @@ function Reasons({ o }: { o: Overview }) {
     <Card title="Why people called">
       {!rows.length ? <p className="py-8 text-center text-muted-foreground">No calls in this period.</p> : (
         <table className="w-full tabular [&_td]:py-2.5 [&_td]:pl-4 [&_td:first-child]:pl-0 [&_th]:pb-1.5 [&_th]:pl-4 [&_th]:whitespace-nowrap [&_th]:text-right [&_th]:text-[13px] [&_th]:font-medium [&_th]:text-muted-foreground">
-          <thead><tr><th><span className="sr-only">Reason</span></th><th><i className="mr-1.5 inline-block size-2.5 rounded-[2px] bg-bar" />Calls</th><th><i className="mr-1.5 inline-block size-2.5 rounded-[2px] bg-brand" />Booked</th><th className="max-sm:hidden">Before</th></tr></thead>
+          <thead><tr><th><span className="sr-only">Reason</span></th><th><i className="mr-1.5 inline-block size-2.5 rounded-[2px] bg-bar" />Calls</th><th><i className="mr-1.5 inline-block size-2.5 rounded-[2px] bg-brand" />Booked</th><th className="max-sm:hidden">Period before</th></tr></thead>
           <tbody>{rows.map(([k, d]) => (
             <tr key={k} className="border-t">
               <td className="w-full"><div className="grid items-center gap-x-4 gap-y-1.5 md:grid-cols-[190px_minmax(0,1fr)]"><span className="font-medium">{TOPIC_LABEL[k] || k}</span>
@@ -88,10 +88,10 @@ function Heat({ o }: { o: Overview }) {
   return (
     <Card title="Busiest times">
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[560px] table-fixed border-separate border-spacing-[3px] tabular">
-          <thead><tr><th className="w-24"><span className="sr-only">Day</span></th>{o.heat.bands.map(([a, b]) => <th key={a} className="pb-1 text-center text-[13px] font-medium text-muted-foreground">{bandLabel(a, b)}</th>)}</tr></thead>
+        <table className="w-full table-fixed border-separate border-spacing-[3px] tabular max-sm:text-[12px]">
+          <thead><tr><th className="w-10 sm:w-24"><span className="sr-only">Day</span></th>{o.heat.bands.map(([a, b]) => <th key={a} className="pb-1 text-center align-bottom text-[13px] max-sm:text-[12px] font-medium text-muted-foreground">{bandLabel(a, b)}</th>)}</tr></thead>
           <tbody>{o.heat.grid.map((row, d) => (
-            <tr key={d}><th className="text-left font-normal">{DAY_NAME[o.heat.days[d]]}</th>
+            <tr key={d}><th className="text-left font-normal"><span className="sm:hidden">{DAY_NAME[o.heat.days[d]].slice(0, 3)}</span><span className="max-sm:hidden">{DAY_NAME[o.heat.days[d]]}</span></th>
               {row.map((n, b) => <td key={b} className="h-9 rounded-md text-center" style={{ background: n ? `color-mix(in srgb, var(--slab) ${Math.round(10 + (n / max) * 42)}%, var(--surface))` : 'var(--tile)' }}>{n || ''}</td>)}
             </tr>))}</tbody>
         </table>

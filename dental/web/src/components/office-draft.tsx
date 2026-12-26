@@ -5,6 +5,7 @@ import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
+import { useUnsaved } from '@/lib/unsaved';
 
 /*
  * One draft of the office's settings, shared by the assistant's page and Settings > Practice. Saves through
@@ -29,22 +30,20 @@ export function useOfficeDraft(canEdit: boolean): OfficeDraft {
   }, [office.id, canEdit]);
   const set: SetDraft = (fn) => setD((cur) => { const n = clone(cur!); fn(n); return n; });
   const dirty = !!d && JSON.stringify(d) !== JSON.stringify(saved);
-  React.useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); };
-    addEventListener('beforeunload', warn); return () => removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  useUnsaved(dirty);
 
   const save = async () => {
     if (!d) return;
     setBusy(true); setErrors([]);
-    const { texting, outreach: _o, pause, ...shared } = d.dental; // outreach switches are never sent from here
-    // Texting and pausing are set up by Svaraa admins only, and go along only when changed here: an old tab must not switch them back.
-    const differs = (k: 'texting' | 'pause') => JSON.stringify(d.dental[k]) !== JSON.stringify(saved?.dental[k]);
-    const dental = { ...shared, ...(me.is_admin && differs('texting') ? { texting } : {}), ...(me.is_admin && differs('pause') ? { pause } : {}) };
+    // Only what was changed here goes along, so two open tabs or two people don't put each other's old values back.
+    const differs = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
+    const adminOnly = ['texting', 'pause']; // outreach switches are never sent from here
+    const dental = Object.fromEntries(Object.entries(d.dental).filter(([k, v]) => k !== 'outreach' && (me.is_admin || !adminOnly.includes(k)) && differs(v, saved?.dental[k as keyof Settings['dental']])));
+    const body = { dental, ...(d.timezone !== saved?.timezone ? { timezone: d.timezone } : {}), ...(differs(d.business_hours, saved?.business_hours) ? { business_hours: d.business_hours } : {}) };
     try {
-      const next = await api.saveSettings(office.id, { timezone: d.timezone, business_hours: d.business_hours, dental });
-      setSaved(next); setD(clone(next)); applySettings(next); toast('Saved. The next call uses it.');
+      const next = await api.saveSettings(office.id, body);
+      setSaved(next); setD((cur) => (cur === d ? clone(next) : cur)); // keep anything typed while it was saving
+      applySettings(next); toast('Saved. The next call uses it.');
     } catch (e) {
       const b = (e as ApiError).body as { errors?: string[] } | null;
       setErrors(b?.errors || ['Could not save. Try again.']);
@@ -52,7 +51,7 @@ export function useOfficeDraft(canEdit: boolean): OfficeDraft {
   };
   const bar = dirty ? (
     <div className="sticky bottom-3 z-20 mt-6 flex flex-wrap items-center gap-2 rounded-[14px] border bg-surface py-3 pl-5 pr-3 shadow-float">
-      <div className="mr-auto min-w-0" role="status">{errors.length ? <ul className="text-red">{errors.map((e) => <li key={e}>{e}</li>)}</ul> : <span className="font-medium">Changes not saved yet</span>}</div>
+      <div className="mr-auto min-w-0 max-sm:w-full" role="status">{errors.length ? <ul className="text-red">{errors.map((e) => <li key={e}>{e}</li>)}</ul> : <span className="font-medium">Changes not saved yet</span>}</div>
       <Button variant="ghost" onClick={() => { setD(clone(saved)); setErrors([]); }}>Discard</Button>
       <Button onClick={save} disabled={busy}>{busy ? 'Saving' : 'Save changes'}</Button>
     </div>

@@ -1,4 +1,4 @@
-import type { CallRow } from './api';
+import type { CallRow, Office } from './api';
 import type { RangeKey } from './store';
 import { afterHours, isOpen, isUrgent } from './format';
 
@@ -20,12 +20,13 @@ export function rangeWindow(range: RangeKey, timeZone?: string, now = new Date()
 }
 export const inRange = (c: CallRow, w: [number, number]) => { const t = Date.parse(c.started_at); return t >= w[0] && t < w[1]; };
 
-export type Outcome = 'hung_up' | 'urgent' | 'booked' | 'moved' | 'cancelled' | 'transferred' | 'request' | 'message' | 'call_back' | 'spam' | 'answered';
+export type Outcome = 'hung_up' | 'urgent' | 'booked' | 'moved' | 'cancelled' | 'transferred' | 'request' | 'message' | 'call_back' | 'spam' | 'voicemail' | 'no_answer' | 'opted_out' | 'answered';
 export const OUTCOME: Record<Outcome, { label: string; tone: 'red' | 'amber' | 'green' | 'blue' | 'grey' }> = {
   booked: { label: 'Visit booked', tone: 'green' }, moved: { label: 'Visit moved', tone: 'green' }, cancelled: { label: 'Visit cancelled', tone: 'grey' },
   request: { label: 'Visit request taken', tone: 'blue' }, answered: { label: 'Question answered', tone: 'grey' }, transferred: { label: 'Transferred to staff', tone: 'blue' },
   message: { label: 'Message for the team', tone: 'blue' }, call_back: { label: 'Call back needed', tone: 'amber' }, urgent: { label: 'Urgent', tone: 'red' },
-  hung_up: { label: 'Hung up', tone: 'grey' }, spam: { label: 'Spam or robocall', tone: 'grey' }
+  hung_up: { label: 'Hung up', tone: 'grey' }, spam: { label: 'Spam or robocall', tone: 'grey' },
+  voicemail: { label: 'Left a voicemail', tone: 'grey' }, no_answer: { label: 'No answer', tone: 'grey' }, opted_out: { label: 'Asked us to stop', tone: 'grey' }
 };
 /** A call that rang the office because the AI was paused (src/voice/calls.js). */
 export const whilePaused = (c: Pick<CallRow, 'retell_call_id'>) => c.retell_call_id?.startsWith('twilio_') ?? false;
@@ -42,10 +43,11 @@ export function outcomeOf(c: CallRow): Outcome {
   if (c.outcome === 'message_taken') return 'message';
   if (c.intent === 'spam') return 'spam';
   if (isOpen(c)) return 'call_back';
+  if (c.outcome === 'voicemail' || c.outcome === 'no_answer' || c.outcome === 'opted_out') return c.outcome;
   return 'answered';
 }
 
-export type Topic = 'urgent' | 'spam' | 'change_visit' | 'new_patient_visit' | 'book_visit' | 'insurance' | 'message' | 'question';
+export type Topic = 'urgent' | 'spam' | 'change_visit' | 'new_patient_visit' | 'book_visit' | 'insurance' | 'message' | 'hung_up' | 'not_reached' | 'question';
 const isNew = (c: CallRow) => c.intent === 'new_patient' || /^new patient/i.test(c.reason || '');
 export function topicOf(c: CallRow): Topic {
   if (isUrgent(c)) return 'urgent';
@@ -54,6 +56,8 @@ export function topicOf(c: CallRow): Topic {
   if (c.outcome === 'booked' || c.follow_up_status === 'booked' || REQUESTED.includes(c.outcome || '') || /^(new|existing) patient:/i.test(c.reason || '')) return isNew(c) ? 'new_patient_visit' : 'book_visit';
   if (c.intent === 'insurance' || /insurance/i.test(c.reason || '')) return 'insurance';
   if (c.outcome === 'message_taken') return 'message';
+  if (c.outcome === 'abandoned') return 'hung_up';
+  if (['voicemail', 'no_answer', 'opted_out'].includes(c.outcome || '')) return 'not_reached';
   return 'question';
 }
 
@@ -70,14 +74,14 @@ export type Segment = 'all' | 'inbound' | 'outbound' | 'texts' | 'transferred' |
 export const SEGMENTS: Record<Segment, string> = {
   all: 'All calls', inbound: 'Inbound', outbound: 'Outbound', texts: 'Texts', transferred: 'Transferred', hung_up: 'Hung up', after_hours: 'After hours', urgent: 'Urgent'
 };
-export function inSegment(c: CallRow, s: Segment): boolean {
+export function inSegment(c: CallRow, s: Segment, office: Office): boolean {
   switch (s) {
     case 'inbound': return c.direction === 'inbound';
     case 'outbound': return c.direction === 'outbound';
     case 'texts': return c.direction === 'sms';
     case 'transferred': return TRANSFERRED.includes(c.outcome || '');
     case 'hung_up': return c.outcome === 'abandoned' && !whilePaused(c);
-    case 'after_hours': return c.direction === 'inbound' && afterHours(c.started_at);
+    case 'after_hours': return c.direction === 'inbound' && afterHours(c.started_at, office);
     case 'urgent': return isUrgent(c);
     default: return true;
   }

@@ -1,3 +1,4 @@
+import { local } from '@/lib/format';
 import * as React from 'react';
 import { cn } from '@/lib/utils';
 import type { Overview } from '@/lib/api';
@@ -41,7 +42,7 @@ export const LinkBtn = ({ onClick, children, className }: { onClick: () => void;
 /** The change against the period before, in words anyone can read. */
 export function Delta({ now, prev, money: isMoney }: { now: number; prev: number; money?: boolean }) {
   const was = isMoney ? money(prev) : prev.toLocaleString('en-US');
-  return <span className="text-[13px] text-muted-foreground tabular">{now === prev ? 'Same as before' : `${now > prev ? 'Up' : 'Down'} from ${was}`}</span>;
+  return <span className="text-[13px] text-muted-foreground tabular">{now === prev ? 'Same as before' : !prev ? 'None in the period before' : `${now > prev ? 'Up' : 'Down'} from ${was}`}</span>;
 }
 
 /** Calls per day (or hour): grey bars, the current one in blue, the number on top. */
@@ -89,7 +90,7 @@ export function Group({ title, note, children, plain }: { title: React.ReactNode
 export const money = (n: number) => '$' + Math.round(n).toLocaleString('en-US');
 export const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 0);
 
-const short = (iso: string) => new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
+const short = (iso: string) => local(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
 /** "Dec 9 to Dec 15" (or one day). */
 export function spanText(o: Pick<Overview, 'from' | 'to' | 'range'>) {
   const end = new Date(new Date(o.to).getTime() - 1).toISOString();
@@ -103,13 +104,18 @@ export const hourLabel = (h: number) => (h % 24 === 0 ? '12 AM' : h < 12 ? `${h}
 
 export const TOPIC_LABEL: Record<string, string> = {
   book_visit: 'Book a visit', new_patient_visit: 'New patient visit', change_visit: 'Move or cancel a visit', insurance: 'Insurance question',
-  urgent: 'Urgent problem', message: 'Message for the team', question: 'General question', spam: 'Spam or robocall'
+  urgent: 'Urgent problem', message: 'Message for the team', hung_up: 'Hung up early', not_reached: 'Not reached', question: 'General question', spam: 'Spam or robocall'
 };
 
 /** Underline tabs. */
 export function SegTabs<T extends string>({ value, onChange, items, label, className }: { value: T; onChange: (v: T) => void; items: [T, React.ReactNode, number?][]; label?: string; className?: string }) {
+  const box = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => { // on a phone, keep the chosen tab in view
+    const b = box.current; const t = b?.querySelector<HTMLElement>('[aria-selected=true]');
+    if (b && t) b.scrollLeft = Math.max(0, t.offsetLeft - b.offsetLeft - (b.clientWidth - t.offsetWidth) / 2);
+  }, [value]);
   return (
-    <div className={cn('flex gap-5 overflow-x-auto border-b [scrollbar-width:none]', className)} role="tablist" aria-label={label}>
+    <div ref={box} className={cn('flex gap-5 overflow-x-auto border-b [scrollbar-width:none]', className)} role="tablist" aria-label={label}>
       {items.map(([k, text, n]) => (
         <button key={k} type="button" role="tab" aria-selected={value === k} onClick={() => onChange(k)} className={cn('h-[38px] flex-none whitespace-nowrap font-medium focus-visible:-outline-offset-2',
           value === k ? 'text-foreground shadow-[inset_0_-2px_var(--brand)]' : 'text-muted-foreground hover:text-foreground')}>
@@ -123,4 +129,12 @@ export function SegTabs<T extends string>({ value, onChange, items, label, class
 /** A plain number with its name, for a row of figures inside one card. */
 export function Figure({ label, value, children }: { label: React.ReactNode; value: React.ReactNode; children?: React.ReactNode }) {
   return <div className="min-w-0 lg:border-l lg:pl-5 lg:first:border-0 lg:first:pl-0"><div className="text-muted-foreground">{label}</div><b className="block text-[30px] font-bold leading-[1.2] tracking-[-.03em] tabular">{value}</b>{children}</div>;
+}
+
+/** Whole percentages that add up to 100. */
+export function shares(ns: number[]): number[] {
+  const total = ns.reduce((a, b) => a + b, 0); if (!total) return ns.map(() => 0);
+  const raw = ns.map((n) => (n / total) * 100); const out = raw.map(Math.floor);
+  raw.map((x, i) => [x - out[i], i]).sort((a, b) => b[0] - a[0]).slice(0, 100 - out.reduce((a, b) => a + b, 0)).forEach(([, i]) => { out[i]++; });
+  return out;
 }

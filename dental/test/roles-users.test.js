@@ -33,7 +33,7 @@ async function seed(route) {
 test('me: roles read with their new names and permissions; old owner/front_desk map across', async () => {
   const { route } = app();
   const o = (await get(route, '/api/me', 'owner')).json.offices.find((x) => x.id === OFFICE);
-  assert.equal(o.role, 'practice_owner'); assert.equal(o.role_label, 'Practice Owner');
+  assert.equal(o.role, 'practice_owner'); assert.equal(o.role_label, 'Owner');
   assert.ok(o.perms.includes('manage_users'));
   const d = (await get(route, '/api/me', 'desk')).json.offices[0];
   assert.equal(d.role, 'receptionist');
@@ -137,7 +137,7 @@ test('users tab: invite through Cognito, change role, disable and enable, guardr
   assert.equal((await post(route, `/api/offices/${OFFICE}/users/${sub}`, 'mgr', { role: 'billing_staff' })).status, 200);
   // A disabled membership can no longer sign in to that office.
   await post(route, `/api/offices/${OFFICE}/users/desk`, 'owner', { active: false });
-  assert.equal((await get(route, '/api/me', 'desk')).status, 401);
+  assert.equal((await get(route, '/api/me', 'desk')).status, 403);
   // Audit log shows these changes.
   const log = (await get(route, `/api/offices/${OFFICE}/audit`, 'owner')).json.entries.map((e) => e.action);
   for (const a of ['invite_user:receptionist', 'change_role:dentist', 'disable_user', 'enable_user', 'update_roles']) assert.ok(log.includes(a), a);
@@ -265,4 +265,17 @@ test("only an owner changes the owner's alerts", async () => {
   const no = await put(route, url, 'doc', { roles, numbers: [] });
   assert.equal(no.status, 403); assert.equal(no.json.error, 'owner_alerts');
   assert.equal((await put(route, url, 'owner', { roles, numbers: [] })).status, 200);
+});
+
+test('settings saves from two tabs: only what changed goes in, and stale role edits are refused', async () => {
+  const { route } = await app();
+  const url = `/api/offices/${OFFICE}`;
+  const seen = (await get(route, `${url}/team`, 'owner')).json.matrix;
+  assert.equal((await put(route, `${url}/roles`, 'owner', { matrix: { receptionist: ['view_calls'] }, seen })).status, 200);
+  const stale = await put(route, `${url}/roles`, 'owner', { matrix: { receptionist: ['view_calls', 'play_recordings'] }, seen });
+  assert.equal(stale.status, 409); assert.equal(stale.json.error, 'changed_elsewhere');
+  assert.equal((await put(route, `${url}/roles`, 'owner', { matrix: { billing_staff: ['view_billing'] }, seen })).status, 200, 'another role is not affected');
+  await put(route, `${url}/notifications`, 'owner', { roles: {}, numbers: [{ number: '+13125550111', label: 'Cell', events: ['emergency_call'] }] });
+  const after = await put(route, `${url}/notifications`, 'owner', { roles: {} });
+  assert.equal(after.json.numbers.length, 1, 'phones stay when a save does not send them');
 });

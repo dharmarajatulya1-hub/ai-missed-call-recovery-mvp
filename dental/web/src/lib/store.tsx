@@ -1,3 +1,5 @@
+import { setZone } from './format';
+import { okToLeave } from './unsaved';
 import * as React from 'react';
 import { safetyApi, type PauseState } from './safety-api';
 import { api, recentCalls, type CallRow, type Me, type Office, type Settings } from './api';
@@ -12,9 +14,16 @@ export function useRoute(): [View, string | null, (v: View, id?: string | null) 
     if (v === 'tasks') v = 'calls'; // old links
     return [(v in VIEWS ? v : 'today') as View, id || null] as const;
   };
-  const [r, setR] = React.useState(parse);
-  React.useEffect(() => { const on = () => setR(parse()); addEventListener('hashchange', on); return () => removeEventListener('hashchange', on); }, []);
+  const [r, setR] = React.useState(parse); const at = React.useRef(r); at.current = r;
+  // Settings tabs each have their own draft; the assistant's tabs share one.
+  const leaves = (v: View, id: string | null) => v !== at.current[0] || (v === 'settings' && id !== at.current[1]);
+  React.useEffect(() => { const on = () => {
+    const next = parse();
+    if (leaves(next[0], next[1]) && !okToLeave()) { history.pushState(null, '', '#' + at.current[0] + (at.current[1] ? '/' + at.current[1] : '')); return; }
+    setR(next);
+  }; addEventListener('hashchange', on); return () => removeEventListener('hashchange', on); }, []);
   const go = React.useCallback((v: View, id?: string | null) => {
+    if (leaves(v, id || null) && !okToLeave()) return;
     const h = '#' + v + (id ? '/' + id : '');
     if (location.hash !== h) history.pushState(null, '', h);
     setR([v, id || null]);
@@ -41,7 +50,8 @@ export const useApp = () => { const c = React.useContext(Ctx); if (!c) throw new
 const THIRTY_DAYS = 30 * 864e5;
 
 export function AppProvider({ me, children }: { me: Me; children: React.ReactNode }) {
-  const offices = me.offices;
+  const [edited, setEdited] = React.useState<Record<string, Partial<Office>>>({}); // hours and time zone saved since sign-in
+  const offices = React.useMemo(() => me.offices.map((o) => (edited[o.id] ? { ...o, ...edited[o.id] } : o)), [me.offices, edited]);
   const [officeId, setOfficeId] = React.useState(() => {
     const saved = localStorage.getItem('svaraa_office');
     return offices.find((o) => o.id === saved)?.id || offices[0]?.id;
@@ -65,6 +75,7 @@ export function AppProvider({ me, children }: { me: Me; children: React.ReactNod
   const setRange = (r: RangeKey) => { localStorage.setItem('svaraa_range', r); setRangeState(r); };
   const setOffice = (id: string) => { localStorage.setItem('svaraa_office', id); setOfficeId(id); };
 
+  setZone(office?.timezone);
   const wanted = React.useRef(office?.id); wanted.current = office?.id; // an answer for the office you just left is dropped
   const reloadCalls = React.useCallback(async () => {
     if (!office) return;
@@ -96,5 +107,5 @@ export function AppProvider({ me, children }: { me: Me; children: React.ReactNod
   const aiName = settings?.dental?.ai_name || office?.ai_name || 'Your assistant';
 
   if (!office) return <div className="p-10 text-center text-muted-foreground">Your account is not linked to an office yet. Ask your Svaraa contact to add you.</div>;
-  return <Ctx.Provider value={{ me, office, offices, setOffice, settings, applySettings: setSettings, aiName, pause, reloadPause, calls, callsLoaded, callsFailed, reloadCalls, patchCall, dark, setDark, range, setRange }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ me, office, offices, setOffice, settings, applySettings: (s) => { setSettings(s); setEdited((e) => ({ ...e, [s.id]: { timezone: s.timezone, business_hours: s.business_hours as Office['business_hours'] } })); }, aiName, pause, reloadPause, calls, callsLoaded, callsFailed, reloadCalls, patchCall, dark, setDark, range, setRange }}>{children}</Ctx.Provider>;
 }

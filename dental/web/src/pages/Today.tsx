@@ -8,7 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Empty, Status } from '@/components/bits';
 import { Bars, Card, hourLabel, LinkBtn, Page, PageHead } from '@/components/dash';
 import { CallbackDialog } from '@/components/callback';
-import { callerName, fmtTime, isToday, isUrgent, KIND_LABEL, reasonText } from '@/lib/format';
+import { callerName, fmtTime, isToday, local, isUrgent, KIND_LABEL, reasonText } from '@/lib/format';
 import { OUTCOME, outcomeOf } from '@/lib/calls';
 import { workOrder } from '@/lib/tasks';
 import { labApi } from '@/lib/lab-api';
@@ -29,7 +29,7 @@ export function TodayPage({ go }: { go: Go }) {
   const [calling, setCalling] = React.useState<CallRow | null>(null);
   return (
     <Page>
-      <PageHead title={new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })} />
+      <PageHead title={local().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })} />
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(320px,1fr)]">
         <div className="contents lg:grid lg:min-w-0 lg:gap-4">
           {inbox && <Card className="order-1 pb-2" title="Waiting on you" count={open.length} action={open.length > shown.length && <LinkBtn onClick={() => go('calls')}>See all</LinkBtn>}>
@@ -62,8 +62,8 @@ function Waiting({ c, open, act }: { c: CallRow; open: () => void; act?: () => v
   return (
     <li className="grid grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-3 py-3 sm:grid-cols-[16px_minmax(0,1fr)_auto_auto] sm:gap-x-[18px]">
       <Icon className={cn('mt-0.5 size-4 self-start', urgent ? 'text-red' : 'text-muted-foreground')} />
-      <button onClick={open} className="group min-w-0 text-left"><span className="font-medium group-hover:text-brand-ink">{callerName(c)}</span>{urgent && <span className="ml-1.5 font-medium text-red">Urgent</span>}<span className="block truncate text-muted-foreground">{reasonText(c)}</span></button>
-      <span className={cn('text-[13px] tabular max-sm:hidden', urgent ? 'text-red' : 'text-muted-foreground')} title={`Since ${new Date(c.started_at).toLocaleString()}`}>{waited(c)}</span>
+      <button onClick={open} className="group min-w-0 text-left"><span className="font-medium group-hover:text-brand-ink">{callerName(c)}</span>{urgent && <span className="ml-1.5 font-medium text-red">Urgent</span>}<span className="line-clamp-2 text-muted-foreground">{reasonText(c)}</span></button>
+      <span className={cn('text-[13px] tabular max-sm:hidden', urgent ? 'text-red' : 'text-muted-foreground')} title={`Since ${local(c.started_at).toLocaleString()}`}>{waited(c)}</span>
       {act && <Button variant={urgent ? 'default' : 'outline'} onClick={act}>{reply ? 'Reply' : c.from_number ? 'Call back' : 'Open'}</Button>}
     </li>
   );
@@ -73,11 +73,12 @@ function Waiting({ c, open, act }: { c: CallRow; open: () => void; act?: () => v
 function TodayCard({ calls, loaded, go }: { calls: CallRow[]; loaded: boolean; go: Go }) {
   const today = calls.filter((c) => c.direction !== 'sms' && isToday(c.started_at));
   const booked = (c: CallRow) => outcomeOf(c) === 'booked'; const n = today.filter(booked).length;
-  const at = (c: CallRow) => new Date(c.started_at).getHours(); const nowH = new Date().getHours();
+  const at = (c: CallRow) => local(c.started_at).getHours(); const nowH = local().getHours();
   const first = Math.min(7, ...today.map(at)); const last = Math.max(18, nowH, ...today.map(at));
   const hours = Array.from({ length: last - first + 1 }, (_, i) => first + i);
   const tallest = Math.max(1, ...hours.map((h) => today.filter((c) => at(c) === h).length));
   const size = Math.min(18, Math.max(3, Math.floor(84 / tallest) - 3));
+  if (loaded && !today.length) return <section className="rounded-2xl bg-slab px-[22px] py-5 text-white"><h2 className="text-[15px] font-medium">No calls yet today</h2></section>;
   const Key = ({ on }: { on?: boolean }) => <i className={cn('mr-2 inline-block size-[13px] rounded-[3px] border-[1.5px] border-white', on && 'bg-white')} />;
   return (
     <section className="rounded-2xl bg-slab px-[22px] pb-[18px] pt-5 text-white">
@@ -105,13 +106,13 @@ function TodayCard({ calls, loaded, go }: { calls: CallRow[]; loaded: boolean; g
 }
 
 function Week({ calls, go }: { calls: CallRow[]; go?: Go }) {
-  const mid = new Date(); mid.setHours(0, 0, 0, 0);
+  const mid = local(); mid.setHours(0, 0, 0, 0);
   const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(mid); d.setDate(d.getDate() - 6 + i); return d; });
   const data = days.map((d, i) => {
-    const n = calls.filter((c) => c.direction !== 'sms' && new Date(c.started_at).toDateString() === d.toDateString()).length;
+    const n = calls.filter((c) => c.direction !== 'sms' && local(c.started_at).toDateString() === d.toDateString()).length;
     return { v: n, on: i === 6, label: i === 6 ? 'Today' : d.toLocaleDateString([], { weekday: 'short' }), tip: d.toLocaleDateString([], { month: 'short', day: 'numeric' }) };
   });
-  return <Card title="Last 7 days" action={go && <LinkBtn onClick={() => go('reports')}>Reports</LinkBtn>}><Bars name="Calls per day, last 7 days" data={data} /></Card>;
+  return <Card title="Last 7 days" action={go && <LinkBtn onClick={() => go('reports')}>Reports</LinkBtn>}>{data.some((d) => d.v) ? <Bars name="Calls per day, last 7 days" data={data} /> : <p className="text-muted-foreground">No calls in the last 7 days.</p>}</Card>;
 }
 
 /** At most three things worth doing next, each from the office's own calls, lab cases and setup. */
@@ -144,7 +145,7 @@ function NextSteps({ open, go, lab, setup }: { open: CallRow[]; go: Go; lab: boo
 function NextVisits({ go }: { go: Go }) {
   const { office } = useApp();
   const [s, setS] = React.useState<Schedule | null>(null);
-  React.useEffect(() => { let on = true; api.schedule(office.id, new Date().toLocaleDateString('en-CA'), 1).then((r) => { if (on) setS(r); }).catch(() => {}); return () => { on = false; }; }, [office.id]);
+  React.useEffect(() => { let on = true; api.schedule(office.id, local().toLocaleDateString('en-CA'), 1).then((r) => { if (on) setS(r); }).catch(() => {}); return () => { on = false; }; }, [office.id]);
   if (!s?.connected || (s.source !== 'live' && !DEV)) return null;
   const list = s.appointments.filter((a) => !a.cancelled && !['cancelled', 'completed', 'no_show'].includes(a.status || '') && Date.parse(a.end_time) > Date.now()).sort((a, b) => a.start_time.localeCompare(b.start_time)).slice(0, 5);
   const kind = (a: Schedule['appointments'][number]) => [a.kind && (KIND_LABEL[a.kind] || a.kind), a.provider_name].filter(Boolean).join(', ');

@@ -1,4 +1,4 @@
-import { accessToken } from './auth';
+import { accessToken, login } from './auth';
 import { ApiError, type Office } from './api';
 import { LAB_STATUS } from './lab-api';
 
@@ -7,6 +7,7 @@ import { LAB_STATUS } from './lab-api';
 async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const res = await fetch(path, { method, body: body === undefined ? undefined : JSON.stringify(body),
     headers: { authorization: 'Bearer ' + await accessToken(), 'content-type': 'application/json' } });
+  if (res.status === 401) { sessionStorage.removeItem('at'); sessionStorage.removeItem('exp'); await login(); }
   if (!res.ok) throw new ApiError(path + ' ' + res.status, res.status, await res.json().catch(() => null));
   return res.json();
 }
@@ -34,9 +35,9 @@ export const teamApi = {
   team: (office: string) => call<Team>(`${o(office)}/team`),
   invite: (office: string, b: { name: string; email: string; role: RoleKey; phone?: string }) => call<{ user: TeamUser; email_sent: boolean }>(`${o(office)}/users`, 'POST', b),
   update: (office: string, sub: string, b: Partial<Pick<TeamUser, 'role' | 'active' | 'name' | 'phone'>>) => call<{ user: TeamUser }>(`${o(office)}/users/${sub}`, 'POST', b),
-  saveRoles: (office: string, matrix: Record<string, Perm[]>) => call<{ matrix: Team['matrix'] }>(`${o(office)}/roles`, 'PUT', { matrix }),
+  saveRoles: (office: string, matrix: Record<string, Perm[]>, seen: Record<string, Perm[]>) => call<{ matrix: Team['matrix'] }>(`${o(office)}/roles`, 'PUT', { matrix, seen }),
   prefs: (office: string) => call<NotifyPrefs>(`${o(office)}/notifications`),
-  savePrefs: (office: string, b: Pick<NotifyPrefs, 'roles' | 'numbers'>) => call<NotifyPrefs>(`${o(office)}/notifications`, 'PUT', b),
+  savePrefs: (office: string, b: Partial<Pick<NotifyPrefs, 'roles' | 'numbers'>>) => call<NotifyPrefs>(`${o(office)}/notifications`, 'PUT', b),
   audit: (office: string, days = 7, kind = 'all') => call<{ entries: AuditEntry[] }>(`${o(office)}/audit?days=${days}&kind=${kind}`)
 };
 
@@ -54,6 +55,7 @@ const ACTION: Record<string, string> = {
   add_lab_file: 'Attached a file to a lab case', view_lab_file: 'Opened a lab case file', remove_lab_file: 'Removed a file from a lab case',
   share_lab_case: 'Made a lab link', stop_lab_share: 'Turned off a lab link', send_lab_message: 'Messaged the lab',
   lab_opened_case: 'Signed in to a lab case with the code', lab_viewed_case: 'Viewed a lab case', lab_viewed_file: 'Opened a lab case file', lab_sent_message: 'Messaged the office', lab_wrong_code: 'Entered a wrong code for a lab link',
+  list_campaigns: 'Opened campaigns', view_campaign: 'Opened a campaign', create_campaign: 'Added a campaign', campaign_running: 'Started or resumed a campaign', campaign_paused: 'Paused a campaign', campaign_cancelled: 'Cancelled a campaign',
   callback_reached: 'Logged a call-back (reached)', callback_no_answer: 'Logged a call-back (no answer)', callback_voicemail: 'Logged a call-back (voicemail)'
 };
 const ROLE_NAME: Record<string, string> = { practice_owner: 'owner', office_manager: 'office manager', receptionist: 'front desk', dentist: 'dentist', billing_staff: 'billing' };

@@ -1,3 +1,4 @@
+import { local } from '@/lib/format';
 import * as React from 'react';
 import { api } from '@/lib/api';
 import { useApp } from '@/lib/store';
@@ -15,7 +16,7 @@ export function IntegrationsPage() {
   const [pms, setPms] = React.useState<State>('loading');
   React.useEffect(() => {
     let on = true; setPms('loading');
-    api.schedule(office.id, new Date().toLocaleDateString('en-CA'), 1).then((s) => on && setPms(!s.connected ? 'off' : s.source === 'live' ? 'on' : 'test')).catch(() => on && setPms('off'));
+    api.schedule(office.id, local().toLocaleDateString('en-CA'), 1).then((s) => on && setPms(!s.connected ? 'off' : s.source === 'live' ? 'on' : 'test')).catch(() => on && setPms('off'));
     return () => { on = false; };
   }, [office.id]);
   const tx = settings?.dental?.texting;

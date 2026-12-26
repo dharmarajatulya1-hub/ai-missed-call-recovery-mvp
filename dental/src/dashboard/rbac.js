@@ -12,8 +12,8 @@
  */
 const ROLES = ['practice_owner', 'office_manager', 'receptionist', 'dentist', 'billing_staff'];
 const ROLE_LABEL = {
-  super_admin: 'Super Admin', practice_owner: 'Practice Owner', office_manager: 'Office Manager',
-  receptionist: 'Receptionist', dentist: 'Dentist', billing_staff: 'Billing Staff'
+  super_admin: 'Svaraa admin', practice_owner: 'Owner', office_manager: 'Office manager',
+  receptionist: 'Front desk', dentist: 'Dentist', billing_staff: 'Billing'
 };
 const LEGACY = { owner: 'practice_owner', front_desk: 'receptionist', staff: 'receptionist' };
 

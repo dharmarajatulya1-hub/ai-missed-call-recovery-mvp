@@ -8,6 +8,7 @@
 const { toE164 } = require('../lib/phone');
 
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+const DAY_NAME = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday', sun: 'Sunday' };
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const TEXT = {
   ai_name: 40, address: 200, insurance_notes: 600, new_patient_offer: 400, payment_options: 400,
@@ -42,7 +43,7 @@ function validateSettings(body) {
     if (v.length > max) errors.push(`${k} is too long (${v.length}/${max} characters)`);
     dental[k] = v;
   }
-  if (dental.ai_name === '') errors.push('ai_name is required');
+  if (dental.ai_name === '') errors.push('Enter the name callers hear');
 
   for (const [k, maxItems] of Object.entries(LISTS)) {
     if (d[k] == null) continue;
@@ -63,8 +64,8 @@ function validateSettings(body) {
   if (d.on_call != null) {
     const enabled = d.on_call.enabled === true;
     const num = d.on_call.transfer_number ? toE164(d.on_call.transfer_number) : null;
-    if (d.on_call.transfer_number && !num) errors.push('on-call number must be a valid phone number');
-    if (enabled && !num) errors.push('on-call needs a phone number to transfer to');
+    if (d.on_call.transfer_number && !num) errors.push('On-call mobile must be a valid phone number');
+    if (enabled && !num) errors.push('Enter the on-call mobile');
     dental.on_call = { enabled, ...(num ? { transfer_number: num } : {}) };
     // After hours: 'callback' texts the on-call phone and rings it if nobody answers; 'transfer' connects the caller to it. Only when sent (see api.js).
     if (d.on_call.mode != null) {
@@ -108,7 +109,7 @@ function validateSettings(body) {
     }
     if (r.change_min_hours != null && r.change_min_hours !== '') {
       const h = Number(r.change_min_hours);
-      if (!Number.isInteger(h) || h < 0 || h > 168) errors.push('change notice must be 0 to 168 hours');
+      if (!Number.isInteger(h) || h < 0 || h > 168) errors.push('Notice needed must be 0 to 168 hours');
       else out.change_min_hours = h;
     }
     dental.booking_rules = out;
@@ -117,8 +118,8 @@ function validateSettings(body) {
   if (d.staff_transfer != null) {
     const enabled = d.staff_transfer.enabled === true;
     const num = d.staff_transfer.number ? toE164(d.staff_transfer.number) : null;
-    if (d.staff_transfer.number && !num) errors.push('transfer number must be a valid phone number');
-    if (enabled && !num) errors.push('staff transfer needs a phone number');
+    if (d.staff_transfer.number && !num) errors.push('Front desk number must be a valid phone number');
+    if (enabled && !num) errors.push('Enter a front desk number to connect callers to');
     dental.staff_transfer = { enabled, ...(num ? { number: num } : {}) };
   }
 
@@ -149,7 +150,7 @@ function validateSettings(body) {
 
   const value = { dental };
   if (body.timezone != null) {
-    if (!validTimezone(body.timezone)) errors.push('timezone is not valid');
+    if (!validTimezone(body.timezone)) errors.push('The time zone is not valid. Use a name like America/New_York');
     else value.timezone = body.timezone;
   }
   if (body.business_hours != null) {
@@ -157,8 +158,8 @@ function validateSettings(body) {
     for (const day of DAYS) {
       const x = body.business_hours[day];
       if (!x || x.closed) { h[day] = { closed: true }; continue; }
-      if (!HHMM.test(x.start || '') || !HHMM.test(x.end || '')) { errors.push(`${day}: times must be HH:MM`); continue; }
-      if (x.start >= x.end) { errors.push(`${day}: closing time must be after opening time`); continue; }
+      if (!HHMM.test(x.start || '') || !HHMM.test(x.end || '')) { errors.push(`${DAY_NAME[day]}: enter an opening and a closing time`); continue; }
+      if (x.start >= x.end) { errors.push(`${DAY_NAME[day]}: closing time must be after opening time`); continue; }
       h[day] = { start: x.start, end: x.end };
     }
     value.business_hours = h;

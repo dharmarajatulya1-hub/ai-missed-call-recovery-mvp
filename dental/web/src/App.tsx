@@ -1,6 +1,7 @@
+import { okToLeave } from '@/lib/unsaved';
 import * as React from 'react';
 import { BarChart3, CalendarDays, Check, ChevronsUpDown, FlaskConical, History, Home, Inbox, LogOut, Menu, Moon, PhoneCall, Search, Settings as SettingsIcon, SlidersHorizontal, Sun, Undo2, Users } from 'lucide-react';
-import { api, type Me } from '@/lib/api';
+import { api, type CallRow, type Me } from '@/lib/api';
 import { DEV, onSignInProblem, signOut, startIdleLogoff } from '@/lib/auth';
 import { AppProvider, useApp, useRoute, VIEWS, type View } from '@/lib/store';
 import { ToastProvider } from '@/components/toast';
@@ -32,12 +33,13 @@ import { AdminPage } from '@/pages/Admin';
 export function Root() {
   const [me, setMe] = React.useState<Me | null>(null);
   const [problem, setProblem] = React.useState<string | null>(null);
+  const [noOffice, setNoOffice] = React.useState(false);
   React.useEffect(() => {
     onSignInProblem(setProblem);
     startIdleLogoff();
-    api.me().then(setMe).catch((e) => setProblem(e?.status === 403 ? 'Your account is not linked to an office yet. Ask your Svaraa contact to add you.' : 'Could not load your dashboard. Check your connection and reload.'));
+    api.me().then(setMe).catch((e) => { setNoOffice(e?.status === 403); setProblem(e?.status === 403 ? 'Your account does not have access to an office. Ask your office owner or your Svaraa contact.' : 'Could not load your dashboard. Check your connection and reload.'); });
   }, []);
-  if (problem) return <Center><p className="max-w-sm text-center text-muted-foreground">{problem}</p><Button className="mt-4" onClick={() => location.assign('/app')}>Sign in again</Button></Center>;
+  if (problem) return <Center><p className="max-w-sm text-center text-muted-foreground">{problem}</p><Button className="mt-4" onClick={() => (noOffice ? signOut() : location.assign('/app'))}>{noOffice ? 'Sign out' : 'Sign in again'}</Button></Center>;
   if (!me) return <Center><Mark /><p className="mt-3 text-sm text-muted-foreground">Loading…</p></Center>;
   return (
     <TooltipProvider delayDuration={300}>
@@ -102,7 +104,7 @@ function Shell() {
     : view === 'insurance' ? <InsurancePage />
     : view === 'activity' ? <ActivityPage go={go} />
     : view === 'admin' ? <AdminPage go={go} />
-    : view === 'settings' ? <SettingsPage sub={id} />
+    : view === 'settings' ? <SettingsPage go={go} sub={id} />
     : <TodayPage go={go} />;
 
   const side = (
@@ -129,7 +131,7 @@ function Shell() {
       <aside className="hidden w-[232px] flex-none border-r bg-ground md:block">{side}</aside>
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-ground">
         <header className="flex h-[54px] flex-none items-center gap-1 border-b bg-surface pl-2 pr-3 md:hidden">
-          <Button variant="ghost" size="icon" aria-label="Menu" onClick={() => setMenu(true)}><Menu /></Button>
+          <Button variant="ghost" size="icon" aria-label={counts.lab ? 'Menu, new lab messages' : 'Menu'} className="relative" onClick={() => setMenu(true)}><Menu />{!!counts.lab && <i className="absolute right-1.5 top-1.5 size-2 rounded-full bg-brand" />}</Button>
           <span className="min-w-0 flex-1 truncate font-medium">{office.name}</span>
           <Button variant="ghost" size="icon" aria-label="Search" onClick={() => setPalette(true)}><Search /></Button>
         </header>
@@ -138,7 +140,7 @@ function Shell() {
       </main>
 
       <Sheet open={menu} onOpenChange={setMenu}>
-        <SheetContent side="left" className="w-[264px] gap-0 bg-ground p-0" aria-describedby={undefined}><SheetTitle className="sr-only">Menu</SheetTitle>{side}</SheetContent>
+        <SheetContent side="left" showCloseButton={false} className="w-[264px] gap-0 bg-ground p-0" aria-describedby={undefined}><SheetTitle className="sr-only">Menu</SheetTitle>{side}</SheetContent>
       </Sheet>
 
       <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-40 flex h-14 border-t bg-surface md:hidden">
@@ -177,7 +179,7 @@ function OfficeMenu() {
     <DropdownMenu>
       <DropdownMenuTrigger aria-label={`Office: ${office.name}. Change office`} className="mb-2 flex w-full flex-none items-center gap-2.5 rounded-lg p-2 text-left hover:bg-accent">{inner}<ChevronsUpDown className="size-4 flex-none text-muted-foreground" /></DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-[240px]">
-        {offices.map((o) => <DropdownMenuItem key={o.id} onSelect={() => { setOffice(o.id); location.hash = location.hash.split('/')[0]; }}><span className="min-w-0 flex-1 truncate">{o.name}</span>{o.id === office.id && <Check className="text-brand-ink" />}</DropdownMenuItem>)}
+        {offices.map((o) => <DropdownMenuItem key={o.id} onSelect={() => { if (o.id === office.id || !okToLeave()) return; setOffice(o.id); location.hash = location.hash.split('/')[0]; }}><span className="min-w-0 flex-1 truncate">{o.name}</span>{o.id === office.id && <Check className="text-brand-ink" />}</DropdownMenuItem>)}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -196,7 +198,7 @@ function UserMenu() {
         <DropdownMenuItem onSelect={() => setDark(!dark)}>{dark ? <Sun /> : <Moon />} {dark ? 'Light mode' : 'Dark mode'}</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => location.assign('/app/classic')}><Undo2 /> Classic view</DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={signOut}><LogOut /> Sign out</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => { if (okToLeave()) signOut(); }}><LogOut /> Sign out</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -218,10 +220,15 @@ function useLabUnread(officeId: string, on: boolean, at: string) {
 function Palette({ open, setOpen, go, access, name }: { open: boolean; setOpen: (o: boolean) => void; go: (v: View, id?: string | null) => void; access: Access; name: (v: View) => string }) {
   const { calls, setDark, dark } = useApp();
   const run = (fn: () => void) => { setOpen(false); fn(); };
-  const todo = calls.filter(isOpen).slice(0, 6);
+  const [q, setQ] = React.useState('');
+  React.useEffect(() => { if (!open) setQ(''); }, [open]);
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean); const digits = q.replace(/\D/g, '');
+  const phone = digits.length > 2 && !/[a-z]/i.test(q);
+  const hit = (c: CallRow) => !words.length || (phone ? (c.from_number || '').includes(digits) : words.every((w) => `${callerName(c)} ${reasonText(c)}`.toLowerCase().includes(w)));
+  const found = calls.filter(hit); const todo = found.filter(isOpen).slice(0, 6); const rest = found.filter((c) => !todo.includes(c)).slice(0, 40);
   return (
-    <CommandDialog open={open} onOpenChange={setOpen} title="Search" description="Jump to a page or a call">
-      <CommandInput placeholder="Search calls and pages" />
+    <CommandDialog open={open} onOpenChange={setOpen} title="Search" description="Jump to a page or a call" filter={(v, s, k) => (k?.[0] === 'hit' || v.toLowerCase().includes(s.trim().toLowerCase()) ? 1 : 0)}>
+      <CommandInput value={q} onValueChange={setQ} placeholder="Name, phone number or page" />
       <CommandList>
         <CommandEmpty>Nothing found.</CommandEmpty>
         <CommandGroup heading="Go to">
@@ -229,20 +236,20 @@ function Palette({ open, setOpen, go, access, name }: { open: boolean; setOpen: 
         </CommandGroup>
         {todo.length > 0 && (
           <CommandGroup heading="Waiting on you">
-            {todo.map((c) => <CommandItem key={c.id} value={`${callerName(c)} ${reasonText(c)} ${c.id}`} onSelect={() => run(() => go('calls', c.id))}>
+            {todo.map((c) => <CommandItem key={c.id} value={'open-' + c.id} keywords={['hit']} onSelect={() => run(() => go('calls', c.id))}>
               {isUrgent(c) && <i className="size-1.5 rounded-full bg-red" />}{callerName(c)}<span className="ml-auto truncate text-xs text-muted-foreground">{reasonText(c)}</span>
             </CommandItem>)}
           </CommandGroup>
         )}
         <CommandGroup heading="Calls">
-          {calls.slice(0, 60).map((c) => <CommandItem key={c.id} value={`call ${callerName(c)} ${reasonText(c)} ${c.from_number || ''} ${c.id}`} onSelect={() => run(() => go('calls', c.id))}>
+          {rest.map((c) => <CommandItem key={c.id} value={'call-' + c.id} keywords={['hit']} onSelect={() => run(() => go('calls', c.id))}>
             {callerName(c)}<span className="ml-auto truncate text-xs text-muted-foreground">{reasonText(c)}</span>
           </CommandItem>)}
         </CommandGroup>
         <CommandGroup heading="Actions">
           <CommandItem onSelect={() => run(() => setDark(!dark))}>{dark ? 'Light mode' : 'Dark mode'}</CommandItem>
           <CommandItem onSelect={() => run(() => location.assign('/app/classic'))}>Open classic view</CommandItem>
-          <CommandItem onSelect={() => run(signOut)}>Sign out</CommandItem>
+          <CommandItem onSelect={() => run(() => { if (okToLeave()) signOut(); })}>Sign out</CommandItem>
         </CommandGroup>
       </CommandList>
     </CommandDialog>

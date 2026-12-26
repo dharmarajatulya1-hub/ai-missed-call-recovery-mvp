@@ -58,6 +58,8 @@ function topic(c) {
   if (isBooked(c) || REQUESTED.includes(c.outcome) || /^(new|existing) patient:/i.test(c.reason || '')) return isNew(c) ? 'new_patient_visit' : 'book_visit';
   if (c.intent === 'insurance' || /insurance/i.test(c.reason || '')) return 'insurance';
   if (c.outcome === 'message_taken') return 'message';
+  if (c.outcome === 'abandoned') return 'hung_up';
+  if (['voicemail', 'no_answer', 'opted_out'].includes(c.outcome)) return 'not_reached';
   return 'question';
 }
 
