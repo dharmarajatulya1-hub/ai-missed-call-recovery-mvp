@@ -68,7 +68,7 @@ function Booking({ d, set }: { d: Settings; set: SetDraft }) {
     <Group title="Changes by phone">
       <SwitchLine label="Patients can cancel a visit" checked={!!r.self_cancel} onChange={(v) => rule({ self_cancel: v })} />
       <SwitchLine label="Patients can move a visit" checked={!!r.self_reschedule} onChange={(v) => rule({ self_reschedule: v })} />
-      <Line label="Notice needed" htmlFor="notice"><span className="flex items-center gap-2"><Input id="notice" type="number" min={0} max={168} className="w-20 text-right" value={r.change_min_hours ?? 24} onChange={(e) => rule({ change_min_hours: e.target.value === '' ? undefined : Number(e.target.value) })} />hours</span></Line>
+      <Line label="Notice needed" htmlFor="notice"><span className="flex items-center gap-2"><Input id="notice" type="number" min={0} max={168} className="w-20 text-right" value={r.change_min_hours ?? ''} onChange={(e) => rule({ change_min_hours: e.target.value === '' ? undefined : Number(e.target.value) })} />hours</span></Line>
     </Group>
   </>;
 }
@@ -98,12 +98,14 @@ function Person({ d, set, admin }: { d: Settings; set: SetDraft; admin: boolean 
   </>;
 }
 
+const ZONES = [['America/New_York', 'Eastern'], ['America/Chicago', 'Central'], ['America/Denver', 'Mountain'], ['America/Phoenix', 'Arizona'], ['America/Los_Angeles', 'Pacific'], ['America/Anchorage', 'Alaska'], ['Pacific/Honolulu', 'Hawaii']];
+
 function Hours({ d, set }: { d: Settings; set: SetDraft }) {
   const { aiName } = useApp(); const dn = d.dental;
   return <>
     <Group title="Office hours" note={`${aiName} answers day and night, and tells callers when you are closed.`}>
       {DAYS.map(([k, label]) => {
-        const h = d.business_hours?.[k] || { closed: true }; const open = !h.closed && !!h.start;
+        const h = d.business_hours?.[k] || { closed: true }; const open = !h.closed;
         const time = (f: 'start' | 'end') => <Input type="time" aria-label={`${label} ${f === 'start' ? 'opens' : 'closes'}`} className="w-[124px] max-sm:w-[136px] max-sm:px-2" value={h[f] || ''} onChange={(e) => set((x) => { x.business_hours[k] = { ...x.business_hours[k], [f]: e.target.value, closed: undefined }; })} />;
         return (
           <div key={k} className="flex min-h-[60px] flex-wrap items-center gap-x-4 gap-y-2 py-2.5">
@@ -112,7 +114,7 @@ function Hours({ d, set }: { d: Settings; set: SetDraft }) {
             {open ? <span className="flex items-center gap-2 sm:ml-auto">{time('start')}<span className="text-muted-foreground">to</span>{time('end')}</span> : <span className="text-muted-foreground sm:ml-auto">Closed</span>}
           </div>);
       })}
-      <Line label="Time zone" htmlFor="tz"><Input id="tz" className="w-[220px]" value={d.timezone || ''} onChange={(e) => set((x) => { x.timezone = e.target.value; })} placeholder="America/New_York" /></Line>
+      <Line label="Time zone" htmlFor="tz"><select id="tz" className={selectCls} value={d.timezone || ''} onChange={(e) => set((x) => { x.timezone = e.target.value; })}>{!ZONES.some(([z]) => z === d.timezone) && <option value={d.timezone || ''}>{d.timezone || 'Choose one'}</option>}{ZONES.map(([z, l]) => <option key={z} value={z}>{l}</option>)}</select></Line>
     </Group>
     <Group title="Voice">
       <Line label="Name callers hear" htmlFor="ainame"><Input id="ainame" className="w-[220px]" maxLength={40} value={dn.ai_name || ''} onChange={(e) => set((x) => { x.dental.ai_name = e.target.value; })} /></Line>

@@ -43,6 +43,7 @@
   --destructive: #C02626;
   --border: #E6E6E9;
   --input: #D3D3D8;
+  --control: #8C8C95;
   --ring: var(--brand);
   --tile: #F5F5F6;
   --sel: #F0F0F2;
@@ -82,6 +83,7 @@
   --destructive: #FF8B84;
   --border: #2A2A2F;
   --input: #3D3D45;
+  --control: #74747F;
   --tile: #1F1F23;
   --sel: #26262B;
   --brand-soft: #1C2A47;
@@ -118,6 +120,7 @@
   --color-destructive: var(--destructive);
   --color-border: var(--border);
   --color-input: var(--input);
+  --color-control: var(--control);
   --color-ring: var(--ring);
   --color-ground: var(--ground);
   --color-surface: var(--surface);

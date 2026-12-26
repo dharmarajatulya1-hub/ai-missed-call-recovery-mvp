@@ -110,7 +110,7 @@ function createDashboard(deps) {
     const adminSubs = String(env.SVARAA_ADMIN_SUBS || '').split(',').map((x) => x.trim()).filter(Boolean);
     const isAdmin = (Array.isArray(groups) && groups.includes(ADMIN_GROUP)) || adminSubs.includes(claims.sub);
     const memberships = await phi.staffBySub(claims.sub);
-    if (!memberships.length && !isAdmin) return null;
+    if (!memberships.length && !isAdmin) return { unlinked: true }; // signed in, but no office (or access turned off)
     // What this person may do in each office (rbac.js). Super Admins: everything.
     const perms = {};
     for (const m of memberships) perms[m.office_id] = isAdmin ? new Set(PERMS) : permsFor(m.role, await officeStore.getById(m.office_id));
@@ -266,6 +266,7 @@ function createDashboard(deps) {
 
     const user = await authenticate(req);
     if (!user) return json(401, { error: 'unauthorized' });
+    if (user.unlinked) return json(403, { error: 'no_office' }); // not a 401: signing in again would not help, and the page would loop
     const officeIds = user.memberships.map((m) => m.office_id);
 
     if (req.method === 'GET' && path === '/api/me') {
@@ -273,7 +274,7 @@ function createDashboard(deps) {
       for (const m of user.memberships) {
         const o = await officeStore.getById(m.office_id);
         offices.push({ id: m.office_id, name: o?.name || 'Office', role: normRole(m.role), role_label: user.isAdmin ? ROLE_LABEL.super_admin : ROLE_LABEL[normRole(m.role)],
-          perms: [...(user.perms[m.office_id] || [])], in_app: o ? inAppEvents(o, m.role) : [], booking_mode: o?.booking_mode || 'request', ai_name: o?.dental?.ai_name || '', timezone: o?.timezone || 'America/New_York',
+          perms: [...(user.perms[m.office_id] || [])], in_app: o ? inAppEvents(o, m.role) : [], booking_mode: o?.booking_mode || 'request', ai_name: o?.dental?.ai_name || '', timezone: o?.timezone || 'America/New_York', business_hours: o?.business_hours || null,
           verification: !!o?.dental?.verification?.enabled,
           // Stedi sandbox check: Svaraa admins, test offices, and only with a Stedi TEST key (or offline mocks).
           verify_sandbox: !!(user.isAdmin && o?.test_office && sandboxReady()),
@@ -348,6 +349,9 @@ function createDashboard(deps) {
           const cp = changed ? await deps.opsStore?.getPause(officeId) : null;
           if (cp?.paused || cp?.unsure) return json(400, { error: 'invalid', errors: ['Turn the AI back on before changing its pause settings'] });
           if (changed && p.ai_number && (await officeStore.getByNumber(p.ai_number))?.id !== officeId) return json(400, { error: 'invalid', errors: ['The AI line is not a number that belongs to this office'] });
+        }
+        if (v.value.dental.staff_transfer && !v.value.dental.staff_transfer.number && (await officeStore.getById(officeId))?.dental?.office_transfer_number) {
+          return json(400, { error: 'invalid', errors: ['The front desk number can\'t be empty. Enter the number callers should reach.'] }); // calls would keep using the number set up at the start
         }
         const office = await officeStore.updateSettings(officeId, v.value);
         if (!office) return json(404, { error: 'not_found' });

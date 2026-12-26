@@ -123,6 +123,9 @@ function createTeamApi(deps) {
       const b = body(); if (!b) return json(400, { error: 'bad_json' });
       const v = validateMatrix(b);
       if (!v.ok) return json(400, { error: 'invalid', errors: v.errors });
+      // Someone else changed one of these roles after this page was opened: don't put the old choices back.
+      const seen = b.seen && typeof b.seen === 'object' ? b.seen : {}; const flatRole = (l) => (Array.isArray(l) ? [...l].sort().join() : '');
+      if (Object.keys(v.value).some((r) => seen[r] && flatRole(seen[r]) !== flatRole(roleMatrix(office)[r]))) return json(409, { error: 'changed_elsewhere' });
       // An office manager or dentist can't raise their own access or touch the owner's.
       const now = roleMatrix(office); const same = (r) => [...now[r]].sort().join() === [...(v.value[r] || now[r])].sort().join();
       if (!iAmOwner && !['practice_owner', myRole].every(same)) return json(403, { error: 'own_role' });
@@ -143,7 +146,7 @@ function createTeamApi(deps) {
         if (!v.ok) return json(400, { error: 'invalid', errors: v.errors });
         const cur = notificationPrefs(office).roles; const flat = (x) => JSON.stringify(EVENTS.map((e) => [...(x?.[e] || [])].sort()));
         if (!iAmOwner && v.value.roles?.practice_owner && flat(v.value.roles.practice_owner) !== flat(cur.practice_owner)) return json(403, { error: 'owner_alerts' });
-        const merged = { roles: { ...cur, ...v.value.roles }, numbers: v.value.numbers,
+        const merged = { roles: { ...cur, ...v.value.roles }, numbers: Array.isArray(b.numbers) ? v.value.numbers : notificationPrefs(office).numbers,
           updated_by: user.email, updated_at: new Date().toISOString() };
         const saved = await officeStore.updateSettings(officeId, { dental: { notifications: merged } });
         await audit(user, 'update_notifications', 'office', officeId, req, officeId);
