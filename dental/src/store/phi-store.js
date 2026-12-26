@@ -177,7 +177,7 @@ function createMemoryPhiStore({ staff = [] } = {}) {
       return { ...x };
     },
     async logAccess(e) { access.push({ created_at: new Date().toISOString(), ...e }); },
-    async listAccess({ limit = 500 } = {}) { return [...access].reverse().slice(0, limit); },
+    async listAccess({ limit = 500, keep = () => true } = {}) { return [...access].reverse().filter(keep).slice(0, limit); },
     async digestSentOn(officeId) { return digestDays.get(officeId) || null; },
     async markDigestSent(officeId, day) { digestDays.set(officeId, day); },
     async claimAlert(retellCallId) {

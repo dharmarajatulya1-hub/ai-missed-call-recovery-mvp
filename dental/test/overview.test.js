@@ -8,13 +8,32 @@ const office = { id: 'o1', timezone: 'America/New_York', business_hours: HOURS, 
 const NOW = new Date('2027-01-13T20:00:00Z'); // Wed 3 PM in New York
 const c = (iso, x = {}) => ({ office_id: 'o1', direction: 'inbound', started_at: iso, follow_up_status: 'none', ...x });
 
-test('windows: today runs from local midnight; 7d compares with the 7 days before', () => {
+test('windows: today runs from local midnight; 7d is the last 7 office days, against the 7 before', () => {
   const t = windows('today', NOW, 'America/New_York');
   assert.equal(new Date(t.start).toISOString(), '2027-01-13T05:00:00.000Z');
   assert.equal(t.prevEnd, NOW.getTime() - 86400000);
   const w = windows('7d', NOW, 'America/New_York');
-  assert.equal(w.end - w.start, 7 * 86400000);
+  assert.equal(new Date(w.start).toISOString(), '2027-01-07T05:00:00.000Z');
   assert.equal(w.start - w.prevStart, 7 * 86400000);
+  assert.equal(w.end - w.prevEnd, 7 * 86400000);
+  assert.deepEqual([w.dates[0], w.dates[6], w.prevDates[0]], ['2027-01-07', '2027-01-13', '2026-12-31']);
+  // The clocks go forward on 14 March 2027: still seven days, each starting at local midnight.
+  const d = windows('7d', new Date('2027-03-16T03:30:00Z'), 'America/New_York'); // Mon 11:30 PM
+  assert.deepEqual([d.dates[0], d.dates[6]], ['2027-03-09', '2027-03-15']);
+  assert.equal(new Date(d.start).toISOString(), '2027-03-09T05:00:00.000Z');
+});
+
+test('calls per day sit under the office day they came in on; reasons and open hours count bookings', () => {
+  const o = computeOverview([
+    c('2027-01-13T04:30:00Z', { outcome: 'booked', reason: 'Existing patient: Cleaning / checkup' }), // Tue 11:30 PM, closed
+    c('2027-01-13T15:00:00Z', { outcome: 'info_only', reason: 'Insurance question' }), // Wed 10 AM, open
+    c('2027-01-05T15:00:00Z', { outcome: 'info_only', reason: 'Insurance question' }) // the period before
+  ], office, { now: NOW, range: '7d' });
+  assert.equal(o.series.calls[o.labels.indexOf('2027-01-12')], 1);
+  assert.equal(o.series.calls[o.labels.indexOf('2027-01-13')], 1);
+  assert.deepEqual(o.topic_detail.book_visit, { n: 1, booked: 1, prev: 0 });
+  assert.deepEqual(o.topic_detail.insurance, { n: 1, booked: 0, prev: 1 });
+  assert.deepEqual(o.hours, { open: { n: 1, booked: 0 }, closed: { n: 1, booked: 1 } });
 });
 
 test('resolution and topic put each call in one plain group', () => {

@@ -13,7 +13,7 @@ import { dueText, labError, openFile, POLL_MS, sizeText, type LabFields, type La
 export function CaseFacts({ c, children }: { c: Pick<LabFields, 'item' | 'teeth' | 'shade' | 'due_date' | 'instructions'>; children?: [string, React.ReactNode][] }) {
   return (
     <>
-      <KV rows={[['To make', c.item], ['Teeth', c.teeth || '—'], ['Shade', c.shade || '—'], ['Due back', dueText(c.due_date)], ...(children || [])]} />
+      <KV rows={[['To make', c.item], ['Teeth', c.teeth || 'Not given'], ['Shade', c.shade || 'Not given'], ['Due back', dueText(c.due_date)], ...(children || [])]} />
       {c.instructions && <div className="mt-4 border-t pt-3"><div className="text-[12.5px] text-faint">Instructions</div><p className="mt-1 whitespace-pre-wrap break-words text-[14px]">{c.instructions}</p></div>}
     </>
   );
@@ -61,7 +61,7 @@ export function Messages({ messages, mine, names, onSend, placeholder }: {
           return (
             <div key={m.id} className={cn('max-w-[85%]', own && 'ml-auto')}>
               <div className={cn('whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-[14px]', own ? 'bg-brand-soft' : 'bg-tile shadow-[inset_0_0_0_1px_var(--border)]')}>{m.text}</div>
-              <div className={cn('mt-1 text-[11.5px] text-faint', own && 'text-right')}>{m.from === 'lab' ? m.by || names.lab : names.office}{own && m.from === 'office' && m.by ? ` · ${m.by.split('@')[0]}` : ''} · {fmtWhen(m.at)}</div>
+              <div className={cn('mt-1 text-[11.5px] text-faint', own && 'text-right')}>{m.from === 'lab' ? m.by || names.lab : names.office}{own && m.from === 'office' && m.by ? `, ${m.by.split('@')[0]}` : ''}, {fmtWhen(m.at)}</div>
             </div>
           );
         })}

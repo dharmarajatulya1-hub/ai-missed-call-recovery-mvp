@@ -1,55 +1,36 @@
 import * as React from 'react';
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import { api, type Usage } from '@/lib/api';
-import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Empty } from '@/components/bits';
+import { Bars, Card, Figure } from '@/components/dash';
 
 /** Svaraa admins only (GET /api/admin/usage): calls, minutes, Retell cost and tokens across all offices. PHI-free. */
-const cfg = { calls: { label: 'Calls', color: 'var(--chart-1)' } } satisfies ChartConfig;
-const usd = (n: number | null | undefined) => (n == null ? '—' : '$' + n.toFixed(2));
+const usd = (n: number | null | undefined) => (n == null ? 'None' : '$' + n.toFixed(2));
 
 export function UsagePanel() {
-  const [days, setDays] = React.useState(30);
+  const [days, setDays] = React.useState('30');
   const [u, setU] = React.useState<Usage | null>(null);
   const [err, setErr] = React.useState(false);
-  React.useEffect(() => { setU(null); api.usage(days).then(setU).catch(() => setErr(true)); }, [days]);
-  if (err) return <Empty title="Could not load usage" />;
+  React.useEffect(() => { let on = true; setU(null); setErr(false); api.usage(Number(days)).then((r) => on && setU(r)).catch(() => on && setErr(true)); return () => { on = false; }; }, [days]);
+  const t = u?.totals;
   return (
-    <div className="mt-6 space-y-3">
-      <div className="flex items-center justify-between"><p className="text-[13px] text-muted-foreground">All offices · no patient details</p>
-        <ToggleGroup type="single" variant="outline" size="sm" value={String(days)} onValueChange={(v) => v && setDays(Number(v))}>
-          {[7, 30, 90].map((d) => <ToggleGroupItem key={d} value={String(d)} className="px-3">{d} days</ToggleGroupItem>)}
-        </ToggleGroup>
-      </div>
-      {!u ? <Skeleton className="h-64 w-full" /> : <>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          {[['Calls', String(u.totals.calls)], ['Minutes', String(u.totals.minutes)], ['Retell cost', usd(u.totals.cost_usd)], ['Per call', usd(u.totals.cost_per_call_usd)],
-            ['Per minute', usd(u.totals.cost_per_minute_usd)], ['Avg length', `${Math.floor(u.totals.avg_duration_seconds / 60)}:${String(u.totals.avg_duration_seconds % 60).padStart(2, '0')}`],
-            ['Tokens / call', u.totals.avg_tokens_per_call == null ? '—' : u.totals.avg_tokens_per_call.toLocaleString('en-US')], ['Latency p50', u.totals.latency_p50_ms == null ? '—' : `${u.totals.latency_p50_ms} ms`]]
-            .map(([k, v]) => <div key={k} className="rounded-xl bg-surface p-3 shadow-card"><div className="text-xs text-muted-foreground">{k}</div><div className="text-[20px] font-bold tabular">{v}</div></div>)}
-        </div>
-        <div className="rounded-xl bg-surface p-4 shadow-card">
-          <div className="text-xs font-semibold text-faint">Calls per day</div>
-          <ChartContainer config={cfg} className="mt-2 aspect-auto h-[180px] w-full">
-            <BarChart data={u.by_day} margin={{ left: -12, right: 4, top: 8 }}>
-              <CartesianGrid vertical={false} strokeDasharray="3 3" />
-              <XAxis dataKey="date" tickLine={false} axisLine={false} fontSize={11} tickFormatter={(d: string) => d.slice(5)} />
-              <YAxis allowDecimals={false} tickLine={false} axisLine={false} fontSize={11} width={40} />
-              <ChartTooltip content={<ChartTooltipContent />} />
-              <Bar dataKey="calls" fill="var(--color-calls)" radius={3} isAnimationActive={false} />
-            </BarChart>
-          </ChartContainer>
-        </div>
-        <div className="overflow-x-auto rounded-xl bg-surface shadow-card">
-          <table className="w-full text-[13px]">
-            <thead className="bg-tile text-left text-xs text-faint"><tr>{['Office', 'Calls', 'Minutes', 'Cost', 'Follow-ups', 'Urgent'].map((h) => <th key={h} className="px-3 py-2 font-semibold">{h}</th>)}</tr></thead>
-            <tbody className="divide-y">{u.by_office.map((o) => <tr key={o.office_id}><td className="px-3 py-2 font-medium">{o.name}</td><td className="px-3 py-2 tabular">{o.calls}</td><td className="px-3 py-2 tabular">{o.minutes}</td><td className="px-3 py-2 tabular">{usd(o.cost_usd)}</td><td className="px-3 py-2 tabular">{o.follow_ups}</td><td className="px-3 py-2 tabular">{o.urgent}</td></tr>)}</tbody>
+    <>
+      <div className="mb-4 flex items-center"><h2 className="flex-1 text-[18px] font-bold tracking-[-.015em]">Usage across all offices</h2>
+        <Select value={days} onValueChange={setDays}><SelectTrigger className="bg-surface" aria-label="Period"><SelectValue /></SelectTrigger><SelectContent>{['7', '30', '90'].map((d) => <SelectItem key={d} value={d}>Last {d} days</SelectItem>)}</SelectContent></Select></div>
+      {err ? <Card><Empty title="Could not load usage" /></Card> : !u || !t ? <Skeleton className="h-64 w-full" /> : <div className="grid gap-4">
+        <Card><div className="grid grid-cols-2 gap-5 lg:grid-cols-4"><Figure label="Calls" value={t.calls} /><Figure label="Minutes" value={t.minutes} /><Figure label="Retell cost" value={usd(t.cost_usd)} /><Figure label="Cost per call" value={usd(t.cost_per_call_usd)} /></div></Card>
+        <Card title="Calls per day"><Bars name="Calls per day" data={u.by_day.map((d, i) => { const l = new Date(d.date + 'T12:00:00').toLocaleDateString([], { month: 'short', day: 'numeric' }); return { v: d.calls, label: l, tip: l, on: i === u.by_day.length - 1 }; })} /></Card>
+        <div className="overflow-x-auto rounded-[14px] border bg-surface">
+          <table className="w-full [&_td]:py-3 [&_td]:pr-4 [&_td:first-child]:pl-5 [&_th]:py-3 [&_th]:pr-4 [&_th]:text-left [&_th]:text-[13px] [&_th]:font-medium [&_th]:text-muted-foreground [&_th:first-child]:pl-5 [&_tr]:border-b [&_tbody_tr:last-child]:border-0">
+            <thead><tr>{['Office', 'Calls', 'Minutes', 'Cost', 'Follow-ups', 'Urgent'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
+            <tbody>{u.by_office.map((o) => <tr key={o.office_id} className="tabular"><td className="font-medium">{o.name}</td><td>{o.calls}</td><td>{o.minutes}</td><td>{usd(o.cost_usd)}</td><td>{o.follow_ups}</td><td>{o.urgent}</td></tr>)}</tbody>
           </table>
         </div>
-        {u.by_product.length > 0 && <p className="text-xs text-muted-foreground">Cost by product: {u.by_product.map((p) => `${p.product} ${usd(p.cost_usd)}`).join(' · ')}</p>}
-      </>}
-    </div>
+        <Card title="More detail"><dl className="grid gap-x-8 sm:grid-cols-2">
+          {([['Cost per minute', usd(t.cost_per_minute_usd)], ['Average length', `${Math.floor(t.avg_duration_seconds / 60)}:${String(t.avg_duration_seconds % 60).padStart(2, '0')}`], ['Tokens per call', t.avg_tokens_per_call == null ? 'None' : t.avg_tokens_per_call.toLocaleString('en-US')], ['Reply delay, median', t.latency_p50_ms == null ? 'None' : `${t.latency_p50_ms} ms`],
+            ...u.by_product.map((p) => [`Cost of ${p.product}`, usd(p.cost_usd)])] as [string, string][]).map(([k, v]) => <div key={k} className="flex justify-between gap-4 border-b py-2.5"><dt className="text-muted-foreground">{k}</dt><dd className="tabular">{v}</dd></div>)}</dl></Card>
+      </div>}
+    </>
   );
 }

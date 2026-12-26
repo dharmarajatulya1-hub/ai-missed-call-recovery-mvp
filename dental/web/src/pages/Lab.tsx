@@ -10,7 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Card, PageHead, SegTabs } from '@/components/dash';
-import { Empty, Pill } from '@/components/bits';
+import { Empty, Status } from '@/components/bits';
 import { CaseFacts, FileList, Messages, useFresh } from '@/components/lab';
 import { ago } from '@/lib/format';
 import { dueText, FILE_MAX, isFinished, LAB_STATUS, labApi, labError, type LabCase, type LabDetail, type LabFields, type LabFile, type LabStatus } from '@/lib/lab-api';
@@ -24,7 +24,7 @@ export function LabPage({ id, go }: { id: string | null; go: Go }) {
 }
 
 const SamplesOnly = () => (
-  <p className="rounded-xl border border-amber/30 bg-amber-soft px-4 py-2.5 text-[13px] text-amber">Sample patients only for now. Don't add a real patient's name, chart or X-ray until your privacy agreements are signed.</p>
+  <p className="text-amber">Sample patients only for now. Don't add a real patient's name, chart or X-ray until your privacy agreements are signed.</p>
 );
 
 function CaseList({ go }: { go: Go }) {
@@ -39,7 +39,7 @@ function CaseList({ go }: { go: Go }) {
     return () => { live = false; };
   }, [office.id]);
   if (err) return <div className="p-8"><Empty title="Could not load lab cases">Reload the page to try again.</Empty></div>;
-  if (!data) return <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-6 md:px-8"><Skeleton className="h-12 w-60" /><Skeleton className="h-72 w-full" /></div>;
+  if (!data) return <div className="mx-auto max-w-[1180px] space-y-4 px-4 pb-24 pt-6 md:px-9 md:pt-[30px]"><Skeleton className="h-12 w-60" /><Skeleton className="h-72 w-full" /></div>;
 
   const groups = {
     open: data.cases.filter((c) => !isFinished(c.status)),
@@ -48,29 +48,29 @@ function CaseList({ go }: { go: Go }) {
   };
   const rows = [...groups[tab]].sort((a, b) => tab === 'finished' ? b.updated_at.localeCompare(a.updated_at) : (a.due_date || '9999').localeCompare(b.due_date || '9999') || a.created_at.localeCompare(b.created_at));
   return (
-    <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-6 md:px-8">
-      <PageHead icon={<FlaskConical />} title="Lab" sub="Work you send to an outside dental lab, with the files and messages in one place.">
-        <Button size="sm" onClick={() => setAdding(true)}><Plus /> New case</Button>
+    <div className="mx-auto max-w-[1180px] space-y-4 px-4 pb-24 pt-6 md:px-9 md:pt-[30px]">
+      <PageHead title="Lab">
+        <Button onClick={() => setAdding(true)}><Plus /> New case</Button>
       </PageHead>
       {data.samples_only && <SamplesOnly />}
-      {data.cases.length > 0 && <div className="w-fit max-w-full"><SegTabs value={tab} onChange={setTab} items={[['open', 'Open', groups.open.length], ['attention', 'Needs a look', groups.attention.length], ['finished', 'Finished', groups.finished.length]]} /></div>}
+      {data.cases.length > 0 && <div><SegTabs value={tab} onChange={setTab} items={[['open', 'Open', groups.open.length], ['attention', 'Needs a look', groups.attention.length], ['finished', 'Finished', groups.finished.length]]} /></div>}
       <Card>
         {!rows.length ? (
           <Empty icon={<FlaskConical className="size-5" />} title={!data.cases.length ? 'No lab cases yet' : tab === 'attention' ? 'Nothing needs a look' : tab === 'finished' ? 'No finished cases' : 'No open cases'}>
             {!data.cases.length ? 'Open a case, attach the files, then share it with your lab.' : tab === 'attention' ? 'Late cases and new messages from a lab show here.' : null}
           </Empty>
         ) : (
-          <div className="-m-4 divide-y md:-m-5">
+          <div className="-mx-5 -my-[18px] divide-y">
             {rows.map((c) => (
-              <button key={c.id} onClick={() => go('lab', c.id)} className="flex w-full items-center gap-4 px-4 py-3 text-left first:rounded-t-xl last:rounded-b-xl hover:bg-accent md:px-5">
+              <button key={c.id} onClick={() => go('lab', c.id)} className="flex w-full items-center gap-4 px-4 py-3 text-left first:rounded-t-[14px] last:rounded-b-[14px] hover:bg-tile md:px-5">
                 <div className="min-w-0 flex-1">
-                  <div className="truncate font-semibold">{c.patient_name} <span className="font-normal text-muted-foreground">· {c.item}{c.teeth && `, ${c.teeth}`}</span></div>
+                  <div className="truncate font-semibold">{c.patient_name} <span className="font-normal text-muted-foreground">{c.item}{c.teeth && `, ${c.teeth}`}</span></div>
                   <div className="truncate text-[13px] text-muted-foreground">{c.lab_name}</div>
-                  <div className="mt-1 flex flex-wrap gap-1.5 sm:hidden"><Pill tone={LAB_STATUS[c.status].tone}>{LAB_STATUS[c.status].label}</Pill>{c.unread && <Pill tone="amber" dot>New message</Pill>}</div>
+                  <div className="mt-1 flex flex-wrap gap-1.5 sm:hidden"><Status tone={LAB_STATUS[c.status].tone}>{LAB_STATUS[c.status].label}</Status>{c.unread && <Status tone="amber">New message</Status>}</div>
                 </div>
-                {c.unread && <Pill tone="amber" dot className="hidden sm:inline-flex">New message</Pill>}
+                {c.unread && <Status tone="amber" className="hidden sm:inline-flex">New message</Status>}
                 <span className={c.late ? 'flex-none text-[13px] font-medium text-red tabular' : 'flex-none text-[13px] text-muted-foreground tabular'}>{c.late ? `Late, due ${dueText(c.due_date)}` : c.due_date ? `Due ${dueText(c.due_date)}` : 'No due date'}</span>
-                <span className="hidden w-[150px] flex-none sm:block"><Pill tone={LAB_STATUS[c.status].tone}>{LAB_STATUS[c.status].label}</Pill></span>
+                <span className="hidden w-[150px] flex-none sm:block"><Status tone={LAB_STATUS[c.status].tone}>{LAB_STATUS[c.status].label}</Status></span>
               </button>
             ))}
           </div>
@@ -151,10 +151,10 @@ function CasePage({ id, go }: { id: string; go: Go }) {
   React.useEffect(() => { setD(null); setGone(false); setFailed(false); load(); }, [load]);
   useFresh(gone ? null : id, d?.case.updated_at, () => labApi.version(ref), load);
 
-  const back = <Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" onClick={() => go('lab')}><ArrowLeft /> All cases</Button>;
-  if (gone) return <div className="mx-auto max-w-[1400px] px-4 py-6 md:px-8">{back}<Card className="mt-3"><Empty title="This case is not in this office">It may belong to another location.</Empty></Card></div>;
-  if (!d && failed) return <div className="mx-auto max-w-[1400px] px-4 py-6 md:px-8">{back}<Card className="mt-3"><Empty title="Could not load this case"><Button variant="outline" size="sm" className="mt-2" onClick={() => { setFailed(false); load(); }}>Try again</Button></Empty></Card></div>;
-  if (!d) return <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-6 md:px-8">{back}<Skeleton className="h-12 w-60" /><Skeleton className="h-72 w-full" /></div>;
+  const back = <Button variant="ghost" className="-ml-2 text-muted-foreground" onClick={() => go('lab')}><ArrowLeft /> All cases</Button>;
+  if (gone) return <div className="mx-auto max-w-[1180px] px-4 py-6 md:px-9">{back}<Card className="mt-3"><Empty title="This case is not in this office">It may belong to another location.</Empty></Card></div>;
+  if (!d && failed) return <div className="mx-auto max-w-[1180px] px-4 py-6 md:px-9">{back}<Card className="mt-3"><Empty title="Could not load this case"><Button variant="outline" className="mt-2" onClick={() => { setFailed(false); load(); }}>Try again</Button></Empty></Card></div>;
+  if (!d) return <div className="mx-auto max-w-[1180px] space-y-4 px-4 pb-24 pt-6 md:px-9 md:pt-[30px]">{back}<Skeleton className="h-12 w-60" /><Skeleton className="h-72 w-full" /></div>;
   const c = d.case;
   // Shows the change at once, then reloads: a message from the lab may have come in meanwhile. updated_at stays as it was until
   // that reload, so if it fails the next check still sees something new.
@@ -173,22 +173,23 @@ function CasePage({ id, go }: { id: string; go: Go }) {
   };
 
   return (
-    <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-6 md:px-8">
+    <div className="mx-auto max-w-[1180px] space-y-4 px-4 pb-24 pt-6 md:px-9 md:pt-[30px]">
       <div>{back}</div>
-      <PageHead title={c.patient_name} sub={`${c.item}${c.teeth ? `, ${c.teeth}` : ''} · ${c.lab_name}`} tag={<>{c.sample && <Pill outline>Sample patient</Pill>}{c.late && <Pill tone="red">Late</Pill>}</>}>
+      <PageHead title={c.patient_name}>
+        {c.sample && <Status>Sample patient</Status>}{c.late && <Status tone="red">Late</Status>}
         <Select value={c.status} onValueChange={(v) => tryIt(labApi.status(ref, v as LabStatus).then((r) => setCase(r.case)))}>
-          <SelectTrigger size="sm" className="min-w-[190px] bg-surface" aria-label="Status"><SelectValue /></SelectTrigger>
+          <SelectTrigger className="min-w-[190px] bg-surface" aria-label="Status"><SelectValue /></SelectTrigger>
           <SelectContent>{(Object.keys(LAB_STATUS) as LabStatus[]).map((s) => <SelectItem key={s} value={s}>{LAB_STATUS[s].label}</SelectItem>)}</SelectContent>
         </Select>
       </PageHead>
       {d.samples_only && <SamplesOnly />}
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <div className="space-y-4">
-          <Card title="Case" action={<Button variant="ghost" size="sm" onClick={() => setEditing(true)}><Pencil /> Edit</Button>}>
-            <CaseFacts c={c}>{[['Lab', <span className="break-words" key="l">{[c.lab_name, c.lab_phone, c.lab_email].filter(Boolean).join(' · ')}</span>]]}</CaseFacts>
+          <Card title="Case" action={<Button variant="ghost" onClick={() => setEditing(true)}><Pencil /> Edit</Button>}>
+            <CaseFacts c={c}>{[['Lab', <span className="break-words" key="l">{[c.lab_name, c.lab_phone, c.lab_email].filter(Boolean).join(', ')}</span>]]}</CaseFacts>
           </Card>
           <Card title="Files" sub="Patient chart, X-rays or photos. PDF, JPG or PNG, up to 4 MB each. The lab sees all of them once you share."
-            action={<Button variant="outline" size="sm" disabled={uploading} onClick={() => picker.current?.click()}><Paperclip /> {uploading ? 'Adding…' : 'Attach'}</Button>}>
+            action={<Button variant="outline" disabled={uploading} onClick={() => picker.current?.click()}><Paperclip /> {uploading ? 'Adding' : 'Attach'}</Button>}>
             <input ref={picker} type="file" multiple hidden accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" onChange={(e) => upload(e.target.files)} />
             <FileList files={d.files} getUrl={(f) => labApi.fileUrl(ref, f)} onRemove={setRemoving} empty="No files yet." />
           </Card>
@@ -239,8 +240,8 @@ function ShareCard({ c, onCase }: { c: LabCase; onCase: (c: LabCase) => void }) 
         : s.made ? 'The link is off or has expired.' : 'The lab gets a private link and a 6-digit code. No account needed.'}>
       {!isFinished(c.status) && (
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant={s.on && !s.locked ? 'outline' : 'default'} disabled={busy} onClick={() => (s.on && !s.locked ? setReplacing(true) : make())}>{s.on ? 'Make a new link' : 'Make a link'}</Button>
-          {s.on && <Button size="sm" variant="ghost" onClick={stop}>Turn off</Button>}
+          <Button variant={s.on && !s.locked ? 'outline' : 'default'} disabled={busy} onClick={() => (s.on && !s.locked ? setReplacing(true) : make())}>{s.on ? 'Make a new link' : 'Make a link'}</Button>
+          {s.on && <Button variant="ghost" onClick={stop}>Turn off</Button>}
         </div>
       )}
       <Dialog open={replacing} onOpenChange={setReplacing}>

@@ -5,38 +5,21 @@ import { cn } from '@/lib/utils';
 import type { Tone } from '@/lib/format';
 import { initials } from '@/lib/format';
 
-const TONE: Record<Tone, string> = {
-  red: 'bg-red-soft text-red',
-  amber: 'bg-amber-soft text-amber',
-  green: 'bg-green-soft text-green',
-  blue: 'bg-blue-soft text-blue',
-  grey: 'bg-sel text-muted-foreground'
-};
+const TONE: Record<Tone, string> = { red: 'text-red', amber: 'text-amber', green: 'text-green', blue: 'text-brand-ink', grey: 'text-muted-foreground' };
 
-/** Small status pill. Hue means consequence only. */
-export function Pill({ tone = 'grey', dot = false, outline = false, className, children }: { tone?: Tone; dot?: boolean; outline?: boolean; className?: string; children: React.ReactNode }) {
-  return (
-    <span className={cn('inline-flex h-5 items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 text-[11.5px] font-medium',
-      outline ? 'text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)]' : TONE[tone], className)}>
-      {dot && <i className="size-1.5 rounded-full bg-current" />}
-      {children}
-    </span>
-  );
+/** A state in plain words. Color only means consequence; nothing sits in a pill. */
+export function Status({ tone = 'grey', className, children }: { tone?: Tone; className?: string; children: React.ReactNode }) {
+  return <span className={cn('whitespace-nowrap text-[13px]', TONE[tone], (tone === 'red' || tone === 'amber') && 'font-medium', className)}>{children}</span>;
 }
 
 export function Initials({ name, urgent, size = 'md', className }: { name: string; urgent?: boolean; size?: 'sm' | 'md' | 'lg'; className?: string }) {
   return (
-    <span className={cn('grid flex-none place-items-center rounded-full font-semibold tracking-wide',
+    <span className={cn('grid flex-none place-items-center rounded-full font-medium',
       size === 'sm' ? 'size-7 text-[11px]' : size === 'lg' ? 'size-11 text-sm' : 'size-9 text-xs',
-      urgent ? 'bg-red-soft text-red' : 'bg-tile text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)]', className)}>
+      urgent ? 'bg-red-soft text-red' : 'bg-secondary text-muted-foreground', className)}>
       {initials(name)}
     </span>
   );
-}
-
-/** A clearly marked "this is sample data" tag, for anything not backed by the office's real data yet. */
-export function SampleTag({ children = 'Sample data' }: { children?: React.ReactNode }) {
-  return <span className="inline-flex h-5 items-center rounded-md border border-dashed px-1.5 text-[11px] text-muted-foreground">{children}</span>;
 }
 
 export function Kbd({ children }: { children: React.ReactNode }) {
@@ -45,9 +28,9 @@ export function Kbd({ children }: { children: React.ReactNode }) {
 
 export function Empty({ icon, title, children }: { icon?: React.ReactNode; title: string; children?: React.ReactNode }) {
   return (
-    <div className="grid place-items-center px-6 py-14 text-center text-muted-foreground">
+    <div className="grid place-items-center px-6 py-11 text-center text-muted-foreground">
       <div>
-        {icon && <div className="mx-auto mb-3 grid size-11 place-items-center rounded-full bg-green-soft text-green">{icon}</div>}
+        {icon && <div className="mb-2 flex justify-center">{icon}</div>}
         <div className="font-medium text-foreground">{title}</div>
         {children && <div className="mt-1 text-[13px]">{children}</div>}
       </div>
@@ -58,7 +41,7 @@ export function Empty({ icon, title, children }: { icon?: React.ReactNode; title
 export function Section({ title, icon, children, className, action }: { title: string; icon?: React.ReactNode; children: React.ReactNode; className?: string; action?: React.ReactNode }) {
   return (
     <section className={cn('mt-5', className)}>
-      <h3 className="mb-2 flex items-center gap-1.5 text-xs font-normal text-muted-foreground">{icon}{title}<span className="ml-auto">{action}</span></h3>
+      <h3 className="mb-2 flex items-center gap-1.5 text-[14px] font-medium">{icon}{title}<span className="ml-auto">{action}</span></h3>
       {children}
     </section>
   );
@@ -70,7 +53,7 @@ export function Box({ className, children }: { className?: string; children: Rea
 
 export function KV({ rows }: { rows: [string, React.ReactNode][] }) {
   return (
-    <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2 text-[13.5px]">
+    <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2 text-[14px]">
       {rows.map(([k, v]) => <React.Fragment key={k}><dt className="text-faint">{k}</dt><dd>{v}</dd></React.Fragment>)}
     </dl>
   );

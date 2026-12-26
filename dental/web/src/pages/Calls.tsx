@@ -1,74 +1,42 @@
 import * as React from 'react';
-import { ArrowLeft, Bell, Bot, Inbox, UserRound, Download, MessageSquare, CalendarCheck, Check, ChevronDown, Clock, Hand, Mic, Phone, PhoneCall, Search, Send, StickyNote, UserCheck } from 'lucide-react';
-import { api, type CallDetail, type CallRow, type FollowUp, type TextMessage } from '@/lib/api';
+import { AlertTriangle, ArrowLeft, Check, ChevronDown, Download, ListFilter, Phone, PhoneMissed, Search } from 'lucide-react';
+import { api, type BookingRequest, type CallDetail, type CallRow, type FollowUp, type TextMessage } from '@/lib/api';
 import { useApp, type View } from '@/lib/store';
 import { useToast } from '@/components/toast';
+import { CallbackDialog, useCallActions } from '@/components/callback';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Skeleton } from '@/components/ui/skeleton';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Box, Empty, Initials, Kbd, KV, Pill, Section } from '@/components/bits';
-import { ago, bookingState, callerName, fmtDur, fmtPhone, fmtTime, fmtWhen, historyText, isOpen, isUrgent, KIND_LABEL, kindOf, money, parseTranscript, reasonText, STATUS, urgentNote, who, dayLabel, downloadCallsCsv } from '@/lib/format';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Empty, KV, Status } from '@/components/bits';
+import { SegTabs, TOPIC_LABEL } from '@/components/dash';
+import { bookingState, callerName, fmtDur, fmtPhone, fmtTime, fmtWhen, historyText, isOpen, isUrgent, KIND_LABEL, kindOf, money, parseTranscript, reasonText, STATUS, urgentNote, who, dayLabel, downloadCallsCsv } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { officePerms } from '@/lib/team-api';
-import { CallLog } from './CallLog';
-import { due, GROUP_LABEL, groupOf, nextStep, workOrder } from '@/lib/tasks';
+import { nextStep, workOrder } from '@/lib/tasks';
 import { handledBy, OUTCOME, outcomeOf, topicOf } from '@/lib/calls';
-import { TOPIC_LABEL } from '@/components/dash';
 
-type Tab = 'todo' | 'mine' | 'handled' | 'all';
-const TABS: Record<Tab, string> = { todo: 'Needs action', mine: 'Mine', handled: 'Resolved', all: 'All' };
+type Go = (v: View, id?: string | null) => void;
+type Tab = 'todo' | 'mine' | 'done' | 'all';
 type Channel = 'any' | 'calls' | 'texts';
 const CHANNEL: Record<Channel, string> = { any: 'Calls and texts', calls: 'Calls only', texts: 'Texts only' };
 const isCall = (c: CallRow) => c.direction !== 'sms';
 const TEXT_REASONS = ['text_reply', 'text_out', 'text_auto'];
-/** Conversations with any text in or out. */
 const hasTexts = (c: CallRow) => c.direction === 'sms' || !!(c.last_text_at || c.last_text_out_at || c.last_auto_reply_at);
-/** Channel badges: how the patient was contacted. Auto replies set last_text_out_at to the same time; a staff text moves it on. */
-export function channels(c: CallRow) {
-  return {
-    textedBack: !!c.last_text_at,
-    textSent: !!c.last_text_out_at && c.last_text_out_at !== c.last_auto_reply_at,
-    autoReply: !!c.last_auto_reply_at,
-    calledBack: (!!c.last_callback_result && c.last_callback_result !== 'texted') || c.follow_up_status === 'called_back'
-  };
-}
+/** The patient texted last and nobody has answered. */
+export const textWaiting = (c: CallRow) => !!c.last_text_at && (!c.last_text_out_at || c.last_text_at > c.last_text_out_at);
 
-type Mode = 'log' | 'inbox';
-export function CallsPage({ id, go }: { id: string | null; go: (v: View, id?: string | null) => void }) {
-  const [mode, setModeState] = React.useState<Mode>(() => (localStorage.getItem('svaraa_calls_mode') === 'log' ? 'log' : 'inbox'));
-  const setMode = (m: Mode) => { localStorage.setItem('svaraa_calls_mode', m); setModeState(m); };
-  const toggle = (
-    <div className="flex flex-none gap-0.5 rounded-lg bg-tile p-0.5" role="tablist" aria-label="How to show calls">
-      {(['log', 'inbox'] as Mode[]).map((m) => (
-        <button key={m} role="tab" aria-selected={mode === m} onClick={() => setMode(m)}
-          className={cn('h-7 rounded-md px-3 text-[13px] font-medium', mode === m ? 'bg-background shadow-surface' : 'text-muted-foreground hover:text-foreground')}>
-          {m === 'log' ? 'Call log' : 'Hub'}
-        </button>
-      ))}
-    </div>
-  );
-  return mode === 'log' ? <CallLog id={id} go={go} modeSwitch={toggle} /> : <HubInbox id={id} go={go} modeSwitch={toggle} />;
-}
-
-function HubInbox({ id, go, modeSwitch }: { id: string | null; go: (v: View, id?: string | null) => void; modeSwitch: React.ReactNode }) {
-  const { calls, callsLoaded, me, offices, office } = useApp();
+export function CallsPage({ id, go }: { id: string | null; go: Go }) {
+  const { calls, callsLoaded, callsFailed, me, offices, office } = useApp();
   const toast = useToast();
   const [tab, setTab] = React.useState<Tab>('todo');
   const [q, setQ] = React.useState('');
   const [channel, setChannel] = React.useState<Channel>('any');
-
-  const counts = {
-    todo: calls.filter(isOpen).length,
-    mine: calls.filter((c) => c.assigned_to === me.email && isOpen(c)).length,
-    handled: calls.filter((c) => !isOpen(c)).length,
-    all: calls.length
-  };
-  const list = React.useMemo(() => filterCalls(calls, tab, q, me.email, channel), [calls, tab, q, me.email, channel]);
   const [exporting, setExporting] = React.useState(false);
-  // Same as the classic view: fetch through /api/calls?purpose=export (logged as export_calls in the access log), up to 2,000 rows,
-  // then apply the open tab and search, so the file matches what is on screen.
+  const open = calls.filter(isOpen);
+  const list = React.useMemo(() => filterCalls(calls, tab, q, me.email, channel), [calls, tab, q, me.email, channel]);
+  // Fetched again through /api/calls?purpose=export so the access log shows it, then filtered like the list on screen.
   const exportCsv = async () => {
     setExporting(true);
     try {
@@ -84,277 +52,173 @@ function HubInbox({ id, go, modeSwitch }: { id: string | null; go: (v: View, id?
     } catch { toast('Export failed', { error: true }); } finally { setExporting(false); }
   };
 
-  // Keyboard: j/k or ↑/↓ to move through the list.
+  // J and K (or the arrows) move through the list.
   React.useEffect(() => {
     const on = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.closest('input,textarea,[role=dialog],[role=menu]') || e.metaKey || e.ctrlKey) return;
+      if ((e.target as HTMLElement)?.closest('input,textarea,audio,[role=dialog],[role=menu],[role=tablist]') || e.metaKey || e.ctrlKey) return;
       const i = list.findIndex((c) => c.id === id);
-      if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); const n = list[Math.min(list.length - 1, i + 1)]; if (n) go('calls', n.id); }
-      if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); const n = list[Math.max(0, i - 1)]; if (n) go('calls', n.id); }
+      const to = e.key === 'j' || e.key === 'ArrowDown' ? list[Math.min(list.length - 1, i + 1)] : e.key === 'k' || e.key === 'ArrowUp' ? list[Math.max(0, i - 1)] : null;
+      if (to) { e.preventDefault(); go('calls', to.id); }
       if (e.key === 'Escape' && id) go('calls');
     };
     addEventListener('keydown', on); return () => removeEventListener('keydown', on);
   }, [list, id]);
 
   return (
-    <div className="flex h-full min-h-0">
-      <div className={cn('flex w-full flex-col border-r md:w-[376px] md:flex-none', id && 'hidden md:flex')}>
-        <div className="flex-none space-y-2.5 border-b p-3">
-          <div className="flex items-center justify-between gap-2"><span className="text-[15px] font-bold tracking-tight">Communication Hub</span>{modeSwitch}</div>
-          <div className="flex gap-1 overflow-x-auto">
-            {(Object.keys(TABS) as Tab[]).map((t) => (
-              <button key={t} onClick={() => setTab(t)} className={cn('flex h-7 flex-none items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[13px] font-medium', tab === t ? 'bg-sel text-foreground' : 'text-muted-foreground hover:text-foreground')}>
-                {TABS[t]}<span className="text-xs text-faint tabular">{counts[t]}</span>
-              </button>
-            ))}
-          </div>
-          <div className="flex gap-2">
-            <div className="relative flex-1"><Search className="absolute left-2.5 top-2.5 size-4 text-faint" /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, number, reason" className="pl-8" /></div>
+    <div className="flex h-full min-h-0 bg-surface">
+      <div className={cn('flex w-full flex-col border-r md:w-[300px] md:flex-none lg:w-[360px]', id && 'hidden md:flex')}>
+        <div className="flex-none px-5 pt-6">
+          <div className="mb-3.5 flex items-center"><h1 className="flex-1 text-[24px] font-bold leading-tight tracking-[-.02em]">Inbox</h1>
             <DropdownMenu>
-              <DropdownMenuTrigger asChild><Button variant="outline" size="icon" aria-label={CHANNEL[channel]} title={CHANNEL[channel]} className={cn(channel !== 'any' && 'text-brand')}>{channel === 'texts' ? <MessageSquare /> : channel === 'calls' ? <Phone /> : <Inbox />}</Button></DropdownMenuTrigger>
-              <DropdownMenuContent align="end">{(Object.keys(CHANNEL) as Channel[]).map((ch) => <DropdownMenuItem key={ch} onSelect={() => setChannel(ch)}>{channel === ch ? <Check className="size-3.5" /> : <span className="w-3.5" />}{CHANNEL[ch]}</DropdownMenuItem>)}</DropdownMenuContent>
+              <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label="Filter and export" className={cn('-mr-2', channel !== 'any' && 'text-brand-ink')}><ListFilter /></Button></DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {(Object.keys(CHANNEL) as Channel[]).map((ch) => <DropdownMenuItem key={ch} onSelect={() => setChannel(ch)}><span className="flex-1">{CHANNEL[ch]}</span>{channel === ch && <Check className="text-brand-ink" />}</DropdownMenuItem>)}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem disabled={!list.length || exporting} onSelect={exportCsv}><Download /> Export this list</DropdownMenuItem>
+              </DropdownMenuContent>
             </DropdownMenu>
-            <Button variant="outline" size="icon" aria-label="Export these calls as CSV" title="Export these calls as CSV" disabled={!list.length || exporting}
-              onClick={exportCsv}><Download /></Button>
           </div>
+          <div className="relative"><Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, number or reason" aria-label="Search the inbox" className="pl-9" /></div>
+          {!q ? <SegTabs className="mt-1.5" label="Inbox" value={tab} onChange={setTab} items={[['todo', 'Open', open.length], ['mine', 'Mine', open.filter((c) => c.assigned_to === me.email).length], ['done', 'Done'], ['all', 'All']]} /> : <div className="mt-4 border-b" />}
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {!callsLoaded && [0, 1, 2, 3, 4].map((i) => <div key={i} className="flex gap-3 border-b p-3"><Skeleton className="size-9 rounded-full" /><div className="flex-1 space-y-2"><Skeleton className="h-4 w-1/2" /><Skeleton className="h-3 w-3/4" /></div></div>)}
-          {callsLoaded && !list.length && <Empty icon={<Check className="size-5" />} title={tab === 'todo' ? 'All caught up' : tab === 'mine' ? 'No calls assigned to you' : 'No conversations here'}>{q ? 'Try a different search.' : undefined}</Empty>}
-          {list.map((c, i) => {
-            const prev = list[i - 1];
-            const work = tab === 'todo' || tab === 'mine';
-            const head = work ? GROUP_LABEL[groupOf(c)] : dayLabel(c.started_at);
-            const prevHead = prev && (work ? GROUP_LABEL[groupOf(prev)] : dayLabel(prev.started_at));
-            const n = work ? list.filter((x) => groupOf(x) === groupOf(c)).length : 0;
-            return (
-              <React.Fragment key={c.id}>
-                {head !== prevHead && <div className="sticky top-0 z-10 flex items-center gap-1.5 bg-surface/95 px-3 pb-1 pt-3 text-xs font-semibold text-faint backdrop-blur">{head}{work && <span className="font-normal tabular">{n}</span>}</div>}
-                <Row c={c} active={c.id === id} me={me.email} onClick={() => go('calls', c.id)} />
-              </React.Fragment>
-            );
-          })}
-        </div>
-        <div className="hidden flex-none items-center gap-3 border-t px-3 py-2 text-xs text-faint md:flex"><Kbd>J</Kbd><Kbd>K</Kbd> move <Kbd>Esc</Kbd> close</div>
+        <ul className="min-h-0 flex-1 overflow-y-auto">
+          {!callsLoaded && [0, 1, 2, 3, 4].map((i) => <li key={i} className="space-y-2 border-b px-5 py-3"><Skeleton className="h-4 w-1/2" /><Skeleton className="h-4 w-3/4" /></li>)}
+          {callsLoaded && callsFailed && <li><Empty title="Could not load calls">Check your connection. This page tries again every minute.</Empty></li>}
+          {callsLoaded && !callsFailed && !list.length && <li><Empty title={q ? 'No matches' : tab === 'todo' ? 'All caught up' : tab === 'mine' ? 'Nothing assigned to you' : 'Nothing here'} /></li>}
+          {list.map((c) => <li key={c.id}><Row c={c} active={c.id === id} me={me.email} onClick={() => go('calls', c.id)} /></li>)}
+        </ul>
       </div>
       <div className={cn('min-w-0 flex-1', !id && 'hidden md:block')}>
-        {id ? <Detail key={id} id={id} go={go} /> : <div className="grid h-full place-items-center text-muted-foreground"><div className="text-center"><Inbox className="mx-auto mb-2 size-6 text-faint" />Pick a conversation to see the calls and texts with that patient.</div></div>}
+        {id ? <Thread key={id} id={id} go={go} /> : <div className="grid h-full place-items-center"><Empty title="Pick a conversation" /></div>}
       </div>
     </div>
   );
 }
 
 function Row({ c, active, onClick, me }: { c: CallRow; active: boolean; onClick: () => void; me: string }) {
-  const open = isOpen(c);
-  const st = STATUS[(c.follow_up_status || 'none') as FollowUp];
-  const d = open ? due(c) : null;
-  const textWaiting = !!c.last_text_at && (!c.last_text_out_at || c.last_text_at > c.last_text_out_at);
+  const open = isOpen(c); const o = OUTCOME[outcomeOf(c)];
+  const side = open ? [c.assigned_to && (c.assigned_to === me ? 'Assigned to you' : c.assigned_to.split('@')[0]), !!c.callback_count && `${c.callback_count} ${c.callback_count === 1 ? 'try' : 'tries'}`].filter(Boolean).join(', ')
+    : c.follow_up_status && c.follow_up_status !== 'none' ? STATUS[c.follow_up_status].label : o.label;
   return (
-    <button onClick={onClick} className={cn('flex w-full gap-3 border-b px-3 py-3 text-left transition-colors', active ? 'bg-sel' : 'hover:bg-accent')}>
-      <Initials name={callerName(c)} urgent={isUrgent(c)} />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
-          <span className="truncate font-semibold">{callerName(c)}</span>
-          {isUrgent(c) && open && <Pill tone="red">Urgent</Pill>}
-          {textWaiting && <MessageSquare className="size-3.5 flex-none text-brand" aria-label="New text" />}
-          <span className="ml-auto flex-none text-xs text-faint tabular">{fmtWhen(c.started_at)}</span>
-        </div>
-        <div className="truncate text-[13px] text-muted-foreground">{open ? nextStep(c) : reasonText(c)}</div>
-        <div className="mt-1 flex items-center gap-2 text-xs">
-          {d ? <span className={cn('font-medium', d.overdue ? 'text-red' : d.today ? 'text-amber' : 'text-faint')}>{d.text}</span> : <Pill tone={st.tone} dot>{st.label}</Pill>}
-          {open && <span className="text-faint">· {c.assigned_to ? (c.assigned_to === me ? 'You' : c.assigned_to.split('@')[0]) : 'Unassigned'}</span>}
-          {open && !!c.callback_count && <span className="text-faint">· {c.callback_count} {c.callback_count === 1 ? 'try' : 'tries'}</span>}
-        </div>
-      </div>
+    <button onClick={onClick} aria-current={active ? 'true' : undefined} className={cn('block w-full border-b px-5 py-3 text-left', active ? 'bg-brand-soft' : 'hover:bg-tile')}>
+      <span className="flex items-baseline gap-3"><span className="min-w-0 flex-1 truncate font-medium">{callerName(c)}</span><span className="flex-none text-[13px] text-muted-foreground tabular">{fmtWhen(open && textWaiting(c) ? c.last_text_at : c.started_at)}</span></span>
+      <span className="block truncate text-muted-foreground">{isUrgent(c) && open && <span className="font-medium text-red">Urgent. </span>}{open && textWaiting(c) ? 'Texted, waiting for a reply' : reasonText(c)}</span>
+      {side && <span className="block truncate text-[13px] text-muted-foreground">{side}</span>}
     </button>
   );
 }
 
-export function Detail({ id, go, compact }: { id: string; go: (v: View, id?: string | null) => void; compact?: boolean }) {
-  const { calls, patchCall, me, settings, office } = useApp();
+/** Everything that happened with this call, oldest first: the call, what was asked for, texts, notes and what the team did. */
+type Entry = { at: string; key: string; body: React.ReactNode };
+
+function Thread({ id, go }: { id: string; go: Go }) {
+  const { calls, patchCall, me, office, offices, setOffice, aiName, settings } = useApp();
   const perms = officePerms(office); const canAct = me.is_admin || perms.has('manage_appointments');
-  const toast = useToast();
   const [d, setD] = React.useState<CallDetail | null>(null);
   const [err, setErr] = React.useState(false);
-  const load = React.useCallback(() => api.call(id).then(setD).catch(() => setErr(true)), [id]);
+  const [calling, setCalling] = React.useState(false);
+  const load = React.useCallback(() => api.call(id).then((x) => { setD(x); setErr(false); const own = x.call.office_id; if (own && own !== office.id && offices.some((o) => o.id === own)) setOffice(own); }).catch(() => setErr(true)), [id]);
   React.useEffect(() => { load(); }, [load]);
-
-  if (err) return <Empty title="Could not load this call">It may belong to another office, or your connection dropped.</Empty>;
-  if (!d) return <div className="space-y-4 p-6"><Skeleton className="h-8 w-60" /><Skeleton className="h-10 w-full" /><Skeleton className="h-40 w-full" /></div>;
-  const c = d.call;
+  const { setStatus, assign } = useCallActions(load);
   const row = calls.find((x) => x.id === id);
-  const status = (row?.follow_up_status ?? c.follow_up_status ?? 'none') as FollowUp;
-  const assigned = row?.assigned_to ?? c.assigned_to;
-  const tries = row?.callback_count ?? c.callback_count;
-  const lastTry = row?.last_callback_at ?? c.last_callback_at;
-  const lastResult = row?.last_callback_result ?? c.last_callback_result;
+  // A text that arrives while the conversation is open.
+  const seen = React.useRef(row?.last_text_at); React.useEffect(() => { if (d && row?.last_text_at !== seen.current) { seen.current = row?.last_text_at; load(); } }, [row?.last_text_at, d]);
+  const end = React.useRef<HTMLDivElement>(null);
+  const count = d ? d.messages.length + d.notes.length + d.history.length : 0;
+  React.useEffect(() => { if (end.current && count > 3) end.current.scrollTop = end.current.scrollHeight; }, [count]);
+
+  const back = <Button variant="ghost" size="icon" className="-ml-2 md:hidden" aria-label="Back to the list" onClick={() => go('calls')}><ArrowLeft /></Button>;
+  if (err && !d) return <div className="p-5">{back}<Empty title="Could not load this call">It may belong to another office, or your connection dropped.</Empty></div>;
+  if (!d) return <div className="space-y-4 p-6"><Skeleton className="h-8 w-60" /><Skeleton className="h-40 w-full" /></div>;
+  const c: CallDetail['call'] = { ...d.call, ...(row || {}) } as CallDetail['call'];
+  const status = (c.follow_up_status || 'none') as FollowUp; const open = status === 'open';
   const earlier = c.from_number ? calls.filter((x) => x.from_number === c.from_number && x.id !== id).slice(0, 5) : [];
   const value = settings?.dental?.visit_values?.[kindOf(c)];
+  const isNew = d.requests[0]?.is_new_patient;
 
-  const setStatus = async (s: FollowUp) => {
-    const before = status;
-    patchCall(id, { follow_up_status: s });
-    try {
-      await api.followUp(id, s);
-      toast(`Marked ${STATUS[s].label.toLowerCase()}`, { undo: () => { patchCall(id, { follow_up_status: before }); api.followUp(id, before).then(load).catch(() => toast('Could not undo', { error: true })); } });
-      load();
-    } catch { patchCall(id, { follow_up_status: before }); toast('Could not save. Try again.', { error: true }); }
-  };
-  const assign = async (to: 'me' | null | string) => {
-    try { const r = await api.assign(id, to); patchCall(id, { assigned_to: r.assigned_to }); toast(!to ? 'Unassigned' : to === 'me' ? 'This is yours now' : `Assigned to ${to.split('@')[0]}`); load(); }
-    catch { toast('Could not save. Try again.', { error: true }); }
-  };
-  const logTry = async (result: 'reached' | 'no_answer' | 'voicemail') => {
-    try {
-      const r = await api.callback(id, result);
-      patchCall(id, { callback_count: r.callback_count, last_callback_at: r.last_callback_at, last_callback_result: r.last_callback_result });
-      toast(result === 'reached' ? 'Logged: reached them' : result === 'voicemail' ? 'Logged: left a voicemail' : 'Logged: no answer');
-      load();
-    } catch { toast('Could not save. Try again.', { error: true }); }
-  };
+  const entries: Entry[] = [
+    ...(c.direction === 'sms' ? [] : [{ at: c.started_at, key: 'call', body: <CallCard d={d} c={c} canPlay={me.is_admin || perms.has('play_recordings')} /> }]),
+    ...d.requests.map((r) => ({ at: r.created_at || c.ended_at || c.started_at, key: 'r' + r.id, body: <RequestCard r={r} /> })),
+    ...d.messages.map((m) => ({ at: m.created_at || c.ended_at || c.started_at, key: 'm' + m.id, body: TEXT_REASONS.includes(m.reason || '') ? <Bubble m={m} me={me.email} ai={aiName} />
+      : <div className="rounded-[14px] border px-4 py-3"><p className="font-medium">Message for the team</p><p className="mt-1 whitespace-pre-wrap">{m.note || m.reason}</p>{m.callback_number && <p className="mt-1 text-muted-foreground tabular">Call back at {fmtPhone(m.callback_number)}</p>}</div> })),
+    ...d.notes.map((n) => ({ at: n.at, key: 'n' + n.id, body: <div className="rounded-[14px] bg-amber-soft px-4 py-3"><p className="whitespace-pre-wrap">{n.text}</p><p className="mt-1 text-[13px] text-muted-foreground">Note from {who(n.by, me.email)}, {fmtTime(n.at)}</p></div> })),
+    ...d.history.filter((h) => h.action !== 'note' && h.action !== 'callback:texted').map((h, i) => ({ at: h.at, key: 'h' + i, body: <p className="text-center text-[13px] text-muted-foreground">{historyText(h.action)}, {who(h.by, me.email)}, {fmtTime(h.at)}</p> }))
+  ].sort((a, b) => a.at.localeCompare(b.at));
 
-  const turns = parseTranscript(c.transcript);
+  let lastDay = '';
   return (
-    <div className="h-full overflow-y-auto">
-      <div className={cn('mx-auto grid max-w-[1100px] gap-6 px-4 py-5 md:px-7', compact ? 'pr-12' : 'xl:grid-cols-[minmax(0,1fr)_280px]')}>
-        <div className="min-w-0">
-          <button className={cn('mb-3 flex items-center gap-1 text-[13px] text-muted-foreground md:hidden', compact && 'hidden')} onClick={() => go('calls')}><ArrowLeft className="size-4" />All calls</button>
-          <div className="flex items-start gap-3">
-            <Initials name={callerName(c)} urgent={isUrgent(c)} size="lg" />
-            <div className="min-w-0 flex-1">
-              <h2 className="flex flex-wrap items-center gap-2 text-[19px] font-bold tracking-tight">{callerName(c)}{isUrgent(c) && <Pill tone="red">Urgent{c.emergency_tier ? ` · tier ${c.emergency_tier}` : ''}</Pill>}</h2>
-              <div className="text-[13px] text-muted-foreground">{fmtPhone(c.from_number)}{c.from_number && ' · '}{fmtWhen(c.started_at)}{c.duration_seconds != null && ` · ${fmtDur(c.duration_seconds)}`}{c.direction === 'outbound' && ' · outreach call'}{c.direction === 'sms' && ' · text message'}</div>
-            </div>
-          </div>
-
-          {/* Action bar */}
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            {c.from_number && <Button asChild size="sm"><a href={`tel:${c.from_number}`}><Phone /> Call {fmtPhone(c.from_number)}</a></Button>}
-            {!canAct ? <Pill tone={STATUS[status].tone} dot className="h-8 px-2.5 text-[13px]">{STATUS[status].label}</Pill> : <>{status === 'open' ? <>
-              <Button size="sm" variant="outline" onClick={() => setStatus('booked')}><CalendarCheck className="text-green" /> Booked</Button>
-              <Button size="sm" variant="outline" onClick={() => setStatus('called_back')}><PhoneCall className="text-blue" /> Called back</Button>
-              <Button size="sm" variant="outline" onClick={() => setStatus('closed')}><Check /> Mark resolved</Button>
-            </> : <>
-              <Pill tone={STATUS[status].tone} dot className="h-8 px-2.5 text-[13px]">{STATUS[status].label}</Pill>
-              <Button size="sm" variant="ghost" onClick={() => setStatus('open')}>Reopen</Button>
-            </>}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild><Button size="sm" variant="outline"><Clock /> Log a try <ChevronDown className="opacity-60" /></Button></DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
-                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">I called them back and…</DropdownMenuLabel>
-                <DropdownMenuItem onSelect={() => logTry('reached')}>Reached them</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => logTry('no_answer')}>No answer</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => logTry('voicemail')}>Left a voicemail</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <AssignMenu assigned={assigned} me={me.email} officeId={c.office_id || office.id} onPick={assign} />
-            </>}
-          </div>
-          {(!!tries || value) && (
-            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-              {!!tries && <span>{tries} call-back {tries === 1 ? 'try' : 'tries'} · last {ago(lastTry!)} ({({ reached: 'call · reached', no_answer: 'call · no answer', voicemail: 'call · voicemail', texted: 'text' } as Record<string, string>)[lastResult || ''] || lastResult})</span>}
-              {!!value && isOpen({ follow_up_status: status }) && <span>Potential visit ≈ {money(value)} ({KIND_LABEL[kindOf(c)]})</span>}
-            </div>
-          )}
-
-          {c.booking_stuck && status === 'open' && (
-            <div className="mt-4 flex gap-2.5 rounded-xl bg-amber-soft p-3 text-[13.5px]"><Clock className="mt-0.5 size-4 flex-none text-amber" /><div><span className="font-medium">Check your schedule.</span> Your practice system has not confirmed what was sent on this call. See if it is there, fix it if not, then mark this call.</div></div>
-          )}
-          {status === 'open' && <NextStep c={{ ...c, ...(row || {}) }} />}
-          {canAct && <AiBanner id={id} d={d} reload={load} />}
-
-          {isUrgent(c) && status === 'open' && (
-            <div className="mt-4 flex gap-2.5 rounded-xl bg-red-soft p-3 text-[13.5px] text-red"><Bell className="mt-0.5 size-4 flex-none" /><div><span className="font-medium">Urgent.</span> {urgentNote(c, !!c.office_emailed)}</div></div>
-          )}
-
-          <Section title="What happened">
-            <Box><p className="text-[14.5px] leading-relaxed">{c.summary || 'No summary yet. It appears a minute or two after the call ends.'}</p>
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                <Pill outline>{reasonText(c)}</Pill>
-                {c.language && c.language !== 'en' && <Pill outline>{c.language === 'es' ? 'Spanish' : c.language}</Pill>}
-                {c.campaign_name && <Pill outline>{c.campaign_name}</Pill>}
-              </div>
-            </Box>
-          </Section>
-
-
-          {d.requests.map((r) => {
-            const b = bookingState(r);
-            return (
-              <Section key={r.id} title="Visit" icon={<CalendarCheck className="size-3.5" />}>
-                <Box>
-                  <div className="mb-3 flex flex-wrap items-center gap-2"><Pill tone={b.tone} dot>{b.label}</Pill><span className="text-xs text-muted-foreground">{b.detail}</span></div>
-                  <KV rows={([
-                    ['Patient', r.patient_name || '—'],
-                    ['Visit', [r.reason && r.reason.charAt(0).toUpperCase() + r.reason.slice(1), r.appointment_kind && KIND_LABEL[r.appointment_kind]].filter(Boolean).join(' · ') || '—'],
-                    r.start_time ? ['Time', new Date(r.start_time).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })] : ['Prefers', (r.preferred_times || []).join(', ') || '—'],
-                    ['Patient type', r.is_new_patient ? 'New patient' : r.is_new_patient === false ? 'Existing patient' : '—'],
-                    ['Insurance', r.insurance_carrier || '—'],
-                    ['Call back at', fmtPhone(r.callback_number) || '—']
-                  ] as [string, React.ReactNode][])} />
-                </Box>
-              </Section>
-            );
-          })}
-
-          {(c.from_number || d.messages.some((m) => TEXT_REASONS.includes(m.reason || ''))) && (
-            <Conversation id={id} d={d} reload={load} onSent={(m) => patchCall(id, { last_text_out_at: m.created_at, ...(m.send_status === 'sent' ? { callback_count: (tries || 0) + 1, last_callback_at: m.created_at, last_callback_result: 'texted' } : {}) })} />
-          )}
-
-          {d.messages.filter((m) => !TEXT_REASONS.includes(m.reason || '')).map((m) => (
-            <Section key={m.id} title="Message for the team" icon={<StickyNote className="size-3.5" />}>
-              <Box><p>{m.note || m.reason || '—'}</p>{m.callback_number && <p className="mt-1 text-[13px] text-muted-foreground">Call back at {fmtPhone(m.callback_number)}</p>}</Box>
-            </Section>
-          ))}
-
-          {c.has_recording && (me.is_admin || perms.has('play_recordings')) && <Recording id={id} />}
-
-          {c.direction !== 'sms' && <Section title="Transcript">
-            {turns.length ? (
-              <div className="max-h-64 overflow-y-auto rounded-xl bg-tile px-3.5 py-2.5 text-[13px] leading-relaxed">
-                {turns.map((t, i) => (
-                  <p key={i} className="py-0.5"><b className={cn('font-semibold', t.who === 'ai' ? 'text-brand' : 'text-foreground')}>{t.who === 'ai' ? (settings?.dental?.ai_name || 'AI') : 'Caller'}:</b> <span className="text-muted-foreground">{t.text}</span></p>
-                ))}
-              </div>
-            ) : <p className="text-[13px] text-muted-foreground">{c.recording_deleted_at ? `The recording and transcript were deleted on ${dayLabel(c.recording_deleted_at)}, as your office's settings ask.` : 'No transcript for this call.'}</p>}
-          </Section>}
-          <Section title="Call details">
-            <Box><KV rows={([
-              ['Called about', TOPIC_LABEL[topicOf(c)]],
-              ['Outcome', OUTCOME[outcomeOf(c)].label],
-              ['Handled by', handledBy(c, settings?.dental?.ai_name || 'AI')],
-              ['Direction', c.direction === 'sms' ? 'Text' : c.direction === 'outbound' ? 'Outbound' : 'Inbound'],
-              ['Mood', c.sentiment ? c.sentiment.charAt(0).toUpperCase() + c.sentiment.slice(1) : '—'],
-              ['Language', c.language === 'es' ? 'Spanish' : c.language && c.language !== 'en' ? c.language : 'English'],
-              ['Length', fmtDur(c.duration_seconds) || '—'],
-              ['Assigned to', assigned ? who(assigned, me.email) : 'Nobody yet']
-            ] as [string, React.ReactNode][])} /></Box>
-          </Section>
+    <div className="flex h-full flex-col">
+      <div className="flex-none border-b px-4 py-4 md:px-7">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="mr-auto flex min-w-0 items-center gap-1">{back}<div className="min-w-0">
+            <h2 className="truncate text-[20px] font-bold tracking-[-.015em]">{callerName(c)}</h2>
+            <p className="text-muted-foreground tabular">{[fmtPhone(c.from_number), isNew && 'new patient', isNew === false && 'existing patient', c.direction === 'outbound' && 'we called them'].filter(Boolean).join(', ')}</p></div></div>
+          {canAct ? <>
+            {open && <AssignMenu assigned={c.assigned_to} me={me.email} officeId={c.office_id || office.id} onPick={(to) => assign(id, to)} />}
+            {open ? <><Button variant="outline" onClick={() => setStatus(id, 'closed')}><Check /> Done</Button><Button onClick={() => setCalling(true)}><Phone /> Call back</Button></>
+              : <><Status tone={STATUS[status].tone}>{status === 'closed' ? 'Done' : STATUS[status].label}</Status>{c.from_number && <Button variant="outline" onClick={() => setCalling(true)}><Phone /> Call</Button>}<Button variant="outline" onClick={() => setStatus(id, 'open')}>Reopen</Button></>}
+          </> : <><Status tone={STATUS[status].tone}>{STATUS[status].label}</Status>{c.from_number && <Button variant="outline" asChild><a href={`tel:${c.from_number}`}><Phone /> Call</a></Button>}</>}
         </div>
-
-        {/* Right rail */}
-        <div className={cn('space-y-1', !compact && 'xl:border-l xl:pl-6')}>
-          <PatientPanel d={d} earlier={earlier} />
-          <Notes id={id} notes={d.notes} reload={load} />
-          <Section title="Activity">
-            {d.history.length ? (
-              <ol className="space-y-2 text-[13px]">
-                {[...d.history].reverse().map((h, i) => <li key={i} className="flex gap-2"><i className="mt-1.5 size-1.5 flex-none rounded-full bg-faint" /><span><b className="font-semibold">{who(h.by, me.email)}</b> · {historyText(h.action).toLowerCase()} <span className="text-faint">{ago(h.at)}</span></span></li>)}
-              </ol>
-            ) : <p className="text-[13px] text-muted-foreground">Nobody has acted on this call yet.</p>}
-          </Section>
-          {earlier.length > 0 && (
-            <Section title="Earlier calls from this number">
-              <div className="space-y-1">{earlier.map((e) => (
-                <button key={e.id} onClick={() => go('calls', e.id)} className="block w-full rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-accent">
-                  <div className="font-medium">{reasonText(e)}</div><div className="text-xs text-muted-foreground">{fmtWhen(e.started_at)}</div>
-                </button>))}
-              </div>
-            </Section>
-          )}
+        {open && <p className="mt-2">{nextStep(c)}{!!value && <span className="text-muted-foreground">, about {money(value)} for {KIND_LABEL[kindOf(c)].toLowerCase()}</span>}</p>}
+        {open && isUrgent(c) && <p className="mt-2 flex gap-2 text-red"><AlertTriangle className="mt-0.5 size-4 flex-none" />{urgentNote(c, !!c.office_emailed).replace(/\bAva\b/g, aiName)}</p>}
+        {open && c.booking_stuck && <p className="mt-2 flex gap-2 text-amber"><AlertTriangle className="mt-0.5 size-4 flex-none" />Your practice system has not confirmed this visit. Look for it in your schedule, add it if it is missing, then mark this done.</p>}
+      </div>
+      <div ref={end} className="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-7">
+        <div className="mx-auto max-w-[720px] space-y-3">
+          {earlier.length > 0 && <details className="group"><summary className="cursor-pointer text-muted-foreground hover:text-foreground">{earlier.length === 5 ? 'Earlier and later calls' : `${earlier.length} other ${earlier.length === 1 ? 'call' : 'calls'}`} with this number</summary>
+            <ul className="mt-2 divide-y rounded-[14px] border px-4">{earlier.map((e) => <li key={e.id}><button onClick={() => go('calls', e.id)} className="flex w-full gap-3 py-2.5 text-left hover:text-brand-ink"><span className="min-w-0 flex-1 truncate">{reasonText(e)}</span><span className="flex-none text-[13px] text-muted-foreground tabular">{fmtWhen(e.started_at)}</span></button></li>)}</ul></details>}
+          {entries.map((e) => { const day = dayLabel(e.at); const head = day !== lastDay; lastDay = day; return <React.Fragment key={e.key}>{head && <p className="pt-1 text-center text-[13px] font-medium text-muted-foreground">{day}</p>}{e.body}</React.Fragment>; })}
+          {canAct && <TakeOver id={id} d={d} reload={load} />}
         </div>
       </div>
+      <Composer id={id} d={d} canText={canAct} reload={load} onSent={(m) => patchCall(id, { last_text_out_at: m.created_at, ...(m.send_status === 'sent' ? { callback_count: (c.callback_count || 0) + 1, last_callback_at: m.created_at, last_callback_result: 'texted' } : {}) })} />
+      {calling && <CallbackDialog call={c} close={() => setCalling(false)} reload={load} />}
     </div>
+  );
+}
+
+function CallCard({ d, c, canPlay }: { d: CallDetail; c: CallDetail['call']; canPlay: boolean }) {
+  const { aiName } = useApp();
+  const o = outcomeOf(c); const turns = parseTranscript(c.transcript);
+  return (
+    <div className="rounded-[14px] border px-4 py-3">
+      <div className="flex items-center gap-2 text-muted-foreground">{o === 'hung_up' ? <PhoneMissed className="size-4" /> : <Phone className="size-4" />}<span className={cn('flex-1', o === 'urgent' && 'font-medium text-red')}>{OUTCOME[o].label}{c.language && c.language !== 'en' ? `, in ${c.language === 'es' ? 'Spanish' : c.language}` : ''}</span><span className="text-[13px] tabular">{fmtTime(c.started_at)}{c.duration_seconds != null && `, ${fmtDur(c.duration_seconds)}`}</span></div>
+      <p className="mt-2">{c.summary || 'No summary yet. It appears a minute or two after the call ends.'}</p>
+      {c.has_recording && canPlay && <Recording id={c.id} />}
+      <div className="mt-3 space-y-2">
+        <details><summary className="cursor-pointer font-medium text-brand-ink">Transcript</summary>
+          {turns.length ? <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">{turns.map((t, i) => <React.Fragment key={i}><dt className="text-muted-foreground">{t.who === 'ai' ? aiName : 'Caller'}</dt><dd>{t.text}</dd></React.Fragment>)}</dl>
+            : <p className="mt-2 text-muted-foreground">{c.recording_deleted_at ? `The recording and transcript were deleted on ${dayLabel(c.recording_deleted_at)}, as your office's settings ask.` : 'No transcript for this call.'}</p>}</details>
+        <details><summary className="cursor-pointer font-medium text-brand-ink">Call details</summary><div className="mt-2"><KV rows={([
+          ['Called about', TOPIC_LABEL[topicOf(c)]], ['Handled by', handledBy(c, aiName)], c.campaign_name && ['Campaign', c.campaign_name],
+          d.requests[0]?.insurance_carrier && ['Insurance', d.requests[0].insurance_carrier], c.sentiment && ['Mood', c.sentiment.charAt(0).toUpperCase() + c.sentiment.slice(1)]
+        ].filter(Boolean)) as [string, React.ReactNode][]} /></div></details>
+      </div>
+    </div>
+  );
+}
+
+function RequestCard({ r }: { r: BookingRequest }) {
+  const b = bookingState(r);
+  const when = r.start_time ? new Date(r.start_time).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : (r.preferred_times || []).length ? `Prefers ${(r.preferred_times || []).join(', ')}` : 'No time given';
+  return (
+    <div className="rounded-[14px] border px-4 py-3">
+      <div className="flex items-start gap-3"><div className="min-w-0 flex-1"><p className="font-medium">{(r.appointment_kind && KIND_LABEL[r.appointment_kind]) || 'Visit'}{r.patient_name && ` for ${r.patient_name}`}</p><p className="text-muted-foreground">{when}</p></div><Status tone={b.tone}>{b.label}</Status></div>
+      {(r.reason || r.insurance_carrier) && <p className="mt-1.5">{[r.reason && r.reason.charAt(0).toUpperCase() + r.reason.slice(1), r.insurance_carrier && `Insurance: ${r.insurance_carrier}`].filter(Boolean).join('. ')}</p>}
+      {r.callback_number && <p className="mt-1.5 font-medium tabular">Call back at {fmtPhone(r.callback_number)}</p>}
+      {b.tone !== 'green' && <p className="mt-1.5 text-muted-foreground">{b.detail}</p>}
+    </div>
+  );
+}
+
+function Bubble({ m, me, ai }: { m: TextMessage; me: string; ai: string }) {
+  const mine = m.reason !== 'text_reply'; const auto = m.reason === 'text_auto'; const failed = mine && m.send_status === 'failed';
+  return (
+    <div className={cn('flex', mine && 'justify-end')}><div className="max-w-[85%]">
+      <p className={cn('whitespace-pre-wrap rounded-2xl px-3.5 py-2', !mine ? 'rounded-bl-md bg-secondary' : auto ? 'rounded-br-md border' : 'rounded-br-md bg-brand-soft', failed && 'opacity-70')}>{m.note}</p>
+      <p className={cn('mt-1 text-[13px] text-muted-foreground', mine && 'text-right')}>{mine && `${auto ? ai : who(m.sent_by || '', me)}, `}{fmtTime(m.created_at)}</p>
+      {failed && <p className="text-right text-[13px] font-medium text-red">Not delivered{m.send_error ? ` (${m.send_error.replace(/_/g, ' ')})` : ''}. Call the patient, or try again.</p>}
+    </div></div>
   );
 }
 
@@ -365,74 +229,36 @@ const BLOCKED: Record<string, { title: string; body: (w: { start: string; end: s
   no_number: { title: 'No mobile number', body: () => 'There is no US mobile number on this call to text.' }
 };
 
-/** Patient texts, office texts and automated texts, oldest first, with the reply box (or why it is off). */
-function Conversation({ id, d, reload, onSent }: { id: string; d: CallDetail; reload: () => void; onSent: (m: TextMessage) => void }) {
-  const { me } = useApp();
+/** One box for texts to the patient and notes for the team. It always says which one you are writing. */
+function Composer({ id, d, canText, reload, onSent }: { id: string; d: CallDetail; canText: boolean; reload: () => void; onSent: (m: TextMessage) => void }) {
   const toast = useToast();
-  const [text, setText] = React.useState('');
+  const tx = canText ? d.texting : undefined;
+  const [mode, setMode] = React.useState<'text' | 'note'>(tx?.can_send ? 'text' : 'note');
+  const [draft, setDraft] = React.useState({ text: '', note: '' });
   const [busy, setBusy] = React.useState(false);
-  const tx = d.texting;
-  const max = tx?.max || 320;
-  const msgs = d.messages.filter((m) => TEXT_REASONS.includes(m.reason || ''));
+  const text = draft[mode]; const note = mode === 'note'; const max = note ? 1000 : tx?.max || 320;
+  const blocked = tx && !tx.can_send ? BLOCKED[tx.reason || 'sending_off'] : null;
   const send = async () => {
-    const body = text.trim();
-    if (!body || body.length > max || busy) return;
+    const body = text.trim(); if (!body || body.length > max || busy) return;
     setBusy(true);
     try {
-      const r = await api.text(id, body);
-      setText(''); onSent(r.message); reload();
-      toast(r.message.send_status === 'sent' ? 'Text sent' : 'The text did not go through', r.message.send_status === 'sent' ? undefined : { error: true });
+      if (note) { await api.note(id, body); toast('Note added'); }
+      else { const r = await api.text(id, body); onSent(r.message); const ok = r.message.send_status === 'sent'; toast(ok ? 'Text sent' : 'The text did not go through', ok ? undefined : { error: true }); }
+      setDraft((x) => ({ ...x, [mode]: '' })); reload();
     } catch (e) {
       const code = ((e as { body?: { error?: string } }).body?.error) || '';
-      toast(BLOCKED[code]?.title || 'Could not send. Try again.', { error: true }); reload();
+      toast(note ? 'Could not save the note' : BLOCKED[code]?.title || 'Could not send. Try again.', { error: true }); if (!note) reload();
     } finally { setBusy(false); }
   };
-  const blocked = tx && !tx.can_send ? BLOCKED[tx.reason || 'sending_off'] : null;
   return (
-    <Section title="Texts" icon={<MessageSquare className="size-3.5" />}>
-      {msgs.length > 0 ? (
-        <div className="space-y-2.5">
-          {msgs.map((m) => {
-            const mine = m.reason !== 'text_reply';
-            const auto = m.reason === 'text_auto';
-            const failed = mine && m.send_status === 'failed';
-            return (
-              <div key={m.id} className={cn('flex', mine && 'justify-end')}>
-                <div className="max-w-[85%]">
-                  <div className={cn('mb-0.5 flex items-center gap-1 text-[11px] font-semibold text-faint', mine && 'justify-end')}>
-                    {auto && <Bot className="size-3" />}
-                    {m.reason === 'text_reply' ? 'Patient' : auto ? 'Automated reply' : who(m.sent_by || '', me.email)}
-                    {m.created_at && <span className="font-normal">· {fmtWhen(m.created_at)}</span>}
-                  </div>
-                  <div className={cn('whitespace-pre-wrap rounded-2xl px-3.5 py-2 text-[14px] leading-relaxed',
-                    !mine ? 'rounded-tl-md bg-tile' : auto ? 'rounded-tr-md bg-sel' : 'rounded-tr-md bg-brand-soft', failed && 'opacity-70')}>{m.note}</div>
-                  {failed && <div className="mt-0.5 text-right text-[11.5px] font-medium text-red">Not delivered{m.send_error ? ` (${m.send_error.replace(/_/g, ' ')})` : ''}. Call the patient, or try again.</div>}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      ) : <p className="text-[13px] text-muted-foreground">No texts with this patient yet.</p>}
-
-      {tx?.auto_reply && (
-        <p className="mt-3 flex items-start gap-1.5 text-xs text-muted-foreground"><Bot className="mt-0.5 size-3.5 flex-none" />
-          {tx.ai_paused ? 'Auto replies are paused in this conversation because the team replied.' : 'Auto replies are on for simple questions (hours, address, parking, requests to book). Anything else waits for the team. Your reply pauses them here.'}</p>
-      )}
-
-      {blocked ? (
-        <div className="mt-3 rounded-xl bg-tile px-3.5 py-2.5 text-[13px]"><b className="font-semibold">{blocked.title}.</b> <span className="text-muted-foreground">{blocked.body(tx!.window)}</span></div>
-      ) : tx && (
-        <div className="mt-3">
-          <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} maxLength={max} placeholder="Text the patient from the office number (no card numbers or test results)"
-            onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }} aria-label="Reply by text" />
-          <div className="mt-1.5 flex items-center gap-2">
-            <span className={cn('text-xs tabular', text.length > max - 20 ? 'text-amber' : 'text-faint')}>{text.length}/{max}</span>
-            <span className="hidden text-xs text-faint sm:inline">Sent exactly as written. Counts as a call-back try.</span>
-            <Button size="sm" className="ml-auto" onClick={send} disabled={busy || !text.trim()}><Send /> {busy ? 'Sending…' : 'Send text'}</Button>
-          </div>
-        </div>
-      )}
-    </Section>
+    <div className="flex-none border-t px-4 pb-4 pt-1 md:px-7"><div className="mx-auto max-w-[720px]">
+      {tx && <SegTabs className="border-0" label="What to write" value={mode} onChange={setMode} items={[['text', 'Text the patient'], ['note', 'Note for the team']]} />}
+      {!note && blocked ? <p className="py-2"><span className="font-medium">{blocked.title}.</span> <span className="text-muted-foreground">{blocked.body(tx!.window)}</span></p> : <div className={cn(!tx && 'pt-3')}>
+        <Textarea value={text} onChange={(e) => setDraft((x) => ({ ...x, [mode]: e.target.value }))} rows={2} maxLength={max} aria-label={note ? 'Note for the team' : 'Text message to the patient'}
+          placeholder={note ? 'Only your team sees this' : 'No card numbers or test results'} onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }} />
+        <div className="mt-2 flex items-center gap-2">{text.length > max - 60 && <span className="text-[13px] text-amber tabular">{max - text.length} left</span>}<Button className="ml-auto" onClick={send} disabled={busy || !text.trim()}>{note ? 'Add note' : busy ? 'Sending' : 'Send text'}</Button></div>
+      </div>}
+    </div></div>
   );
 }
 
@@ -444,71 +270,45 @@ function Recording({ id }: { id: string }) {
   const load = () => api.recording(id).then((r) => setUrl(r.url)).catch(() => setFailed(true));
   React.useEffect(() => { if (ref.current) ref.current.playbackRate = rate; }, [rate, url]);
   return (
-    <Section title="Recording" icon={<Mic className="size-3.5" />}>
-      <Box className="flex flex-wrap items-center gap-3">
-        {url ? <audio ref={ref} src={url} controls autoPlay className="h-9 min-w-0 flex-1" />
-          : failed ? <span className="text-[13px] text-muted-foreground">The recording is not available.</span>
-          : <Button size="sm" variant="outline" onClick={load}><Mic /> Play recording</Button>}
-        {url && <div className="flex gap-0.5">{[1, 1.5, 2].map((r) => <button key={r} onClick={() => setRate(r)} className={cn('h-7 rounded-md px-2 text-xs font-semibold', rate === r ? 'bg-sel' : 'text-muted-foreground')}>{r}×</button>)}</div>}
-      </Box>
-    </Section>
+    <div className="mt-3 flex flex-wrap items-center gap-3">
+      {url ? <audio ref={ref} src={url} controls autoPlay className="h-9 min-w-0 flex-1" />
+        : failed ? <span className="text-muted-foreground">The recording is not available.</span>
+        : <Button variant="outline" onClick={load}>Play recording</Button>}
+      {url && <div className="flex">{[1, 1.5, 2].map((r) => <button key={r} aria-pressed={rate === r} onClick={() => setRate(r)} className={cn('h-8 px-2 font-medium', rate === r ? 'text-foreground' : 'text-muted-foreground')}>{r}x</button>)}</div>}
+    </div>
   );
 }
 
-function Notes({ id, notes, reload }: { id: string; notes: CallDetail['notes']; reload: () => void }) {
-  const { me } = useApp();
-  const toast = useToast();
-  const [text, setText] = React.useState('');
-  const [busy, setBusy] = React.useState(false);
-  const save = async () => {
-    if (!text.trim()) return; setBusy(true);
-    try { await api.note(id, text.trim()); setText(''); reload(); } catch { toast('Could not save the note', { error: true }); } finally { setBusy(false); }
-  };
-  return (
-    <Section title="Internal notes (patients never see these)">
-      <div className="space-y-2">
-        {notes.map((n) => <div key={n.id} className="rounded-lg bg-tile px-3 py-2 text-[13.5px]"><p className="whitespace-pre-wrap">{n.text}</p><div className="mt-1 text-[11.5px] text-faint">{who(n.by, me.email)} · {fmtTime(n.at)} {dayLabel(n.at) !== 'Today' && dayLabel(n.at)}</div></div>)}
-        <Textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Add a note for the team (no card numbers)" rows={2} maxLength={1000}
-          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) save(); }} />
-        {text.trim() && <Button size="sm" onClick={save} disabled={busy}>Save note</Button>}
-      </div>
-    </Section>
-  );
-}
-
-function filterCalls(calls: CallRow[], tab: string, q: string, email: string, channel: Channel = 'any') {
-  let l = channel === 'calls' ? calls.filter(isCall) : channel === 'texts' ? calls.filter(hasTexts) : calls;
-  if (tab === 'todo') l = workOrder(l);
-  else if (tab === 'mine') l = workOrder(l.filter((c) => c.assigned_to === email));
-  else if (tab === 'handled') l = l.filter((c) => !isOpen(c));
-  if (channel === 'texts' && tab !== 'todo' && tab !== 'mine') l = [...l].sort((a, b) => lastTextAt(b).localeCompare(lastTextAt(a)));
+function filterCalls(calls: CallRow[], tab: Tab, q: string, email: string, channel: Channel) {
   const s = q.trim().toLowerCase();
+  let l = channel === 'calls' ? calls.filter(isCall) : channel === 'texts' ? calls.filter(hasTexts) : calls;
+  if (s) l = [...l];
+  else if (tab === 'todo') l = workOrder(l);
+  else if (tab === 'mine') l = workOrder(l.filter((c) => c.assigned_to === email));
+  else if (tab === 'done') l = l.filter((c) => !isOpen(c));
+  if (channel === 'texts' && tab !== 'todo' && tab !== 'mine') l = [...l].sort((a, b) => lastTextAt(b).localeCompare(lastTextAt(a)));
   if (s) l = l.filter((c) => [c.caller_name, c.reason, c.summary, c.from_number, fmtPhone(c.from_number)].some((x) => (x || '').toLowerCase().includes(s)));
   return l;
 }
 
 const lastTextAt = (c: CallRow) => [c.last_text_at, c.last_text_out_at, c.started_at].filter(Boolean).sort().at(-1) || '';
 
-/** Who is answering this patient right now: the AI (auto text replies) or the team. */
-function AiBanner({ id, d, reload }: { id: string; d: CallDetail; reload: () => void }) {
-  const { settings, patchCall } = useApp();
+/** Who answers this patient's texts right now. Only shown where automatic replies are on. */
+function TakeOver({ id, d, reload }: { id: string; d: CallDetail; reload: () => void }) {
+  const { aiName, patchCall } = useApp();
   const toast = useToast();
   const [busy, setBusy] = React.useState(false);
-  const ai = settings?.dental?.ai_name || 'Ava';
   const paused = !!d.texting?.ai_paused;
-  const autoOn = !!d.texting?.auto_reply;
-  const flip = async (p: boolean) => {
+  if (!d.texting?.auto_reply && !paused) return null;
+  const flip = async () => {
     setBusy(true);
-    try { await api.aiPause(id, p); patchCall(id, { ai_paused: p }); toast(p ? `You have this conversation. ${ai} stays quiet.` : `Handed back to ${ai}`); reload(); }
+    try { await api.aiPause(id, !paused); patchCall(id, { ai_paused: !paused }); toast(paused ? `Handed back to ${aiName}` : 'You have this conversation'); reload(); }
     catch { toast('Could not save. Try again.', { error: true }); } finally { setBusy(false); }
   };
   return (
-    <div className={cn('mt-4 flex flex-wrap items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-[13.5px]', paused ? 'bg-tile' : 'bg-brand-soft')}>
-      {paused ? <UserRound className="size-4 flex-none text-muted-foreground" /> : <Bot className="size-4 flex-none text-brand" />}
-      <span className="min-w-0 flex-1">{paused
-        ? <><b className="font-semibold">The team has this conversation.</b> <span className="text-muted-foreground">{ai} will not text this patient on her own.</span></>
-        : <><b className="font-semibold">{ai} is handling this conversation.</b> <span className="text-muted-foreground">{autoOn ? 'She answers simple texts. Take over to reply yourself.' : 'Take over so she stays out of it while you follow up.'}</span></>}</span>
-      <Button size="sm" variant={paused ? 'outline' : 'default'} disabled={busy} onClick={() => flip(!paused)}>{paused ? <><Bot /> Hand back to {ai}</> : <><Hand /> Take over from {ai}</>}</Button>
+    <div className="flex flex-wrap items-center gap-3 rounded-[14px] border px-4 py-3">
+      <span className="min-w-0 flex-1">{paused ? `The team has this conversation. ${aiName} will not text this patient.` : `${aiName} answers simple texts here. Your first reply takes over.`}</span>
+      <Button variant="outline" disabled={busy} onClick={flip}>{paused ? `Hand back to ${aiName}` : 'Take over'}</Button>
     </div>
   );
 }
@@ -520,48 +320,16 @@ function AssignMenu({ assigned, me, officeId, onPick }: { assigned?: string | nu
     peopleCache[officeId] ||= api.people(officeId).catch(() => { delete peopleCache[officeId]; return []; });
     peopleCache[officeId].then(setPeople);
   }, [officeId]);
-  const label = !assigned ? 'Assign' : assigned === me ? 'Yours' : people.find((p) => p.email === assigned)?.name || assigned.split('@')[0];
+  const label = !assigned ? 'Assign' : assigned === me ? 'Assigned to you' : people.find((p) => p.email === assigned)?.name || assigned.split('@')[0];
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild><Button size="sm" variant="ghost">{assigned === me ? <UserCheck className="text-brand" /> : <Hand />} {label} <ChevronDown className="opacity-60" /></Button></DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
+      <DropdownMenuTrigger asChild><Button variant="outline">{label} <ChevronDown className="opacity-60" /></Button></DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
         <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Assign to</DropdownMenuLabel>
         {assigned !== me && <DropdownMenuItem onSelect={() => onPick('me')}>Me</DropdownMenuItem>}
         {people.filter((p) => p.email !== me && p.email !== assigned).map((p) => <DropdownMenuItem key={p.email} onSelect={() => onPick(p.email)}>{p.name}</DropdownMenuItem>)}
         {assigned && <DropdownMenuItem onSelect={() => onPick(null)}>Nobody</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
-  );
-}
-
-/** What we know about the patient from their calls and booking requests. */
-function PatientPanel({ d, earlier }: { d: CallDetail; earlier: CallRow[] }) {
-  const c = d.call;
-  const r = d.requests[0];
-  const upcoming = d.requests.map((x) => x.start_time).filter((t): t is string => !!t && new Date(t) > new Date()).sort()[0];
-  const lastBefore = earlier.find((e) => e.started_at < c.started_at);
-  const fmtDay = (t: string) => new Date(t).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
-  return (
-    <Section title="Patient" icon={<UserRound className="size-3.5" />} className="xl:mt-0">
-      <Box><KV rows={([
-        ['Patient type', r?.is_new_patient ? 'New patient' : r?.is_new_patient === false ? 'Existing patient' : '—'],
-        ['Next visit', upcoming ? fmtDay(upcoming) : '—'],
-        ['Last contact', lastBefore ? fmtDay(lastBefore.started_at) : 'First time'],
-        ['Insurance', r?.insurance_carrier || '—'],
-        ['Language', c.language === 'es' ? 'Spanish' : c.language && c.language !== 'en' ? c.language : 'English'],
-        ['Phone', fmtPhone(c.from_number) || '—']
-      ] as [string, React.ReactNode][])} /></Box>
-    </Section>
-  );
-}
-
-function NextStep({ c }: { c: CallRow }) {
-  const d = due(c);
-  return (
-    <div className="mt-4 flex items-baseline gap-2 text-[13.5px]">
-      <span className="flex-none text-faint">Next step</span>
-      <span className="font-medium">{nextStep(c)}</span>
-      <span className={cn('ml-auto flex-none text-xs font-medium', d.overdue ? 'text-red' : d.today ? 'text-amber' : 'text-faint')}>{d.text}</span>
-    </div>
   );
 }

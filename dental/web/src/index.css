@@ -3,19 +3,27 @@
 
 @custom-variant dark (&:is(.dark *));
 
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url(@fontsource-variable/geist/files/geist-latin-wght-normal.woff2) format("woff2-variations");
+}
+
 /*
- * Svaraa tokens, Dec 2026 refresh (dental/DESIGN.md): navy sidebar, cool light ground, white cards,
- * blue primary. Colored icon chips identify a metric; red / amber / green / blue pills still mean what a call needs.
- * Note: shadcn's "accent" is the hover fill; the brand blue is --brand.
+ * Svaraa tokens, version two: black and white, one blue accent. White cards on a light grey page.
+ * Blue marks where you are, links and the bar that matters; the solid blue card appears once, on Home.
+ * Red, amber and green only say what a call or visit needs. Note: shadcn's "accent" is the hover fill; the blue is --brand.
  */
 :root {
-  --ground: #F3F5F9;
+  --ground: #F5F5F6;
   --surface: #FFFFFF;
-  --ink: #0F172A;
-  --brand: #2563EB;
-  --brand-ink: #1D4ED8;
-  --navy: #0B1F3A;
-  --navy-2: #163463;
+  --ink: #111113;
+  --brand: #1F5FD6;
+  --brand-ink: #1A54C2;
+  --slab: #1F5FD6;
+  --bar: #D5D5DA;
 
   --background: var(--surface);
   --foreground: var(--ink);
@@ -23,92 +31,75 @@
   --card-foreground: var(--ink);
   --popover: var(--surface);
   --popover-foreground: var(--ink);
-  --primary: var(--brand);
+  --primary: #111113;
   --primary-foreground: #FFFFFF;
-  --secondary: color-mix(in srgb, var(--ink) 6%, transparent);
+  --secondary: #F0F0F2;
   --secondary-foreground: var(--ink);
-  --muted: color-mix(in srgb, var(--ink) 6%, transparent);
-  /* Contrast (WCAG 2.2 AA): muted 5.6:1 and faint 4.7:1 on the ground. */
-  --muted-foreground: #556070;
-  --faint: #626C7C;
-  --accent: color-mix(in srgb, var(--brand) 6%, transparent);
+  --muted: #F0F0F2;
+  --muted-foreground: #63636B;
+  --faint: #6A6A73;
+  --accent: #F0F0F2;
   --accent-foreground: var(--ink);
-  --destructive: #b91c1c;
-  --border: #E3E8EF;
-  --input: color-mix(in srgb, var(--ink) 40%, transparent);
+  --destructive: #C02626;
+  --border: #E6E6E9;
+  --input: #D3D3D8;
   --ring: var(--brand);
-  --tile: #F6F8FB;
-  --sel: color-mix(in srgb, var(--brand) 9%, transparent);
-  --brand-soft: color-mix(in srgb, var(--brand) 11%, transparent);
+  --tile: #F5F5F6;
+  --sel: #F0F0F2;
+  --brand-soft: #EAF1FD;
 
-  --red: #b91c1c;    --red-soft: #fee2e2;
-  --amber: #92400e;  --amber-soft: #fef3c7;
-  --green: #15803d;  --green-soft: #dcfce7;
-  --blue: #1d4ed8;   --blue-soft: #dbeafe;
-  --violet: #6d28d9; --violet-soft: #ede9fe;
-  --teal: #0f766e;   --teal-soft: #ccfbf1;
-  --rose: #be123c;   --rose-soft: #ffe4e6;
+  --red: #C02626;    --red-soft: #FCECEC;
+  --amber: #8D5300;  --amber-soft: #FBF1DF;
+  --green: #1A7443;  --green-soft: #E6F4EC;
+  --blue: #1A54C2;   --blue-soft: #EAF1FD;
 
-  --chart-1: #2563EB;
-  --chart-2: #14B8A6;
-  --chart-3: #F59E0B;
-  --chart-4: #8B5CF6;
-  --chart-5: #94A3B8;
+  --chart-1: var(--brand);
+  --chart-2: #8E8E98;
+  --chart-3: #D5D5DA;
 
-  --sidebar: var(--navy);
-  --sidebar-foreground: rgba(255, 255, 255, .74);
-  --sidebar-primary: var(--brand);
-  --sidebar-primary-foreground: #FFFFFF;
-  --sidebar-accent: rgba(255, 255, 255, .08);
-  --sidebar-accent-foreground: #FFFFFF;
-  --sidebar-border: rgba(255, 255, 255, .1);
-  --sidebar-ring: var(--brand);
-
-  --shadow-surface: 0 0 0 1px var(--border), 0 1px 2px rgba(15, 23, 42, .04);
-  --shadow-card: 0 0 0 1px var(--border), 0 1px 3px rgba(15, 23, 42, .06), 0 1px 2px rgba(15, 23, 42, .03);
-  --shadow-float: 0 24px 64px -16px rgba(15, 23, 42, .32);
+  --shadow-surface: 0 0 0 1px var(--border);
+  --shadow-card: 0 0 0 1px var(--border);
+  --shadow-float: 0 18px 50px -12px rgba(17, 17, 19, .28);
   --radius: 0.625rem;
   color-scheme: light;
 }
 
 .dark {
-  --ground: #0A1120;
-  --surface: #111A2C;
-  --ink: #E2E8F0;
-  --brand: #60A5FA;
-  --brand-ink: #93C5FD;
-  --navy: #060D1A;
-  --navy-2: #12305C;
-  --primary-foreground: #0A1120;
-  --destructive: #fca5a5;
-  --muted-foreground: #A3AEC0;
-  --faint: #8D99AD;
-  --border: #22304A;
-  --input: color-mix(in srgb, var(--ink) 36%, transparent);
-  --tile: #162035;
-  --red: #fca5a5;    --red-soft: rgba(252, 165, 165, .14);
-  --amber: #fbbf24;  --amber-soft: rgba(251, 191, 36, .14);
-  --green: #4ade80;  --green-soft: rgba(74, 222, 128, .14);
-  --blue: #93c5fd;   --blue-soft: rgba(147, 197, 253, .16);
-  --violet: #c4b5fd; --violet-soft: rgba(196, 181, 253, .14);
-  --teal: #5eead4;   --teal-soft: rgba(94, 234, 212, .14);
-  --rose: #fda4af;   --rose-soft: rgba(253, 164, 175, .14);
-  --chart-1: #60A5FA;
-  --chart-2: #2DD4BF;
-  --chart-3: #FBBF24;
-  --chart-4: #A78BFA;
-  --chart-5: #64748B;
-  --shadow-surface: 0 0 0 1px var(--border), 0 1px 2px rgba(0, 0, 0, .3);
-  --shadow-card: 0 0 0 1px var(--border), 0 1px 3px rgba(0, 0, 0, .35);
-  --shadow-float: 0 24px 64px -16px rgba(0, 0, 0, .7);
+  --ground: #0E0E10;
+  --surface: #17171A;
+  --ink: #F3F3F5;
+  --brand: #3F7DF0;
+  --brand-ink: #86AEFF;
+  --slab: #2358C4;
+  --bar: #45454E;
+  --primary: #F3F3F5;
+  --primary-foreground: #111113;
+  --secondary: #26262B;
+  --muted: #26262B;
+  --muted-foreground: #A3A3AD;
+  --faint: #9A9AA5;
+  --accent: #26262B;
+  --destructive: #FF8B84;
+  --border: #2A2A2F;
+  --input: #3D3D45;
+  --tile: #1F1F23;
+  --sel: #26262B;
+  --brand-soft: #1C2A47;
+  --red: #FF8B84;    --red-soft: rgba(255, 139, 132, .13);
+  --amber: #EAB35C;  --amber-soft: rgba(234, 179, 92, .13);
+  --green: #6FCF97;  --green-soft: rgba(111, 207, 151, .13);
+  --blue: #86AEFF;   --blue-soft: #1C2A47;
+  --chart-2: #8A8A95;
+  --chart-3: #45454E;
+  --shadow-float: 0 18px 50px -12px rgba(0, 0, 0, .7);
   color-scheme: dark;
 }
 
 @theme inline {
-  /* Quieter type: bold = 600 (page titles, key numbers), semibold = 500 (emphasis); body stays 400. */
+  /* bold = 600 (titles, key numbers), semibold = 500 (names, buttons); body stays 400. */
   --font-weight-bold: 600;
   --font-weight-semibold: 500;
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", sans-serif;
+  --font-sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -133,6 +124,8 @@
   --color-tile: var(--tile);
   --color-sel: var(--sel);
   --color-brand: var(--brand);
+  --color-slab: var(--slab);
+  --color-bar: var(--bar);
   --color-brand-ink: var(--brand-ink);
   --color-brand-soft: var(--brand-soft);
   --color-red: var(--red);
@@ -143,27 +136,9 @@
   --color-green-soft: var(--green-soft);
   --color-blue: var(--blue);
   --color-blue-soft: var(--blue-soft);
-  --color-violet: var(--violet);
-  --color-violet-soft: var(--violet-soft);
-  --color-teal: var(--teal);
-  --color-teal-soft: var(--teal-soft);
-  --color-rose: var(--rose);
-  --color-rose-soft: var(--rose-soft);
-  --color-navy: var(--navy);
-  --color-navy-2: var(--navy-2);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -178,24 +153,14 @@
   html, body, #root { height: 100%; }
   body {
     @apply bg-ground text-foreground antialiased;
-    font-size: 13.5px;
-    line-height: 1.55;
+    font-size: 14px;
+    line-height: 1.5;
   }
   :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
   ::selection { background: color-mix(in srgb, var(--brand) 25%, transparent); }
 }
 
 @utility tabular { font-variant-numeric: tabular-nums; }
-
-@keyframes svaraa-pulse {
-  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 55%, transparent); }
-  70% { box-shadow: 0 0 0 7px transparent; }
-  100% { box-shadow: 0 0 0 0 transparent; }
-}
-.pulse-dot { animation: svaraa-pulse 2.2s infinite; }
-
-/* The navy welcome card on the home page. */
-.hero-navy { background: radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--brand) 38%, transparent) 0%, transparent 55%), linear-gradient(135deg, var(--navy) 0%, var(--navy-2) 100%); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

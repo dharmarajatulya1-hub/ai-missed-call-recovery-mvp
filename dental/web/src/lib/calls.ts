@@ -3,16 +3,20 @@ import type { RangeKey } from './store';
 import { afterHours, isOpen, isUrgent } from './format';
 
 /** Shared call rules for the call log, Tasks and the Command Center. Same groups as src/dashboard/overview.js. */
-const DAY = 864e5;
 const TRANSFERRED = ['transferred', 'warm_transfer'];
 const REQUESTED = ['requested', 'pending_confirmation', 'needs_review', 'callback_requested'];
 
-/** [start, end) of the top-bar date range, in the browser's time zone. */
-export function rangeWindow(range: RangeKey, now = new Date()): [number, number] {
-  const midnight = new Date(now); midnight.setHours(0, 0, 0, 0);
-  if (range === 'today') return [midnight.getTime(), now.getTime() + 1];
-  if (range === 'yesterday') return [midnight.getTime() - DAY, midnight.getTime()];
-  return [now.getTime() - (range === '30d' ? 30 : 7) * DAY, now.getTime() + 1];
+/** Midnight at the office, `back` calendar days ago. */
+function officeMidnight(now: Date, back: number, timeZone?: string) {
+  const part = (t: number) => Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(t).map((p) => [p.type, Number(p.value)]));
+  const offset = (t: number) => { const p = part(t); return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(t / 1000) * 1000; };
+  const p = part(now.getTime()); const wall = Date.UTC(p.year, p.month - 1, p.day - back);
+  const guess = wall - offset(wall); return wall - offset(guess); // twice, so a clock change that day comes out right
+}
+/** [start, end) of the date range: whole calendar days at the office, today included. Same days as src/dashboard/overview.js. */
+export function rangeWindow(range: RangeKey, timeZone?: string, now = new Date()): [number, number] {
+  if (range === 'yesterday') return [officeMidnight(now, 1, timeZone), officeMidnight(now, 0, timeZone)];
+  return [officeMidnight(now, range === 'today' ? 0 : range === '30d' ? 29 : 6, timeZone), now.getTime() + 1];
 }
 export const inRange = (c: CallRow, w: [number, number]) => { const t = Date.parse(c.started_at); return t >= w[0] && t < w[1]; };
 

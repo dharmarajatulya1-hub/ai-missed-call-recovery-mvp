@@ -6,7 +6,7 @@
  * Ranges are in the office's time zone:
  *   today      local midnight → now          before: yesterday midnight → same time yesterday
  *   yesterday  yesterday midnight → midnight before: the day before
- *   7d / 30d   now - N days → now            before: the N days before that
+ *   7d / 30d   the last N office days, today included   before: the N days before those, up to the same time of day
  * Short ranges are bucketed by hour, long ones by day (for sparklines and the calls-per-day chart).
  */
 const { isOpen, localDate, zonedTimeToUtc, zonedParts } = require('../lib/time');
@@ -27,8 +27,11 @@ function windows(range, now, tz) {
     return { start: midnight - DAY, end: midnight, prevStart: midnight - 2 * DAY, prevEnd: midnight - DAY, bucket: 'hour' };
   }
   const days = range === '30d' ? 30 : 7;
-  const end = now.getTime();
-  return { start: end - days * DAY, end, prevStart: end - 2 * days * DAY, prevEnd: end - days * DAY, bucket: 'day', days };
+  // Midday keeps the day count right across a clock change.
+  const noon = zonedTimeToUtc(localDate(now, tz), '12:00', tz).getTime();
+  const midnight = (back) => zonedTimeToUtc(localDate(new Date(noon - back * DAY), tz), '00:00', tz).getTime();
+  const dates = (back) => Array.from({ length: days }, (_, i) => localDate(new Date(noon - (back - i) * DAY), tz));
+  return { start: midnight(days - 1), end: now.getTime(), prevStart: midnight(2 * days - 1), prevEnd: now.getTime() - days * DAY, bucket: 'day', days, dates: dates(days - 1), prevDates: dates(2 * days - 1) };
 }
 
 const isBooked = (c) => c.outcome === 'booked' || c.follow_up_status === 'booked';
@@ -94,22 +97,25 @@ function computeOverview(calls, office, { now = new Date(), range = '7d' } = {})
 
   // Sparklines and calls per day: one bucket per hour (short ranges) or per day.
   const n = w.bucket === 'hour' ? 24 : w.days;
-  const bucketOf = (t, start) => (w.bucket === 'hour' ? zonedParts(new Date(t), tz).hh : Math.floor((t - start) / DAY));
+  const bucketOf = (t, dates) => (w.bucket === 'hour' ? zonedParts(new Date(t), tz).hh : dates.indexOf(localDate(new Date(t), tz)));
   const series = Object.fromEntries(METRICS.map((m) => [m, Array(n).fill(0)]));
   const prevCalls = Array(n).fill(0);
   for (const c of cur) {
-    const i = bucketOf(Date.parse(c.started_at), w.start); if (i < 0 || i >= n) continue;
+    const i = bucketOf(Date.parse(c.started_at), w.dates); if (i < 0 || i >= n) continue;
     const one = emptyTotals(); tally(one, c, values);
     for (const m of METRICS) series[m][i] += one[m];
   }
-  for (const c of prev) { const i = bucketOf(Date.parse(c.started_at), w.prevStart); if (i >= 0 && i < n) prevCalls[i]++; }
-  const labels = Array.from({ length: n }, (_, i) => (w.bucket === 'hour' ? i : localDate(new Date(w.start + i * DAY), tz)));
+  for (const c of prev) { const i = bucketOf(Date.parse(c.started_at), w.prevDates); if (i >= 0 && i < n) prevCalls[i]++; }
+  const labels = w.bucket === 'hour' ? Array.from({ length: n }, (_, i) => i) : w.dates;
 
   // Calls by hour of day (office time), split two ways.
   const by_hour = Array.from({ length: 24 }, (_, h) => ({ hour: h, inbound: 0, outbound: 0, ai: 0, team: 0, hung_up: 0 }));
   const heat = DOW.map(() => BANDS.map(() => 0));
   const res = { ai: 0, team: 0, needs_call_back: 0, hung_up: 0 };
   const topics = {};
+  // Per reason: calls, how many ended with a visit booked, and calls in the period before. Same split for open and closed hours.
+  const topicDetail = {}; const detail = (t) => (topicDetail[t] ||= { n: 0, booked: 0, prev: 0 });
+  const hours = { open: { n: 0, booked: 0 }, closed: { n: 0, booked: 0 } };
   const visits = { booked: 0, requested_open: 0, moved: 0, cancelled: 0, booked_by_ai: 0, booked_by_team: 0 };
   const value = { total: 0, after_hours: { n: 0, value: 0 }, by_ava_open_hours: { n: 0, value: 0 }, by_team: { n: 0, value: 0 },
     from_outreach: { n: 0, value: 0 }, waiting: { n: 0, value: 0 } };
@@ -125,9 +131,11 @@ function computeOverview(calls, office, { now = new Date(), range = '7d' } = {})
     const di = DOW.indexOf(p.dow); const bi = BANDS.findIndex(([a, b]) => p.hh >= a && p.hh < b);
     if (di >= 0 && bi >= 0) heat[di][bi]++;
     const tp = topic(c); topics[tp] = (topics[tp] || 0) + 1;
+    detail(tp).n++; if (isBooked(c)) detail(tp).booked++;
 
     const closed = office.business_hours ? !isOpen(office.business_hours, tz, d) : (p.hh < 8 || p.hh >= 18 || p.dow === 'sat' || p.dow === 'sun');
     if (closed && c.direction !== 'outbound') quality.after_hours++;
+    if (c.direction !== 'outbound') { const side = closed ? hours.closed : hours.open; side.n++; if (isBooked(c)) side.booked++; }
     if (isUrgent(c)) quality.urgent++;
     if (isNew(c)) quality.new_patients++;
     if (c.duration_seconds) quality.durations.push(Number(c.duration_seconds));
@@ -152,14 +160,14 @@ function computeOverview(calls, office, { now = new Date(), range = '7d' } = {})
   }
   const durs = quality.durations;
   const prevRes = { ai: 0, team: 0, needs_call_back: 0, hung_up: 0 };
-  for (const c of prev) prevRes[resolution(c)]++;
+  for (const c of prev) { prevRes[resolution(c)]++; detail(topic(c)).prev++; }
 
   return {
     range, bucket: w.bucket, labels,
     from: new Date(w.start).toISOString(), to: new Date(w.end).toISOString(),
     prev_from: new Date(w.prevStart).toISOString(), prev_to: new Date(w.prevEnd).toISOString(),
     now: nowT, prev: prevT, series, prev_calls: prevCalls,
-    by_hour, resolution: res, prev_resolution: prevRes, topics, visits, value, funnel,
+    by_hour, resolution: res, prev_resolution: prevRes, topics, topic_detail: topicDetail, hours, visits, value, funnel,
     heat: { days: DOW, bands: BANDS.map(([a, b]) => [a, b]), grid: heat },
     quality: { avg_seconds: durs.length ? Math.round(durs.reduce((s, x) => s + x, 0) / durs.length) : null,
       languages: quality.languages, sentiment: quality.sentiment, after_hours: quality.after_hours, urgent: quality.urgent, new_patients: quality.new_patients },

@@ -2,14 +2,14 @@ import * as React from 'react';
 import { safetyApi, type PauseState } from './safety-api';
 import { api, recentCalls, type CallRow, type Me, type Office, type Settings } from './api';
 
-export type View = 'today' | 'calls' | 'agent' | 'appointments' | 'lab' | 'patients' | 'reports' | 'outreach' | 'insurance' | 'workflows' | 'integrations' | 'settings';
-export const VIEWS: Record<View, string> = { today: 'Command Center', calls: 'Communication Hub', agent: 'AI voice agent', appointments: 'Appointments', lab: 'Lab', patients: 'Patients', reports: 'Reports', workflows: 'Workflows', integrations: 'Integrations', outreach: 'Campaigns', insurance: 'Insurance', settings: 'Settings' };
+export type View = 'today' | 'calls' | 'agent' | 'appointments' | 'lab' | 'patients' | 'reports' | 'outreach' | 'insurance' | 'integrations' | 'settings' | 'activity' | 'admin';
+export const VIEWS: Record<View, string> = { today: 'Home', calls: 'Inbox', appointments: 'Schedule', patients: 'Patients', lab: 'Lab', reports: 'Reports', agent: 'Phone assistant', activity: 'Activity log', settings: 'Settings', admin: 'Svaraa admin', outreach: 'Campaigns', insurance: 'Insurance checks', integrations: 'Integrations' };
 
-/** Hash routes: #today, #calls, #calls/<id>, #outreach, #insurance, #settings */
+/** Hash routes: #today, #calls, #calls/<id>, #settings/<tab>. Alert emails and staff texts link to #calls/<id>, so these keys stay as they are. */
 export function useRoute(): [View, string | null, (v: View, id?: string | null) => void] {
   const parse = () => {
     let [v, id] = location.hash.replace(/^#/, '').split('/');
-    if (v === 'tasks') v = 'calls'; // Tasks now live in the Communication Hub
+    if (v === 'tasks') v = 'calls'; // old links
     return [(v in VIEWS ? v : 'today') as View, id || null] as const;
   };
   const [r, setR] = React.useState(parse);
@@ -22,16 +22,16 @@ export function useRoute(): [View, string | null, (v: View, id?: string | null) 
   return [r[0], r[1], go];
 }
 
-/** The date range in the top bar. Pages that show numbers read it from here. */
+/** The date range on Reports. */
 export type RangeKey = 'today' | 'yesterday' | '7d' | '30d';
 export const RANGE_LABEL: Record<RangeKey, string> = { today: 'Today', yesterday: 'Yesterday', '7d': 'Last 7 days', '30d': 'Last 30 days' };
 
 type App = {
   me: Me; office: Office; offices: Office[]; setOffice: (id: string) => void;
-  settings: Settings | null; aiName: string;
+  settings: Settings | null; applySettings: (s: Settings) => void; aiName: string;
   /** null until loaded (or if it could not be read): then nothing is claimed about who answers. */
   pause: PauseState | null; reloadPause: () => Promise<void>;
-  calls: CallRow[]; callsLoaded: boolean; reloadCalls: () => Promise<void>; patchCall: (id: string, p: Partial<CallRow>) => void;
+  calls: CallRow[]; callsLoaded: boolean; callsFailed: boolean; reloadCalls: () => Promise<void>; patchCall: (id: string, p: Partial<CallRow>) => void;
   dark: boolean; setDark: (d: boolean) => void;
   range: RangeKey; setRange: (r: RangeKey) => void;
 };
@@ -50,6 +50,7 @@ export function AppProvider({ me, children }: { me: Me; children: React.ReactNod
   const [settings, setSettings] = React.useState<Settings | null>(null);
   const [calls, setCalls] = React.useState<CallRow[]>([]);
   const [callsLoaded, setLoaded] = React.useState(false);
+  const [callsFailed, setCallsFailed] = React.useState(false);
   const [pause, setPause] = React.useState<PauseState | null>(null);
   const [dark, setDarkState] = React.useState(() => document.documentElement.classList.contains('dark'));
 
@@ -64,13 +65,14 @@ export function AppProvider({ me, children }: { me: Me; children: React.ReactNod
   const setRange = (r: RangeKey) => { localStorage.setItem('svaraa_range', r); setRangeState(r); };
   const setOffice = (id: string) => { localStorage.setItem('svaraa_office', id); setOfficeId(id); };
 
+  const wanted = React.useRef(office?.id); wanted.current = office?.id; // an answer for the office you just left is dropped
   const reloadCalls = React.useCallback(async () => {
     if (!office) return;
     const rows = await recentCalls(office.id, new Date(Date.now() - THIRTY_DAYS).toISOString());
-    setCalls(rows); setLoaded(true);
+    if (wanted.current !== office.id) return;
+    setCalls(rows); setLoaded(true); setCallsFailed(false);
   }, [office?.id]);
 
-  const wanted = React.useRef(office?.id); wanted.current = office?.id;
   const pauseAt = React.useRef(0);
   const reloadPause = React.useCallback(async () => {
     if (!office) return;
@@ -81,17 +83,18 @@ export function AppProvider({ me, children }: { me: Me; children: React.ReactNod
   }, [office?.id]);
 
   React.useEffect(() => {
-    setLoaded(false); setPause(null); reloadPause(); setCalls([]); setSettings(null);
-    reloadCalls().catch(() => setLoaded(true));
-    if (office && me.editable_offices.some((o) => o.id === office.id)) api.settings(office.id).then(setSettings).catch(() => {});
+    setLoaded(false); setCallsFailed(false); setPause(null); reloadPause(); setCalls([]); setSettings(null);
+    let on = true;
+    reloadCalls().catch(() => { if (on) { setLoaded(true); setCallsFailed(true); } });
+    if (office && me.editable_offices.some((o) => o.id === office.id)) api.settings(office.id).then((s) => on && setSettings(s)).catch(() => {});
     // Fresh calls every minute while the tab is open.
     const t = setInterval(() => { if (document.visibilityState === 'visible') { reloadCalls().catch(() => {}); reloadPause(); } }, 60000);
-    return () => clearInterval(t);
+    return () => { on = false; clearInterval(t); };
   }, [office?.id]);
 
   const patchCall = (id: string, p: Partial<CallRow>) => setCalls((cs) => cs.map((c) => (c.id === id ? { ...c, ...p } : c)));
-  const aiName = settings?.dental?.ai_name || 'Your AI';
+  const aiName = settings?.dental?.ai_name || office?.ai_name || 'Your assistant';
 
   if (!office) return <div className="p-10 text-center text-muted-foreground">Your account is not linked to an office yet. Ask your Svaraa contact to add you.</div>;
-  return <Ctx.Provider value={{ me, office, offices, setOffice, settings, aiName, pause, reloadPause, calls, callsLoaded, reloadCalls, patchCall, dark, setDark, range, setRange }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ me, office, offices, setOffice, settings, applySettings: setSettings, aiName, pause, reloadPause, calls, callsLoaded, callsFailed, reloadCalls, patchCall, dark, setDark, range, setRange }}>{children}</Ctx.Provider>;
 }

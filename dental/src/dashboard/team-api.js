@@ -1,6 +1,6 @@
 /**
- * Settings > Users, Roles, Notifications and Audit log. Everything here needs "Manage users and security"
- * in that office (Practice Owners by default) or Svaraa Super Admin.
+ * Settings > People, Roles and Alerts need "Manage people, roles and alerts" in that office (owners, office managers and
+ * dentists by default); the Activity log needs "See the activity log" (same roles). Svaraa Super Admins may do all of it.
  *
  *   GET  /api/offices/:id/team                 users, roles, permission matrix, what the caller may change
  *   POST /api/offices/:id/users                { name, email, role, phone? }  invite (Cognito, invite-only) and add to the office
@@ -11,7 +11,8 @@
  *   GET  /api/offices/:id/audit?days=7         access log for this office's people and records
  *
  * Guardrails (server-side): only a Practice Owner or Super Admin may give or take the Practice Owner role;
- * nobody changes their own role or access; an office always keeps one active Practice Owner.
+ * only they may edit an owner at all; nobody changes their own role or access, and nobody but an owner changes what
+ * their own role or the owner role can do; an office always keeps one active Practice Owner.
  */
 const { ROLES, ROLE_LABEL, PERMS, PERM_LABEL, normRole, roleMatrix, validateMatrix } = require('./rbac');
 const { EVENTS, EVENT_LABEL, CHANNELS, notificationPrefs, validatePrefs } = require('../notify/prefs');
@@ -21,6 +22,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SUB = /^[\w-]{1,64}$/;
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/i;
 
+/** Opening or playing something, as opposed to changing it. */
+const LOOKED = /^(view_|list_|play_recording|admin_usage|text_counts|lab_viewed|lab_opened)/;
+
 function userView(s) {
   return { sub: s.cognito_sub, name: s.name || '', email: s.email || '', role: normRole(s.role), active: s.active !== false,
     phone: s.phone || '', invited_at: s.created_at || null, invited_by: s.invited_by || null };
@@ -29,17 +33,18 @@ function userView(s) {
 function createTeamApi(deps) {
   const { phi, officeStore } = deps;
 
-  return async function team(req, path, user, { json, audit, parseQuery, canManageUsers }) {
+  return async function team(req, path, user, { json, audit, parseQuery, canManageUsers, canSeeActivity }) {
     const m = /^\/api\/offices\/([^/]+)\/(team|users|roles|notifications|audit)(?:\/([^/]+))?$/.exec(path);
     if (!m) return null;
     const [, officeId, what, sub] = m;
     if (!UUID.test(officeId)) return json(404, { error: 'not_found' });
     const office = await officeStore.getById(officeId);
     if (!office) return json(404, { error: 'not_found' });
-    if (!(await canManageUsers(officeId))) return json(403, { error: 'forbidden' });
+    if (!(what === 'audit' ? canSeeActivity(officeId) : await canManageUsers(officeId))) return json(403, { error: 'forbidden' });
     if (!phi.listStaff) return json(501, { error: 'not_supported' });
 
-    const iAmOwner = user.isAdmin || normRole(user.memberships.find((x) => x.office_id === officeId)?.role) === 'practice_owner';
+    const myRole = normRole(user.memberships.find((x) => x.office_id === officeId)?.role);
+    const iAmOwner = user.isAdmin || myRole === 'practice_owner';
     const body = () => { try { return JSON.parse(req.rawBody || '{}'); } catch { return null; } };
 
     if (what === 'team' && req.method === 'GET' && !sub) {
@@ -49,7 +54,7 @@ function createTeamApi(deps) {
         users: staff.map(userView).sort((a, b) => Number(b.active) - Number(a.active) || a.email.localeCompare(b.email)),
         roles: ROLES.map((r) => ({ key: r, label: ROLE_LABEL[r] })), super_admin_label: ROLE_LABEL.super_admin,
         permissions: PERMS.map((p) => ({ key: p, label: PERM_LABEL[p] })), matrix: roleMatrix(office),
-        me: user.sub, can_assign_owner: iAmOwner, invites_on: !!deps.cognitoAdmin
+        me: user.sub, can_assign_owner: iAmOwner, locked_roles: iAmOwner ? [] : ['practice_owner', myRole], invites_on: !!deps.cognitoAdmin
       });
     }
 
@@ -98,7 +103,7 @@ function createTeamApi(deps) {
       if (touchesAccess && sub === user.sub && !user.isAdmin) return json(403, { error: 'not_yourself' });
       const wasOwner = normRole(cur.role) === 'practice_owner';
       const willBeOwner = normRole(patch.role ?? cur.role) === 'practice_owner';
-      if ((wasOwner || willBeOwner) && touchesAccess && !iAmOwner) return json(403, { error: 'owner_only' });
+      if ((wasOwner || willBeOwner) && !iAmOwner) return json(403, { error: 'owner_only' });
       const losesOwner = wasOwner && cur.active !== false && (!willBeOwner || patch.active === false);
       if (losesOwner) {
         const owners = (await phi.listStaff(officeId)).filter((s) => s.active !== false && normRole(s.role) === 'practice_owner');
@@ -118,6 +123,9 @@ function createTeamApi(deps) {
       const b = body(); if (!b) return json(400, { error: 'bad_json' });
       const v = validateMatrix(b);
       if (!v.ok) return json(400, { error: 'invalid', errors: v.errors });
+      // An office manager or dentist can't raise their own access or touch the owner's.
+      const now = roleMatrix(office); const same = (r) => [...now[r]].sort().join() === [...(v.value[r] || now[r])].sort().join();
+      if (!iAmOwner && !['practice_owner', myRole].every(same)) return json(403, { error: 'own_role' });
       const saved = await officeStore.updateSettings(officeId, { dental: { roles: { matrix: { ...roleMatrix(office), ...v.value }, known: PERMS, updated_by: user.email, updated_at: new Date().toISOString() } } });
       await audit(user, 'update_roles', 'office', officeId, req, officeId);
       return json(200, { matrix: roleMatrix(saved) });
@@ -133,7 +141,9 @@ function createTeamApi(deps) {
         const b = body(); if (!b) return json(400, { error: 'bad_json' });
         const v = validatePrefs(b);
         if (!v.ok) return json(400, { error: 'invalid', errors: v.errors });
-        const merged = { roles: { ...notificationPrefs(office).roles, ...v.value.roles }, numbers: v.value.numbers,
+        const cur = notificationPrefs(office).roles; const flat = (x) => JSON.stringify(EVENTS.map((e) => [...(x?.[e] || [])].sort()));
+        if (!iAmOwner && v.value.roles?.practice_owner && flat(v.value.roles.practice_owner) !== flat(cur.practice_owner)) return json(403, { error: 'owner_alerts' });
+        const merged = { roles: { ...cur, ...v.value.roles }, numbers: v.value.numbers,
           updated_by: user.email, updated_at: new Date().toISOString() };
         const saved = await officeStore.updateSettings(officeId, { dental: { notifications: merged } });
         await audit(user, 'update_notifications', 'office', officeId, req, officeId);
@@ -147,11 +157,19 @@ function createTeamApi(deps) {
       const staff = await phi.listStaff(officeId);
       const who = new Map();
       for (const s of staff) { who.set(s.cognito_sub, s.name || s.email); if (s.id) who.set(s.id, s.name || s.email); }
-      const rows = await phi.listAccess({ days, limit: 2000 }); // the log is stamped with the real clock
-      const entries = rows.filter((r) => r.office_id === officeId || who.has(r.actor) || String(r.target_id || '').includes(officeId))
-        .slice(0, 300)
+      const kind = parseQuery(req.path).kind; const polled = new Set();
+      const rows = await phi.listAccess({ days, limit: 300, keep: (r) => { // the log is stamped with the real clock
+        // What someone did in another office stays in that office's log. Older rows carry no office, so they need it in the target.
+        if (r.office_id ? r.office_id !== officeId : !String(r.target_id || '').includes(officeId)) return false;
+        if ((kind === 'changes' && LOOKED.test(r.action)) || (kind === 'views' && !LOOKED.test(r.action))) return false;
+        if (r.action !== 'list_calls') return true;
+        const hour = `${r.actor} ${String(r.created_at).slice(0, 13)}`; // an open tab reloads its calls every minute: show it once an hour
+        return !polled.has(hour) && !!polled.add(hour);
+      } });
+      const entries = rows
         .map((r) => ({ at: r.created_at, who: who.get(r.actor) || (r.actor === 'system' ? 'Automatic' : String(r.actor).startsWith('lab:') ? 'Outside lab' : r.actor === user.sub ? user.email : 'Svaraa admin'), action: r.action,
-          target_type: r.target_type, target: r.target_type === 'user' ? (who.get(r.target_id) || 'a user') : null }));
+          target_type: r.target_type, target: r.target_type === 'user' ? (who.get(r.target_id) || 'a user') : null,
+          call_id: r.target_type === 'call' && r.office_id === officeId ? r.target_id : null }));
       await audit(user, 'view_audit_log', 'office', officeId, req, officeId);
       return json(200, { days, entries });
     }

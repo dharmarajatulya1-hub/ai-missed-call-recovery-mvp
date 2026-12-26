@@ -10,6 +10,8 @@ fs.writeFileSync(path.join(DIST, 'index.html'),
   '<script type="module" src="/app/assets/index-abc.js"></script></head><body><div id="root"></div></body></html>');
 fs.writeFileSync(path.join(DIST, 'assets', 'index-abc.js'), 'console.log("app")');
 fs.writeFileSync(path.join(DIST, 'assets', 'index-abc.css'), 'body{margin:0}');
+const FONT = Buffer.from([0x77, 0x4f, 0x46, 0x32, 0x00, 0xff, 0xfe, 0x80, 0x0d, 0x0a]); // bytes that are not valid UTF-8
+fs.writeFileSync(path.join(DIST, 'assets', 'font-abc.woff2'), FONT);
 process.env.SVARAA_WEB_DIST = DIST;
 
 const test = require('node:test');
@@ -59,6 +61,25 @@ test('/app/assets: hashed bundles with long cache; no path tricks', async () => 
   for (const bad of ['/app/assets/..%2Findex.html', '/app/assets/../index.html', '/app/assets/missing.js', '/app/assets/.hidden.js', '/app/assets/x.html']) {
     assert.equal((await req(route, 'GET', bad)).status, 404, bad);
   }
+});
+
+test('fonts arrive byte for byte, straight and through the Lambda handler', async (t) => {
+  const { route } = makeApp({ staff: STAFF, verifyToken, env: ENV });
+  const r = await req(route, 'GET', '/app/assets/font-abc.woff2');
+  assert.equal(r.headers['content-type'], 'font/woff2');
+  assert.ok(FONT.equals(r.body));
+  const { createMemoryKv } = require('../src/store/kv');
+  const { DYNAMO_SCHEMA } = require('../src/store/dynamo-phi-store');
+  const { createMemoryOfficeStore } = require('../src/store/office-store');
+  globalThis.__svaraaOverrides = { kv: createMemoryKv(DYNAMO_SCHEMA('svaraa-dental')), officeStore: createMemoryOfficeStore([]), verifyToken };
+  t.after(() => { delete globalThis.__svaraaOverrides; delete process.env.PHI_BACKEND; });
+  process.env.PHI_BACKEND = 'dynamodb';
+  const { handler } = require('../src/lambda');
+  const get = (p) => handler({ rawPath: p, requestContext: { http: { method: 'GET' } }, headers: {}, body: '' });
+  const l = await get('/app/assets/font-abc.woff2');
+  assert.equal(l.isBase64Encoded, true);
+  assert.ok(FONT.equals(Buffer.from(l.body, 'base64')));
+  assert.equal((await get('/app/assets/index-abc.js')).body, 'console.log("app")', 'text assets stay text');
 });
 
 test('/app/classic keeps the previous page with the same sign-in', async () => {
